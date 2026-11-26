@@ -98,10 +98,11 @@ test('节点工作台：区域一节点类型编辑 + 区域二 ctrl.type 快捷
   await expect(page.getByTestId('node-region-device')).toHaveCount(0)
   await expect(page.getByTestId('node-checks')).toContainText('para_ref')
 
-  // 区域二：快捷修改写的是 content 子 str 节点
+  // 区域二：快捷修改写的是 content 子 str 节点；参数已保存时程序节点可以启动
   await page.getByTestId('node-quick-content').fill("def handle(cmd):\n    return 'echo: ' + cmd\n")
   await page.getByTestId('node-quick-save-content').click()
   await expect(page.getByTestId('node-result')).toContainText('Success set')
+  await expect(page.getByTestId('node-launch')).toBeEnabled()
 
   // 区域一：新建子节点（memory_make）
   await page.getByTestId('node-new-key').fill('hello')
@@ -123,6 +124,15 @@ test('节点工作台：区域一节点类型编辑 + 区域二 ctrl.type 快捷
   await page.getByTestId('node-save-value').click()
   await expect(page.getByTestId('node-result')).toContainText('Success set')
 
+  // str 叶子可以直接删除：确认后 memory_delete，选中态回到空工作台
+  await tree.locator('[data-ref="$MEM.trash"]').click()
+  await expect(page.getByTestId('node-shape')).toContainText('str')
+  await page.getByTestId('node-delete').click()
+  await expect(page.getByTestId('node-delete-confirm')).toBeVisible()
+  await page.getByTestId('node-delete-confirm-button').click()
+  await expect(page.getByTestId('workbench')).toContainText('从左侧资源栏选一个对话或内存节点')
+  await expect(tree.locator('[data-ref="$MEM.trash"]')).toHaveCount(0)
+
   // 没有 ctrl.type 的普通 dict：描述数据可编辑，且能直接设置 ctrl.type / 新增 ctrl
   await tree.locator('[data-ref="$MEM.plain"]').click()
   await expect(page.getByTestId('node-ctrl-type')).toContainText('无 ctrl.type')
@@ -139,6 +149,15 @@ test('节点工作台：区域一节点类型编辑 + 区域二 ctrl.type 快捷
   await expect(page.getByTestId('node-result')).toContainText('Success')
   await expect(page.getByTestId('node-children')).toContainText('content')
   await expect(page.getByTestId('node-checks').locator('.node-check.is-ok')).toHaveCount(1)
+
+  // 必要参数没保存（para_ref 仍缺）时不能启动；只填草稿也不行
+  await expect(page.getByTestId('node-launch')).toBeDisabled()
+  await expect(page.getByTestId('node-launch-blocked')).toContainText('para_ref')
+  await page.getByTestId('node-quick-para_ref').fill('$MEM.mock_para')
+  await expect(page.getByTestId('node-launch')).toBeDisabled()
+  await page.getByTestId('node-quick-save-para_ref').click()
+  await expect(page.getByTestId('node-result')).toContainText('Success')
+  await expect(page.getByTestId('node-launch')).toBeEnabled()
 
   await page.getByTestId('node-ctrl-new-key').fill('flag')
   await page.getByTestId('node-ctrl-new-value').fill('1')

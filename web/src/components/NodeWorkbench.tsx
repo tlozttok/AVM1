@@ -12,7 +12,7 @@ import {
   nodeCtrl,
   nodeDescription,
   nodeShape,
-  paraRefOf,
+  programLaunchState,
   quickFields,
   shapeLabel,
   structureChecks,
@@ -287,7 +287,34 @@ export default function NodeWorkbench({
   const missingQuick = quick.filter((field) => childNode(node, field.key) === undefined)
   const summary = typeSummary(ctrlType)
   const children = childEntries(node)
-  const paraRef = quickValues.para_ref ?? paraRefOf(node) ?? ''
+  const launch = programLaunchState(node, ctrlType)
+  const handlerMissing = checks.filter((check) => !check.ok).map((check) => check.label)
+  // 启动/注册都只认节点上已保存的数据：快捷修改框里的草稿必须先「保存」。
+  const handlerReady = isHandlerType(ctrlType) && handlerMissing.length === 0
+  const deleteControls = confirmDelete ? (
+    <div className="node-actions" data-testid="node-delete-confirm">
+      <span className="node-warn">删除 {refName}？叶子 / 空容器 / 树链接可删。</span>
+      <button
+        type="button"
+        className="danger"
+        disabled={busy}
+        data-testid="node-delete-confirm-button"
+        onClick={() => {
+          setConfirmDelete(false)
+          void run(memoryDelete(refName))
+        }}
+      >
+        确认删除
+      </button>
+      <button type="button" className="link" onClick={() => setConfirmDelete(false)}>取消</button>
+    </div>
+  ) : (
+    <div className="node-actions">
+      <button type="button" className="danger" data-testid="node-delete" disabled={busy} onClick={() => setConfirmDelete(true)}>
+        删除节点（memory_delete）
+      </button>
+    </div>
+  )
 
   return (
     <section className="workbench-view node-workbench" data-testid="node-workbench">
@@ -344,12 +371,14 @@ export default function NodeWorkbench({
                   保存正文（memory_write）
                 </button>
               </div>
+              {deleteControls}
               <div className="node-note">str 节点只有控制数据、没有描述数据；ctrl 在下方控制数据区域查看与编辑。</div>
             </>
           ) : shape === 'link' ? (
             <div className="node-kv">
               <div><span className="node-key">链接目标</span><span className="mono">{typeof node !== 'string' && node.kind === 'link' ? node.target : '—'}</span></div>
               <div className="node-note">链接没有子节点：读写这个引用会进入目标；路径之外的兄弟节点不可见，这是 capability 边界。</div>
+              {deleteControls}
             </div>
           ) : (
             <>
@@ -410,21 +439,7 @@ export default function NodeWorkbench({
               ) : (
                 <div className="node-note">空容器。</div>
               )}
-              {confirmDelete ? (
-                <div className="node-actions" data-testid="node-delete-confirm">
-                  <span className="node-warn">删除 {refName}？空容器 / 叶子 / 树链接可删。</span>
-                  <button type="button" className="danger" disabled={busy} data-testid="node-delete-confirm-button" onClick={() => { setConfirmDelete(false); void run(memoryDelete(refName)) }}>
-                    确认删除
-                  </button>
-                  <button type="button" className="link" onClick={() => setConfirmDelete(false)}>取消</button>
-                </div>
-              ) : (
-                <div className="node-actions">
-                  <button type="button" className="danger" data-testid="node-delete" disabled={busy} onClick={() => setConfirmDelete(true)}>
-                    删除节点（memory_delete）
-                  </button>
-                </div>
-              )}
+              {deleteControls}
             </>
           )}
         </section>
@@ -521,17 +536,24 @@ export default function NodeWorkbench({
                   {isProgramType(ctrlType) ? (
                     <>
                       <span className="node-note">
-                        para_ref = <code className="mono">{paraRef !== '' ? paraRef : '（缺失）'}</code>
+                        para_ref（节点上已保存） = <code className="mono">{launch.paraRef ?? '（缺失）'}</code>
                       </span>
                       <button
                         type="button"
                         className="primary"
                         data-testid="node-launch"
-                        disabled={busy || paraRef === ''}
-                        onClick={() => void run(createCmd(refName, paraRef))}
+                        disabled={busy || !launch.ready}
+                        onClick={() => {
+                          if (launch.paraRef !== null) void run(createCmd(refName, launch.paraRef))
+                        }}
                       >
                         启动为常驻对话（create_cmd）
                       </button>
+                      {launch.ready ? null : (
+                        <span className="node-note" data-testid="node-launch-blocked">
+                          必要参数未保存：{launch.missing.join('、') || 'para_ref'}。快捷修改填好后点「保存」，启动只认节点上已保存的值。
+                        </span>
+                      )}
                     </>
                   ) : null}
                   {isHandlerType(ctrlType) ? (
@@ -539,9 +561,19 @@ export default function NodeWorkbench({
                       <button type="button" data-testid="node-view-listeners" disabled={busy} onClick={onOpenListeners}>
                         查看监听器
                       </button>
-                      <button type="button" data-testid="node-register-listener" disabled={busy} onClick={() => void run(listenerRegister(refName))}>
+                      <button
+                        type="button"
+                        data-testid="node-register-listener"
+                        disabled={busy || !handlerReady}
+                        onClick={() => void run(listenerRegister(refName))}
+                      >
                         注册监听（listen_event）
                       </button>
+                      {handlerReady ? null : (
+                        <span className="node-note" data-testid="node-register-blocked">
+                          必要参数未保存：{handlerMissing.join('、')}。先保存 handler 的 content / condition 再注册。
+                        </span>
+                      )}
                       {listenCandidates.map((listener) => (
                         <span key={listener.listener_id} className="node-listener">
                           #{listener.listener_id} {String(listener.event_type)} · {String(listener.phase)}

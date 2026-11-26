@@ -11,6 +11,7 @@ import {
   nodeDescription,
   nodeShape,
   paraRefOf,
+  programLaunchState,
   quickFields,
   shapeLabel,
   structureChecks,
@@ -63,6 +64,23 @@ describe('nodeModel', () => {
     expect(structureChecks(handler, 'handler').every((check) => check.ok)).toBe(true)
     const para = dict({ model: str('plm.command') }, { type: 'para' })
     expect(structureChecks(para, 'para')).toEqual([{ label: 'model 存在且为 str（命名空间）', ok: true }])
+  })
+
+  it('程序节点启动只认已保存的 content / para_ref', () => {
+    const ready = dict({ content: str('code'), para_ref: str('$MEM.para') }, { type: 'python' })
+    expect(programLaunchState(ready, 'python')).toMatchObject({
+      paraRef: '$MEM.para',
+      missing: [],
+      ready: true,
+    })
+    // 草稿没保存 = 节点上缺 content / para_ref：不能启动
+    const draftOnly = dict({}, { type: 'python' })
+    const blocked = programLaunchState(draftOnly, 'python')
+    expect(blocked.ready).toBe(false)
+    expect(blocked.paraRef).toBeNull()
+    expect(blocked.missing.length).toBe(2)
+    // 非程序类型不适用启动
+    expect(programLaunchState(dict({}), null).ready).toBe(false)
   })
 
   it('快捷修改字段按数据类型给', () => {

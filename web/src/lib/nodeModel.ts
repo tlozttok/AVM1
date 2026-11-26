@@ -132,6 +132,28 @@ export function structureChecks(node: MemoryNode, type: string | null): Structur
   return []
 }
 
+/**
+ * 程序节点的启动条件：`create_cmd` 用的是**节点上已保存的** content / para_ref，
+ * 快捷修改框里没保存的草稿不算数。返回还缺哪些必需项、已保存的 para_ref。
+ */
+export interface ProgramLaunchState {
+  paraRef: string | null
+  missing: string[]
+  ready: boolean
+}
+
+export function programLaunchState(node: MemoryNode, type: string | null): ProgramLaunchState {
+  const paraRef = paraRefOf(node)
+  const missing = structureChecks(node, type)
+    .filter((check) => !check.ok)
+    .map((check) => check.label)
+  return {
+    paraRef,
+    missing,
+    ready: isProgramType(type) && paraRef !== null && missing.length === 0,
+  }
+}
+
 export interface QuickField {
   key: string
   label: string
