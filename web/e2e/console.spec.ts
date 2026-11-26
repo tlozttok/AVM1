@@ -31,6 +31,17 @@ test('首屏：顶栏空闲、资源栏、命令台默认 shell、系统日志�
   // 左栏：对话树与内存树都在
   await expect(page.getByTestId('conversation-list')).toContainText('init')
   await expect(page.getByTestId('conversation-list')).toContainText('shell')
+  // 由 shell 创建的子对话平铺成独立一行（不缩进成树），父 cid 只作小字标注
+  await expect(page.getByTestId('conversation-list')).toContainText('helper')
+  await expect(page.getByTestId('conversation-parent').first()).toContainText('←')
+  const helperCid = (
+    await (await page.request.get('/api/state')).json() as { conversations: { cid: number; name: string | null }[] }
+  ).conversations.find((conv) => conv.name === 'helper')?.cid
+  expect(helperCid).toBeTruthy()
+  const helperPad = await page.getByTestId(`conversation-item-${helperCid}`).evaluate(
+    (el) => getComputedStyle(el).paddingLeft,
+  )
+  expect(helperPad).toBe('8px')
   const tree = page.getByTestId('memory-tree')
   await expect(tree).toContainText('programs')
   await expect(tree.locator('[data-ref="$MEM.alias"]')).toContainText('→ $MEM.note')

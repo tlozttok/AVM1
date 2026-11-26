@@ -78,7 +78,9 @@ export function useOperatorAction(frames: FrameState) {
       }
       return changed ? next : prev
     })
-  }, [frames.entries])
+    // traces 也要进依赖：动作提交可能晚于 tool_call/tool_result 帧到达，
+    // 只靠 frames.entries 变化会在「帧先到、trace 后插」时永远配不上。
+  }, [frames.entries, traces])
 
   return { traces, submit }
 }

@@ -278,6 +278,11 @@ button.danger {
   font-size: 10.5px;
 }
 
+.rail-parent {
+  color: var(--fg-dim, #6f6f6f);
+  font-size: 10px;
+}
+
 .rail-meta {
   margin-left: auto;
   color: var(--fg-muted);

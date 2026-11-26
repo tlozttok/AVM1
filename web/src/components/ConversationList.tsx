@@ -17,33 +17,12 @@ interface Props {
   onCopyCid: (cid: number) => void
 }
 
-interface Row {
-  conv: ConversationBrief
-  depth: number
-}
-
-/** 资源栏对话树：程序对话 / LLM 对话分组，create_cmd 的子对话按 parent 缩进。 */
-function orderedRows(conversations: ConversationBrief[]): Row[] {
-  const ids = new Set(conversations.map((conv) => conv.cid))
-  const children = new Map<number | null, ConversationBrief[]>()
-  for (const conv of conversations) {
-    const parent = conv.parent !== null && ids.has(conv.parent) ? conv.parent : null
-    const list = children.get(parent)
-    if (list) list.push(conv)
-    else children.set(parent, [conv])
-  }
-  for (const list of children.values()) list.sort((a, b) => a.cid - b.cid)
-  const rows: Row[] = []
-  const walk = (parent: number | null, depth: number) => {
-    for (const conv of children.get(parent) ?? []) {
-      rows.push({ conv, depth })
-      walk(conv.cid, depth + 1)
-    }
-  }
-  walk(null, 0)
-  return rows
-}
-
+/**
+ * 资源栏对话列表：程序对话 / LLM 对话分组，平铺按 cid 排序。
+ *
+ * 创建关系（`create_cmd` 的 parent）不画成树——和进程列表一样，父子关系是信息（小字
+ * 标出父 cid），不是层级。一条新对话就是一个新行，不缩进、不折叠。
+ */
 export default function ConversationList({
   conversations,
   selectedCid,
@@ -51,11 +30,10 @@ export default function ConversationList({
   onSelect,
   onCopyCid,
 }: Props) {
-  const programs = orderedRows(conversations.filter((conv) => conv.is_python))
-  const llms = orderedRows(conversations.filter((conv) => !conv.is_python))
-  const groups: [string, Row[]][] = [
-    ['程序对话', programs],
-    ['LLM 对话', llms],
+  const byCid = (a: ConversationBrief, b: ConversationBrief): number => a.cid - b.cid
+  const groups: [string, ConversationBrief[]][] = [
+    ['程序对话', [...conversations.filter((conv) => conv.is_python)].sort(byCid)],
+    ['LLM 对话', [...conversations.filter((conv) => !conv.is_python)].sort(byCid)],
   ]
 
   return (
@@ -69,20 +47,25 @@ export default function ConversationList({
           rows.length === 0 ? null : (
             <div key={label}>
               <div className="rail-group">{label}</div>
-              {rows.map(({ conv, depth }) => {
+              {rows.map((conv) => {
                 const status = conv.cid === activeCid ? 'active' : conv.status
+                const parentCid = conv.parent !== null && conv.parent >= 0 ? conv.parent : null
                 return (
                   <div
                     key={conv.cid}
                     className={`rail-row${conv.cid === selectedCid ? ' selected' : ''}`}
                     data-testid={`conversation-item-${conv.cid}`}
-                    style={depth > 0 ? { paddingLeft: 10 + depth * 14 } : undefined}
                     onClick={() => onSelect(conv.cid)}
-                    title={`cid ${conv.cid}${conv.identity ? ` · ${conv.identity}` : ''}`}
+                    title={`cid ${conv.cid}${conv.identity ? ` · ${conv.identity}` : ''}${parentCid !== null ? ` · 由 cid ${parentCid} 创建` : ''}`}
                   >
                     <span className={`conv-dot is-${status}`} />
                     <span className="rail-name">{conv.name ?? conv.identity}</span>
                     <span className="rail-cid mono">{conv.cid}</span>
+                    {parentCid !== null ? (
+                      <span className="rail-parent mono" data-testid="conversation-parent" title={`父对话 cid（创建者）：${parentCid}`}>
+                        ←{parentCid}
+                      </span>
+                    ) : null}
                     <span className="rail-meta">{STATUS_LABEL[status] ?? status}</span>
                     <button
                       type="button"

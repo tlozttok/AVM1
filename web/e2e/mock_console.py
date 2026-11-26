@@ -172,6 +172,12 @@ def build(port: int, host: str, tick: float) -> None:
     shell.name = "shell"
     _dormant(core, shell)
 
+    # 由 shell 创建的子对话：列表里平铺显示，只在小字里标父 cid（不画成树）
+    helper = core.start("你是 shell 拉起的子对话，按脚本回声。", "", "$MEM.model_params")
+    helper.name = "helper"
+    helper.parent = shell
+    _dormant(core, helper)
+
     # 长跑用例：收到指令后连续跑若干轮，够 e2e 点「暂停」并观察操作员接管。
     worker = core.start("你是 worker，按脚本长跑。", "等待指令", "$MEM.model_params")
     worker.name = "worker"
