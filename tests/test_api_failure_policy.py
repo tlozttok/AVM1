@@ -304,6 +304,63 @@ class TestConsolePause:
             server.shutdown()
             server.server_close()
 
+    def test_resume_with_pending_operator_work_runs_panel_first(self, tmp_path):
+        """恢复默认回原对话；-1 攒了待处理行为时先让面板跑一轮（作者 2026-11-26 定）。"""
+        core, console, conv, server, base = self._console(tmp_path, {0: [BALANCE, None]})
+        try:
+            core.run()
+            assert core.paused is True
+            # 暂停期间通道里排了一个操作员动作（直接进通道，所以不产生中断）。
+            console.channel.submit_action({
+                "tool": "memory_read", "arguments": {"ref": "$MEM"},
+            })
+            assert core.interrupts.pending_types() == []
+
+            code, body = _request(base, "POST", "/api/system/resume", {})
+            assert code == 200 and body == {"status": "resumed", "paused": False}
+            assert core.paused is False
+            assert core.interrupts.pending_types() == ["operator"], "恢复时应把执行权交给 -1"
+
+            records = core.interrupts.dispatch()
+            assert records[-1]["target"] == console.panel.cid
+            assert records[-1]["action"] == "switch"
+            assert core.active_conversation_id() == console.panel.cid
+            assert core.ready_ids()[0] == conv.cid, "被暂停的对话退回就绪队首，等面板让出后继续"
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_resume_with_pending_panel_input_runs_panel_first(self, tmp_path):
+        """-1 待发批次里有已投给它的消息，也算有活干。"""
+        core, console, _conv, server, base = self._console(tmp_path, {0: [BALANCE, None]})
+        try:
+            core.run()
+            console.panel.user_batch.add_user_content("暂停前的消息")
+            code, _ = _request(base, "POST", "/api/system/resume", {})
+            assert code == 200
+            assert "operator" in core.interrupts.pending_types()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_resume_without_panel_work_continues_original_conversation(self, tmp_path):
+        """-1 没有活干：恢复直接回原对话，不额外打扰面板。"""
+        core, console, conv, server, base = self._console(tmp_path, {0: [BALANCE, None]})
+        try:
+            core.run()
+            assert core.paused is True
+
+            code, _ = _request(base, "POST", "/api/system/resume", {})
+            assert code == 200
+            assert core.interrupts.pending_types() == []
+            assert core.active_conversation_id() == conv.cid
+
+            core.advance_conversation()
+            assert [m.content for m in conv.messages] == ["sys", "user", "done"]
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_shutdown_from_paused_clears_pause_and_wakes_host(self, tmp_path):
         core, console, _conv, server, _base = self._console(tmp_path, {0: [BALANCE]})
         try:

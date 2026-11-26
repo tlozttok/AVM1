@@ -718,15 +718,36 @@ class Lifecycle:
 
         只有真正处于暂停时才接受：没有暂停时调它说明操作员按错了，回 409 比假装
         成功更诚实。清除暂停后主线程重新进入 core.run()。
+
+        恢复默认回到被暂停的对话继续跑；但如果 -1 面板对话攒了待处理的行为
+        （排队的操作员动作 / 待派发的 operator 中断 / 已投给它还没消费的输入），
+        就先挂一次 operator 中断让面板跑一轮处理掉，再回到原对话（作者 2026-11-26 定）。
         """
         core = self.core
         with self._lock:
             if not getattr(core, "paused", False):
                 raise ConsoleConflict("系统没有处于 API 暂停")
+            if self._panel_has_work():
+                # 已挂起的 operator 中断由 raise_ 去重；这里只保证「-1 有活干」时
+                # 恢复后的第一个安全点把它交给面板，而不是原对话。
+                core.interrupts.raise_("operator")
             core.clear_api_pause()
             self.state = self.RUNNING
             self.api_resume_event.set()
         return {"status": "resumed", "paused": False}
+
+    def _panel_has_work(self) -> bool:
+        """-1 对话是否有待处理的行为。
+
+        三种来源：控制台通道里排队的操作员动作、已挂起还没派发的 operator 中断、
+        面板对话待发批次里已经投给它但还没消费的消息。
+        """
+        if self.channel.status()["pending_actions"] > 0:
+            return True
+        if "operator" in self.core.interrupts.pending_types():
+            return True
+        batch = self.panel.user_batch
+        return bool(batch.user_contents or batch.tool_responses)
 
     def wait_for_api_resume(self) -> None:
         """主线程在 API 暂停后等待操作员恢复；关机请求也会置位（见 request_shutdown）。"""
