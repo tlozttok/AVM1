@@ -55,6 +55,13 @@ def snapshot(core) -> dict:
     resume 续代际，reboot/reset 归档当前代际日志后开新代际。
     """
     scheduler = scheduler_to_snapshot(core)
+    # 宿主侧对话（面板，负 cid）不写进快照：新宿主启动时自己重建一条。调度项里
+    # 留着它们只会让恢复侧 apply_scheduler 当成"引用不存在的对话"丢弃并告警；
+    # 生成侧和恢复侧保持同一口径——快照不含宿主对话，也不含指向它们的调度项。
+    if scheduler["active"] is not None and scheduler["active"] < 0:
+        scheduler["active"] = None
+    for key in ("ready", "dormant", "finished"):
+        scheduler[key] = [cid for cid in scheduler[key] if cid >= 0]
     return {
         "format": SNAPSHOT_FORMAT,
         "version": SNAPSHOT_VERSION,
@@ -150,13 +157,16 @@ def restore(core, doc: dict) -> None:
     # 旧快照可能没有后加的宿主内建设备（device_specs 里没有）：补齐，保证恢复后可用。
     core.install_host_devices()
     _rebuild_modules(core, doc)
-    _rebuild_conversations(core, doc)
-    # -1 面板对话是完整权限：目录恢复后按当前目录刷新它的导入白名单。
-    core.refresh_panel_caps()
+    host_children = _rebuild_conversations(core, doc)
     _rebuild_listeners(core, doc)
     _restore_security_and_pointer(core, doc)
     core.journal_generation = _generation_of(doc)
     apply_scheduler(core, doc.get("scheduler"), source="重启快照")
+    # 宿主侧保留对话（面板，负 cid）不写进快照：有子对话以它为父时，在调度状态
+    # 恢复完之后补建它并把子对话挂回去；没有这种子对话就不建（与冷启动一致）。
+    _reattach_host_children(core, host_children)
+    # -1 面板对话是完整权限：目录恢复后按当前目录刷新它的导入白名单（不存在则无操作）。
+    core.refresh_panel_caps()
     core.restore_journal_seq(doc.get("seq", 0))
     core.refresh_journal_batch()
     core.check_invariants()
@@ -299,8 +309,15 @@ def _rebuild_modules(core, doc: dict) -> None:
     core.refresh_panel_caps()
 
 
-def _rebuild_conversations(core, doc: dict) -> None:
-    from .types import Conversation
+def _rebuild_conversations(core, doc: dict) -> list:
+    """重建快照里的对话并接父链接。
+
+    返回父对话是宿主保留对话（负 cid，如面板 cid=-1）的子对话列表：宿主对话不写进
+    快照（见 `snapshot()`），它们的子对话不能按"父对话缺失"处理，要等调度状态恢复
+    完再挂到重建出的宿主对话上（见 `_reattach_host_children`）。普通父对话缺失仍是
+    快照损坏，报 `SnapshotError`。
+    """
+    from .types import Conversation, PANEL_CID
 
     core.clear_conversations()
     core.restore_schedule(None, [], [])
@@ -317,16 +334,34 @@ def _rebuild_conversations(core, doc: dict) -> None:
         conv = Conversation.from_snapshot(brief)
         core.register(conv, cid=brief["cid"])
         core.mark_warmup_needed(conv.cid)  # 恢复出来的对话：Python 执行器首次创建时预热
+    host_children = []
     for brief in briefs:
         parent_cid = brief.get("parent_cid")
         if parent_cid is None:
             continue
         conv = core.get_conversation(brief["cid"])
+        if parent_cid == PANEL_CID:
+            host_children.append(conv)
+            continue
         parent = core.get_conversation(parent_cid)
         if parent is None:
             raise SnapshotError(
                 f"对话 {brief['cid']} 的父对话 cid={parent_cid} 不在快照里"
             )
+        conv.parent = parent
+    return host_children
+
+
+def _reattach_host_children(core, children: list) -> None:
+    """把父对话是宿主保留对话（负 cid）的子对话挂回重建出的父对话。
+
+    `Core.ensure_operator_conversation()` 是宿主保留对话的唯一建入口（日志重放补建、
+    控制台绑定都走它）；这里提前 ensure 一次，之后控制台绑定拿到的就是同一个对象。
+    """
+    if not children:
+        return
+    parent = core.ensure_operator_conversation()
+    for conv in children:
         conv.parent = parent
 
 

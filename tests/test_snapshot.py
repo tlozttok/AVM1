@@ -12,8 +12,10 @@ import os
 import pytest
 
 from avm.boot import boot
+from avm.core import PANEL_CID
 from avm.image import ImageError
-from avm.snapshot import SnapshotError, read_snapshot, write_atomic
+from avm.snapshot import SnapshotError, read_snapshot, snapshot, write_atomic
+from avm.types import Conversation, SystemMessage
 from persist_helpers import (
     assert_same_state, load_core, out_path, run_core, run_turns,
     write_image,
@@ -388,6 +390,56 @@ class TestRestoredInvariants:
         restored = load_core(image)
         restored.restore_from(snap)
         restored.check_invariants()  # 不抛即通过
+
+
+class TestHostPanelChildren:
+    """宿主侧对话（面板，cid=-1）不写进快照，但以它为父的对话要能恢复。
+
+    面板是宿主世界成员（快照不保存它，控制台启动时按固定 cid 重建）。以它作为
+    parent 创建的对话在快照里保留 `parent_cid=-1`：恢复时必须把子对话挂到重建出的
+    面板上，而不是报"父对话 cid=-1 不在快照里"（那是漏处理负 cid，不是快照损坏）。
+    """
+
+    @staticmethod
+    def _child_of_panel(core):
+        panel = core.ensure_operator_conversation()
+        assert panel.cid == PANEL_CID
+        child = Conversation(messages=[SystemMessage(content="子程序")], cid=0,
+                             is_sub=False, parent=panel, is_root=False)
+        core.register(child)
+        child.para_ref = core.para_ref
+        return child
+
+    def test_child_of_panel_survives_roundtrip(self, tmp_path):
+        image = write_image(tmp_path)
+        core = load_core(image)
+        child = self._child_of_panel(core)
+        snap = str(tmp_path / "snap.json")
+        core.snapshot_to(snap)
+
+        restored = load_core(image)
+        restored.restore_from(snap)
+        conv = restored.get_conversation(child.cid)
+        assert conv is not None
+        assert conv.parent is restored.get_conversation(PANEL_CID)
+        assert restored.get_conversation(PANEL_CID).attrs.get("hidden") == "1"
+        assert restored.is_hidden_cid(PANEL_CID)
+        # 面板初始在休眠队列（与冷启动时控制台创建它一样），只有中断能激活它。
+        assert PANEL_CID in restored.dormant_ids()
+        restored.check_invariants()  # 不抛即通过
+
+    def test_snapshot_has_no_host_conversation_entries(self, tmp_path):
+        """快照不保存宿主对话，也不把它的 cid 排进调度项（活跃/就绪/休眠/终结）。"""
+        image = write_image(tmp_path)
+        core = load_core(image)
+        core.ensure_operator_conversation()
+        core.set_active(PANEL_CID)  # 面板活跃时拍快照
+        doc = snapshot(core)
+
+        assert all(cid >= 0 for cid in (c["cid"] for c in doc["conversations"]))
+        assert doc["scheduler"]["active"] is None
+        for key in ("ready", "dormant", "finished"):
+            assert all(cid >= 0 for cid in doc["scheduler"][key]), key
 
 
 class TestSnapshotFormatVersion:
