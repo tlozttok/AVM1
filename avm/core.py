@@ -95,7 +95,7 @@ _OPERATOR_SYSTEM_PROMPT = (
 # 启动自带的内存节点：模型目录。普通内存节点，不是设备——不产生事件、不参与调度。
 # 名字里的点号是禁的（$MEM 寻址按点切段），所以 plm.* 与带点的模型 id 一律装进列表项的字段。
 MODEL_CATALOG_KEY = "model_catalog"
-_CATALOG_META = "模型目录：可用的 LLM 模型与本地 PLM；两侧都写明各自接受的参数"
+_CATALOG_META = "模型目录：可用的 LLM 模型与本地 PLM；两侧都写明各自接受的参数（基本数据一次读 summary 节点）"
 
 
 def _publish_memory_after(
@@ -1920,6 +1920,7 @@ class Core:
                 data=self.services.plm.catalog_entries(self.plms),
                 metadata="PLM 注册表：本地实现，不需要网络",
             )
+        self._refresh_catalog_summary()
 
 
     def refresh_model_catalog(self, timeout: float = 10.0) -> dict:
@@ -1970,7 +1971,61 @@ class Core:
             print(f"[AVM] 模型目录：{api} 接口取到 {len(items)} 个模型", file=sys.stderr)
             summary[api] = {"source": "api", "count": len(items)}
         self._warn_unlisted_para_model(interfaces)
+        self._refresh_catalog_summary()
         return {"interfaces": summary}
+
+    # -- 目录摘要（一次 memory_read 拿基本数据）--------------------------
+
+    def _refresh_catalog_summary(self) -> None:
+        """重建 `$MEM.model_catalog.summary`（作者 2026-11-26 定）。
+
+        目的：拿"有哪些接口/模型、para 能写哪些参数、有哪些 PLM"这类基本数据时，
+        不必按 llm → interfaces → <api> → models → 第 n 项逐层读。摘要只放基本
+        数据，逐模型元数据（name/context_window/...）仍按需读各接口节点。
+
+        派生字段每次安装/刷新都重算：目录静态字段遵循"已有不覆盖"，summary 是
+        由目录内容算出来的，不沿用旧值。
+        """
+        catalog = self.mem._data.get(MODEL_CATALOG_KEY)
+        if isinstance(catalog, MetaDict):
+            catalog["summary"] = self._catalog_summary_text(catalog)
+
+    def _catalog_summary_text(self, catalog: MetaDict) -> str:
+        """目录 → 紧凑文本：一行 default、一行每个接口、一行 PLM 名单。"""
+        lines = ["model_catalog（基本数据；逐模型元数据仍读 llm.interfaces.<api>）"]
+        llm = catalog.get("llm")
+        if isinstance(llm, MetaDict):
+            default = llm.get("default")
+            if isinstance(default, str) and default:
+                lines.append(f"default={default}")
+            interfaces = llm.get("interfaces")
+            if isinstance(interfaces, MetaDict):
+                for api, entry in interfaces.items():
+                    if not isinstance(entry, MetaDict):
+                        continue
+                    source = entry.get("source") or "unavailable"
+                    models = [
+                        e.get("id") for e in (entry.get("models") or [])
+                        if isinstance(e, MetaDict) and isinstance(e.get("id"), str)
+                    ]
+                    params = entry.get("params")
+                    names = list(params.keys()) if isinstance(params, MetaDict) else []
+                    model_text = ", ".join(models) if models else "(none)"
+                    lines.append(
+                        f"{api}: source={source}, models=[{model_text}], "
+                        f"params=[{', '.join(names)}]"
+                    )
+                    reason = entry.get("reason")
+                    if isinstance(reason, str) and reason:
+                        lines.append(f"{api}.reason={reason}")
+        plm = catalog.get("plm")
+        if isinstance(plm, MetaList):
+            names = [
+                e.get("name") for e in plm
+                if isinstance(e, MetaDict) and isinstance(e.get("name"), str)
+            ]
+            lines.append(f"plm=[{', '.join(names)}]（python 程序的 model 用这些名字）")
+        return "\n".join(lines)
 
     def _warn_unlisted_para_model(self, interfaces: MetaDict) -> None:
         """默认 para 的 model 不在该接口清单里时提醒运行者（例如用着已退役的别名）。"""

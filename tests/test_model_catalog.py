@@ -214,6 +214,48 @@ class TestCatalogNode:
             load_image(core, "whatever.json")
 
 
+class TestCatalogSummary:
+    """一次 memory_read 拿目录基本数据（作者 2026-11-26 定）。
+
+    背景：目录是普通内存节点，按 llm → interfaces → <api> → models → 第 n 项
+    逐层读要很多次 memory_read；summary 把「有哪些接口/模型、para 能写哪些参数、
+    有哪些 PLM」压成一段文本，一次读完。
+    """
+
+    def test_summary_is_readable_in_one_memory_read(self):
+        core, conv = _core()
+        text = core.unwrap("$MEM.model_catalog.summary")
+        assert isinstance(text, str)
+        assert "default=chat" in text
+        assert "chat: source=unavailable" in text
+        assert "plm.python" in text
+
+        _call(core, conv, "memory_read", {"ref": "$MEM.model_catalog.summary"})
+        assert "default=chat" in _responses(conv)[-1]
+
+    def test_summary_follows_refresh(self):
+        core, _conv = _core()
+        _install_fake_client(core, {"object": "list", "data": [{"id": "deepseek-flash"}]})
+        core.refresh_model_catalog()
+        text = core.unwrap("$MEM.model_catalog.summary")
+        assert "chat: source=api" in text
+        assert "deepseek-flash" in text
+
+    def test_summary_marks_unavailable_interface_with_reason(self):
+        core, _conv = _core()
+        _install_fake_client(core, RuntimeError("boom"))
+        core.refresh_model_catalog()
+        text = core.unwrap("$MEM.model_catalog.summary")
+        assert "chat: source=unavailable, models=[(none)]" in text
+        assert "chat.reason=" in text
+
+    def test_summary_lists_each_interface_params(self):
+        core = _core_with_interfaces(responses=FakeAdapter({"object": "list", "data": []}))
+        text = core.unwrap("$MEM.model_catalog.summary")
+        assert "responses: source=unavailable" in text
+        assert "max_output_tokens" in text
+
+
 # ----------------------------------------------------------------------
 # 刷新（各接口拉一次上游 /models）
 # ----------------------------------------------------------------------
