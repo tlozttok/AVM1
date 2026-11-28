@@ -24,8 +24,12 @@ class LMU:
 
     _client: Optional[OpenAI] = None
 
-    def __init__(self):
+    def __init__(self, api_key=None, base_url=None, headers=None, timeout=None):
         self._client = None
+        self._api_key = api_key
+        self._base_url = base_url
+        self._headers = headers
+        self._timeout = timeout
         self.last_call: Optional[dict] = None  # 最近一次 API 调用全文（供监测器写全文文件）
         self.last_request: Optional[dict] = None  # 最近一次请求的 model/messages（流式服务拼 last_call 用）
 
@@ -33,7 +37,16 @@ class LMU:
     def client(self):
         if self._client is None:
             load_dotenv()
-            self._client = OpenAI()
+            kwargs = {}
+            if self._api_key is not None:
+                kwargs["api_key"] = self._api_key
+            if self._base_url is not None:
+                kwargs["base_url"] = self._base_url
+            if self._headers is not None:
+                kwargs["default_headers"] = self._headers
+            if self._timeout is not None:
+                kwargs["timeout"] = self._timeout
+            self._client = OpenAI(**kwargs) if kwargs else OpenAI()
         return self._client
 
     def reset_client(self) -> None:

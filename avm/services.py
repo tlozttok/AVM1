@@ -22,5 +22,19 @@ def default_services() -> Services:
 
 
 def services_from_env(load_env: bool = True) -> Services:
-    """宿主启动时用：按环境变量装配全部可用 LLM 接口（chat 总在）。"""
+    """旧的宿主装配入口：按环境变量每接口装一个 provider（id 固定 "default"）。"""
     return Services(llm=LLMService.from_env(load_env=load_env))
+
+
+def services_from_host(config_path=None, load_env: bool = True) -> Services:
+    """宿主启动时用：有 LLM 供应方配置则按配置装配，否则回退旧的 env 单 provider。
+
+    配置错误抛 `LLMConfigError`（由宿主打印并退出）；配置文件路径优先级见
+    `avm/llm_config.py`。
+    """
+    from .llm_config import load_providers
+
+    providers, static = load_providers(config_path, load_env=load_env)
+    if providers is None:
+        return Services(llm=LLMService.from_env(load_env=False))
+    return Services(llm=LLMService.from_providers(providers, static_models=static))

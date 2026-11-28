@@ -26,7 +26,8 @@ from avm.boot import (
 from avm.exceptions import VMMemoryError, RunnerStop
 from avm.image import ImageError
 from avm.monitor import Monitor
-from avm.services import services_from_env
+from avm.llm_config import LLMConfigError, add_llm_config_arg
+from avm.services import services_from_host
 
 
 def _load_config(path: str) -> dict:
@@ -103,6 +104,7 @@ def _build_parser() -> argparse.ArgumentParser:
     add_core_dump_args(parser)
     add_restore_arg(parser)
     add_mode_arg(parser)
+    add_llm_config_arg(parser)
     return parser
 
 
@@ -154,15 +156,21 @@ def _resolve_options(args) -> dict:
         "mode": mode or "auto",
         "core_dump": args.core_dump,
         "no_core_dump": args.no_core_dump,
+        "llm_config": getattr(args, "llm_config", None),
     }
 
 
 def _boot(opts: dict):
     """加载镜像并返回内核；镜像有问题时打印原因返回 None（由 main 转成退出码 1）。"""
     try:
+        services = services_from_host(opts.get("llm_config"))
+    except LLMConfigError as e:
+        print(f"[AVM] LLM 配置错误: {e}", file=sys.stderr)
+        return None
+    try:
         return boot(opts["image"], mode=opts["mode"],
                     checkpoint_in=opts["checkpoint_in"], restore=opts["restore"],
-                    services=services_from_env())
+                    services=services)
     except (ImageError, VMMemoryError, OSError, ValueError) as e:
         print(f"[AVM] 镜像错误: {e}", file=sys.stderr)
         return None

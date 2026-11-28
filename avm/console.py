@@ -1497,8 +1497,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--checkpoint-in", metavar="PATH",
                         help="调试用：启动时加载单对话检查点（跳过 init）")
     from .boot import add_core_dump_args, add_mode_arg
+    from .llm_config import add_llm_config_arg
     add_core_dump_args(parser)
     add_mode_arg(parser)
+    add_llm_config_arg(parser)
     return parser
 
 
@@ -1509,15 +1511,21 @@ def _boot_core(args):
     退出码 1，不给 traceback。
     """
     from .boot import boot
-    from .services import services_from_env
+    from .llm_config import LLMConfigError
+    from .services import services_from_host
     from .exceptions import VMMemoryError
     from .image import ImageError
 
     try:
+        services = services_from_host(getattr(args, "llm_config", None))
+    except LLMConfigError as e:
+        print(f"[console] LLM 配置错误: {e}", file=sys.stderr)
+        return None
+    try:
         return boot(args.image, mode=args.mode,
                     checkpoint_in=args.checkpoint_in,
                     host_flags={"console": True},
-                    services=services_from_env())
+                    services=services)
     except (ImageError, VMMemoryError, OSError, ValueError) as e:
         print(f"[console] 镜像错误: {e}", file=sys.stderr)
         return None

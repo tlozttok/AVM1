@@ -13,5 +13,8 @@ web/dist/
 web/test-results/
 web/playwright-report/
 
+# 宿主 LLM 供应方配置（含端点/凭据引用，不入库；示例见 llm_providers.example.json）
+llm_providers.json
+
 # 持久运行镜像的落点（journal / snapshot / mem 写回）
 images/base/out/

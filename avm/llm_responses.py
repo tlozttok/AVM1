@@ -61,8 +61,12 @@ def _api_error(message: str, detail: Optional[dict] = None) -> APIError:
 class ResponsesAdapter:
     """Responses API 适配器：只有流式路径（`LLMService` 负责 drain 与提交）。"""
 
-    def __init__(self):
+    def __init__(self, api_key=None, base_url=None, headers=None, timeout=None):
         self._client = None
+        self._api_key = api_key
+        self._base_url = base_url
+        self._headers = headers
+        self._timeout = timeout
         self.last_call: Optional[dict] = None
         self.last_request: Optional[dict] = None
         self.last_dropped: list = []
@@ -71,7 +75,16 @@ class ResponsesAdapter:
     def client(self):
         if self._client is None:
             load_dotenv()
-            self._client = OpenAI()
+            kwargs = {}
+            if self._api_key is not None:
+                kwargs["api_key"] = self._api_key
+            if self._base_url is not None:
+                kwargs["base_url"] = self._base_url
+            if self._headers is not None:
+                kwargs["default_headers"] = self._headers
+            if self._timeout is not None:
+                kwargs["timeout"] = self._timeout
+            self._client = OpenAI(**kwargs) if kwargs else OpenAI()
         return self._client
 
     def api_param_names(self) -> tuple:
