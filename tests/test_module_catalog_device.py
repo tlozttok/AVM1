@@ -90,7 +90,7 @@ class TestVisibility:
                 "model_params": {
                     "kind": "dict",
                     "ctrl": {"type": "para"},
-                    "value": {"model": {"kind": "str", "value": "test-model"}},
+                    "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
                 },
             },
             "para_ref": "$MEM.model_params",

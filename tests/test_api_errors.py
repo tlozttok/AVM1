@@ -156,7 +156,7 @@ class TestLMUClassification:
         lmu._client = FakeClient
         core = Core()
         conv = core.start("sys", "hi")
-        para = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        para = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
 
         with pytest.raises(APIError) as excinfo:
             lmu.exec(conv, para)

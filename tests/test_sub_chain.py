@@ -15,7 +15,7 @@ def _parent_with_sub():
     parent = core.start("sys", "parent")
     other = core.start("sys", "other")
     core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
-    core.mem["para"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+    core.mem["para"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
     core.mem["u"] = "任务"
     parent.append_assistant_message("", tool_calls=[{
         "id": "call_sub", "type": "function",
@@ -84,7 +84,7 @@ class TestStrictOrdering:
         parent = core.start("sys", "parent")
         core.start("sys", "other")  # 另一个就绪对话
         core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
-        core.mem["para"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        core.mem["para"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core.mem["u"] = "任务"
         parent.append_assistant_message("", tool_calls=[{
             "id": "call_sub", "type": "function",
@@ -152,7 +152,7 @@ class TestSubLifecycle:
         core, parent, other, sub = _parent_with_sub()
         # sub 自己再创建一个亚对话（sub2）并等待返回
         core.mem["prog2"] = MetaDict(data={"content": "y"}, ctrl={"type": "settingup"})
-        core.mem["para2"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        core.mem["para2"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core._ready_cids.remove(sub.cid)
         core._active_cid = sub.cid
         core._process_return_calls(
@@ -178,7 +178,7 @@ class TestMultipleSubsInOneTurn:
         core = Core()
         parent = core.start("sys", "parent")
         core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
-        core.mem["para"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        core.mem["para"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core.mem["u"] = "任务"
         core._ready_cids.remove(parent.cid)
         parent.append_assistant_message("", tool_calls=[

@@ -42,7 +42,7 @@ def _service(events, observer=None):
 
 
 def _para(**extra):
-    data = {"model": "resp-model", "api": "responses"}
+    data = {"model": "resp-model", "api": "responses", "provider": "default"}
     data.update(extra)
     return MetaDict(data=data, ctrl={"type": "para"})
 

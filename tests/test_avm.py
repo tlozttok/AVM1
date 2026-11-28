@@ -201,7 +201,7 @@ class TestCreateChild:
         ])
         _new_root(core)
         core.mem["sys2"] = _settingup("child_sys")
-        core.mem["para"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         core.advance_conversation()
@@ -221,7 +221,7 @@ class TestCreateChild:
         ])
         _new_root(core)
         core.mem["sys2"] = _settingup("child_sys")
-        core.mem["para"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
         core.advance_conversation()
 
@@ -236,7 +236,7 @@ class TestCreateChild:
         ])
         _new_root(core)
         core.mem["prog"] = MetaDict(data={"name": "Analyzer", "content": "prog"}, ctrl={"type": "settingup"})
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         core.advance_conversation()
@@ -252,7 +252,7 @@ class TestCreateChild:
         ])
         _new_root(core)
         core.mem["s"] = _settingup("x")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
         core.advance_conversation()
 
@@ -268,7 +268,7 @@ class TestCreateChild:
         ])
         _new_root(core)
         core.mem["s"] = "not_a_program"
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         core.advance_conversation()
@@ -286,7 +286,7 @@ class TestCreateChild:
         ])
         _new_root(core)
         core.mem["manual"] = MetaDict(data={"overview": "..."})
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         core.advance_conversation()
@@ -322,7 +322,7 @@ class TestSendInstruction:
         ])
         root = _new_root(core)
         core.mem["s"] = _settingup("child_sys")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
         core.advance_conversation()  # root: create_cmd → 子休眠，root 活跃
         child = core._conv_by_cid[1]
@@ -423,7 +423,7 @@ class TestCreateSub:
         _new_root(core)
         core.mem["s"] = _settingup("sub_sys")
         core.mem["u"] = "sub_usr"
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         core.advance_conversation()
@@ -441,7 +441,7 @@ class TestCreateSub:
         _new_root(core)
         core.mem["s"] = "not_a_program"
         core.mem["u"] = "sub_usr"
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         core.advance_conversation()
@@ -481,7 +481,7 @@ class TestCreateSub:
         _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["u"] = "x"
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         # advance root: create sub
@@ -512,7 +512,7 @@ class TestCreateSub:
         _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["u"] = "x"
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
         core.advance_conversation()
 
@@ -582,7 +582,7 @@ class TestLMUExecCalled:
         core = Core()
         core.lmu = RecordingLMU()
         _new_root(core)
-        core.mem["model_params"] = MetaDict(data={"model": "gpt-4o"}, ctrl={"type": "para"})
+        core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "gpt-4o"}, ctrl={"type": "para"})
         core._active_cid = core._ready_cids.pop(0)
 
         core.advance_conversation()
@@ -688,7 +688,7 @@ class TestQueueSchedulingAndInterrupt:
         core._instruction_budget = 2
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         other = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._ready_cids.clear()
         core._ready_cids.append(other.cid)
@@ -717,9 +717,9 @@ class TestQueueSchedulingAndInterrupt:
         core._instruction_budget = 5
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core.mem["sub_sys"] = _settingup("sub")
-        core.mem["sub_p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["sub_p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         other = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._ready_cids.clear()
         core._ready_cids.append(other.cid)
@@ -790,7 +790,7 @@ class TestReasoningContent:
         core = make_core()
         core.lmu = lmu
         conv = _new_root(core)
-        para = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        para = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
 
         lmu.exec(conv, para)
         last = conv.messages[-1]
@@ -810,7 +810,7 @@ class TestReasoningContent:
         core = make_core()
         core.lmu = lmu
         conv = _new_root(core)
-        para = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        para = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
 
         lmu.exec(conv, para)
         assert conv.messages[-1].reasoning_content is None
@@ -829,7 +829,7 @@ class TestCloseInstruction:
     def _root_with_two(self, core):
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         c1 = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         c2 = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         return root, c1, c2
@@ -893,7 +893,7 @@ class TestCloseInstruction:
         ])
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._close_conversation(child.cid)
         core._active_cid = root.cid
@@ -909,7 +909,7 @@ class TestCloseInstruction:
         ])
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._close_conversation(child.cid)
         core._active_cid = root.cid
@@ -956,13 +956,13 @@ class TestEditMetadata:
 
     def test_get_by_key(self):
         core, root = self._root()
-        core.mem["a"] = MetaDict(data={}, ctrl={"type": "para"})
+        core.mem["a"] = MetaDict(data={"provider": "default", }, ctrl={"type": "para"})
         content, _ = self._exec(core, root, {"ref": "$MEM.a", "type": "get", "key": "type"})
         assert content == "para"
 
     def test_get_whole_ctrl(self):
         core, root = self._root()
-        core.mem["a"] = MetaDict(data={}, ctrl={"type": "para", "x": "1"})
+        core.mem["a"] = MetaDict(data={"provider": "default", }, ctrl={"type": "para", "x": "1"})
         content, _ = self._exec(core, root, {"ref": "$MEM.a", "type": "get"})
         assert content == '{"type": "para", "x": "1"}'
 
@@ -974,20 +974,20 @@ class TestEditMetadata:
 
     def test_get_missing_key_errors(self):
         core, root = self._root()
-        core.mem["a"] = MetaDict(data={}, ctrl={"type": "para"})
+        core.mem["a"] = MetaDict(data={"provider": "default", }, ctrl={"type": "para"})
         content, _ = self._exec(core, root, {"ref": "$MEM.a", "type": "get", "key": "nope"})
         assert "ctrl 中没有键" in content
 
     def test_del(self):
         core, root = self._root()
-        core.mem["a"] = MetaDict(data={}, ctrl={"type": "para", "x": "1"})
+        core.mem["a"] = MetaDict(data={"provider": "default", }, ctrl={"type": "para", "x": "1"})
         content, _ = self._exec(core, root, {"ref": "$MEM.a", "type": "del", "key": "type"})
         assert core.mem["a"].get_ctrl() == {"x": "1"}
         assert "已删除" in content
 
     def test_del_missing_key_errors(self):
         core, root = self._root()
-        core.mem["a"] = MetaDict(data={}, ctrl={"type": "para"})
+        core.mem["a"] = MetaDict(data={"provider": "default", }, ctrl={"type": "para"})
         content, _ = self._exec(core, root, {"ref": "$MEM.a", "type": "del", "key": "nope"})
         assert "ctrl 中没有键" in content
 
@@ -1043,7 +1043,7 @@ class TestParaTypeCheck:
         core = make_core()
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         child.para_ref = "$MEM.s"  # 把 para_ref 指向程序节点
 

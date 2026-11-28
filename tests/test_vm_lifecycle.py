@@ -38,7 +38,7 @@ THREE_TURNS = [
 
 PY_PARA = {
     "kind": "dict", "ctrl": {"type": "para"},
-    "value": {"model": {"kind": "str", "value": "plm.python"}},
+    "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.python"}},
 }
 
 
@@ -69,7 +69,7 @@ def _guest_mem(*, idle_code=None, boot_code=None, shutdown_code=None):
         "para": {"kind": "dict", "value": {"python": PY_PARA}},
         "model_params": {
             "kind": "dict", "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         },
         "programs": {"kind": "dict", "value": {
             "init": _py_program(
@@ -146,7 +146,7 @@ def _power_mem():
     return {
         "model_params": {
             "kind": "dict", "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         },
         "programs": {"kind": "dict", "value": {"main": {
             "kind": "dict", "ctrl": {"type": "settingup"},
@@ -179,7 +179,7 @@ class TestResume:
         mem = {
             "model_params": {
                 "kind": "dict", "ctrl": {"type": "para"},
-                "value": {"model": {"kind": "str", "value": "test-model"}},
+                "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
             },
             "programs": {"kind": "dict", "value": {"main": {
                 "kind": "dict", "ctrl": {"type": "settingup"},

@@ -26,7 +26,7 @@ def _batch(core, cid):
 
 def _setup():
     core = Core()
-    core.mem["model_params"] = MetaDict(data={"model": "gpt-4o-mini"}, ctrl={"type": "para"})
+    core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "gpt-4o-mini"}, ctrl={"type": "para"})
     core.mem["calc_program"] = MetaDict(data={"name": "calc", "content": ""}, ctrl={"type": "python"})
     core.mem["calc_params"] = MetaDict(data={"model": "plm.simple"}, ctrl={"type": "para"})
     root = core.start("sys", "hello", "$MEM.model_params")
@@ -96,7 +96,7 @@ def test_python_conversation_wrong_model_rejected_at_creation():
     2026-10-16 起这条走模型目录的命名空间校验（输入边界），不再等第一次推理。
     """
     core, root = _setup()
-    core.mem["calc_params"] = MetaDict(data={"model": "not_a_plm"}, ctrl={"type": "para"})
+    core.mem["calc_params"] = MetaDict(data={"provider": "default", "model": "not_a_plm"}, ctrl={"type": "para"})
     core.lmu = MockLMU([
         (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params"}}], None),
     ])

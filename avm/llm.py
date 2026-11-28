@@ -118,11 +118,9 @@ class LLMService:
             raise _adapter_error(
                 f"LLM 接口 {api!r} 未配置（可用：{sorted(self._providers)}）")
         if provider is None or provider == "":
-            if len(mapping) == 1:
-                return next(iter(mapping.values()))
             raise _adapter_error(
-                f"LLM 调用缺少 provider：接口 {api!r} 有多个 provider"
-                f"（{sorted(mapping)}），请显式指定")
+                f"LLM 调用缺少 provider：LLM 对话必须显式声明 provider"
+                f"（接口 {api!r} 可用：{sorted(mapping)}）")
         if provider not in mapping:
             raise _adapter_error(
                 f"LLM provider {provider!r} 未配置（接口 {api!r} 可用：{sorted(mapping)}）")

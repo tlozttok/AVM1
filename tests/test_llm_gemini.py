@@ -35,7 +35,7 @@ def _client(chunks, captured, status=200, body=None):
 
 
 def _para(**extra):
-    data = {"model": "gemini-test", "api": "gemini"}
+    data = {"model": "gemini-test", "api": "gemini", "provider": "default"}
     data.update(extra)
     return MetaDict(data=data, ctrl={"type": "para"})
 

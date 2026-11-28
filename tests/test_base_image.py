@@ -29,7 +29,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE_IMAGE = os.path.join(REPO, "images", "base", "base.json")
 PY_PARA = {
     "kind": "dict", "ctrl": {"type": "para"},
-    "value": {"model": {"kind": "str", "value": "plm.python"}},
+    "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.python"}},
 }
 
 

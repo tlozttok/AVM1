@@ -204,7 +204,7 @@ def _add_command(image, name, content):
     paras[name] = {
         "kind": "dict",
         "ctrl": {"type": "para"},
-        "value": {"model": {"kind": "str", "value": "plm.command"}},
+        "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.command"}},
     }
     programs[name] = {
         "kind": "dict",

@@ -225,19 +225,36 @@ def _check_model_namespace(core: 'Core', program_type: str, para: MetaDict, para
             f"{para_ref} 的 api {api!r} 未配置（可用：{available_apis}）"
         )
     interface = interfaces[api]
-    if not isinstance(interface, MetaDict) or interface.get("source") != "api":
+    providers = interface.get("providers") if isinstance(interface, MetaDict) else None
+    if not isinstance(providers, MetaDict):
+        providers = MetaDict(data={}, metadata="按 provider 分栏")
+    available_providers = sorted(providers.keys())
+    provider = para.get("provider")
+    if not isinstance(provider, str) or not provider:
+        raise IllegalOperationError(
+            f"{para_ref} 缺少 provider：LLM 对话必须显式声明 provider"
+            f"（{api} 接口可用：{available_providers}）"
+        )
+    pentry = providers.get(provider)
+    if not isinstance(pentry, MetaDict):
+        raise IllegalOperationError(
+            f"{para_ref} 的 provider {provider!r} 不在 {api} 接口里"
+            f"（可用：{available_providers}）"
+        )
+    if pentry.get("source") not in ("api", "config"):
         print(
-            f"[AVM] 模型目录：{api} 接口未取到上游清单，跳过模型名校验："
+            f"[AVM] 模型目录：{api}/{provider} 未取到上游清单，跳过模型名校验："
             f"{para_ref} 的 model {model!r}",
             file=sys.stderr,
         )
         return
     listed = sorted(
-        e.get("id") for e in (interface.get("models") or []) if isinstance(e, MetaDict)
+        e.get("id") for e in (pentry.get("models") or []) if isinstance(e, MetaDict)
     )
     if model not in listed:
         raise IllegalOperationError(
-            f"{para_ref} 的 model {model!r} 不在 {api} 接口的模型清单里（可用：{listed}）"
+            f"{para_ref} 的 model {model!r} 不在 {api}/{provider} 的模型清单里"
+            f"（可用：{listed}）"
         )
 
 
@@ -1877,11 +1894,27 @@ class Core:
     # 节点，但它的字段由适配器清单（services.llm.interfaces）决定，跟着启动流程走。
     # ------------------------------------------------------------------
 
+    def _llm_providers(self) -> dict:
+        """`{api: {provider: adapter}}`；旧假服务只有 `interfaces()` 时包成单 provider。"""
+        service = self.services.llm
+        getter = getattr(service, "providers", None)
+        if callable(getter):
+            return getter()
+        return {api: {"default": adapter}
+                for api, adapter in service.interfaces().items()}
+
+    def _llm_static_models(self, api: str, provider: str) -> list:
+        getter = getattr(self.services.llm, "static_models", None)
+        if callable(getter):
+            return list(getter(api, provider))
+        return []
+
     def install_model_catalog(self) -> None:
         """安装/补齐模型目录的静态部分。幂等；镜像或检查点里已有的字段不覆盖。
 
         整树替换（load_image）之后必须重装一次，否则镜像会把启动节点冲掉。
-        静态部分不依赖网络：LLM 各接口的参数白名单、PLM 注册表、必填字段。
+        静态部分不依赖网络：LLM 接口的参数白名单、各接口下已装配的 provider、
+        provider 的静态模型清单、PLM 注册表、必填字段。
         """
         root = self.mem._data
         catalog = root.get(MODEL_CATALOG_KEY)
@@ -1891,30 +1924,51 @@ class Core:
         llm = catalog.get("llm")
         if not isinstance(llm, MetaDict):
             llm = MetaDict(data={},
-                           metadata="可用的 LLM 模型；按接口分栏（interfaces），default 是缺省接口")
+                           metadata="可用的 LLM 模型；按接口分栏（interfaces），每个接口下按 provider 分栏")
             catalog["llm"] = llm
         llm.setdefault("default", "chat")
         interfaces = llm.get("interfaces")
         if not isinstance(interfaces, MetaDict):
-            interfaces = MetaDict(data={}, metadata="按接口（chat/responses/anthropic/gemini）分栏")
+            interfaces = MetaDict(
+                data={},
+                metadata="按接口（chat/responses/anthropic/gemini）分栏；接口下按 provider 分栏",
+            )
             llm["interfaces"] = interfaces
-        for api, adapter in self.services.llm.interfaces().items():
+        for api, mapping in self._llm_providers().items():
             entry = interfaces.get(api)
             if not isinstance(entry, MetaDict):
-                entry = MetaDict(data={}, metadata=f"{api} 接口：参数与上游模型清单")
+                entry = MetaDict(data={}, metadata=f"{api} 接口：参数与各 provider 的模型清单")
                 interfaces[api] = entry
-            entry.setdefault("source", "unavailable")
-            entry.setdefault("required", "model")
             params = entry.get("params")
             if not isinstance(params, MetaDict):
                 params = MetaDict(data={}, metadata="可以写进 para 的 API 参数（model 之外全部可选）")
                 entry["params"] = params
-            numeric = set(getattr(adapter, "numeric_param_names", lambda: ())())
-            for name in adapter.api_param_names():
+            # 参数名按接口声明（provider 能力差异本计划不做，见 plan 待定夺 14）。
+            first = next(iter(mapping.values()))
+            numeric = set(getattr(first, "numeric_param_names", lambda: ())())
+            for name in first.api_param_names():
                 if name not in params:
                     params[name] = "数值型" if name in numeric else "字符串/原样"
-            if not isinstance(entry.get("models"), MetaList):
-                entry["models"] = MetaList(data=[], metadata="上游模型清单；每项一个 id")
+            providers = entry.get("providers")
+            if not isinstance(providers, MetaDict):
+                providers = MetaDict(data={}, metadata="按 provider 分栏：每个供应方一份模型清单")
+                entry["providers"] = providers
+            for provider in mapping:
+                pentry = providers.get(provider)
+                if not isinstance(pentry, MetaDict):
+                    pentry = MetaDict(data={}, metadata=f"{api}/{provider}：上游模型清单")
+                    providers[provider] = pentry
+                pentry.setdefault("source", "unavailable")
+                pentry.setdefault("required", "model")
+                if not isinstance(pentry.get("models"), MetaList):
+                    static = self._llm_static_models(api, provider)
+                    pentry["models"] = MetaList(
+                        data=[MetaDict(data={"id": m}, metadata="配置里的静态模型 id")
+                              for m in static],
+                        metadata="上游模型清单；每项一个 id",
+                    )
+                    if static:
+                        pentry["source"] = "config"
         if not isinstance(catalog.get("plm"), MetaList):
             catalog["plm"] = MetaList(
                 data=self.services.plm.catalog_entries(self.plms),
@@ -1924,53 +1978,81 @@ class Core:
 
 
     def refresh_model_catalog(self, timeout: float = 10.0) -> dict:
-        """拉一次各接口的 `/models` 写进目录；单接口失败不抛、不影响其它接口。
+        """拉一次各 (接口, provider) 的 `/models`；单 provider 失败不抛、不影响其它。
 
         每个适配器负责信封校验与字段归一化（parse_models）；Core 只写内存并汇总。
+        配置里有静态 `models` 的 provider 在取不到时保留静态清单（source="config"）。
         清单只当参考——取不到不拦启动，也不拦模型名（后者见 _check_model_namespace）。
         """
         self.install_model_catalog()
         interfaces = self.mem._data[MODEL_CATALOG_KEY]["llm"]["interfaces"]
         summary = {}
-        for api, adapter in self.services.llm.interfaces().items():
+        for api, mapping in self._llm_providers().items():
             entry = interfaces.get(api)
             if not isinstance(entry, MetaDict):
                 continue
-            try:
-                payload = adapter.fetch_models_raw(timeout)
-                entries = adapter.parse_models(payload)
-            except Exception as e:
-                reason = f"{type(e).__name__}: {e}"
-                entry["source"] = "unavailable"
-                entry["reason"] = reason
-                print(
-                    f"[AVM] 模型目录：{api} 接口没能取到上游清单（{reason}），"
-                    f"本轮不校验该接口的模型名",
-                    file=sys.stderr,
-                )
-                summary[api] = {"source": "unavailable", "reason": reason}
+            providers = entry.get("providers")
+            if not isinstance(providers, MetaDict):
                 continue
-            items = []
-            for item in entries:
-                if not isinstance(item, dict):
+            api_summary = {}
+            for provider, adapter in mapping.items():
+                pentry = providers.get(provider)
+                if not isinstance(pentry, MetaDict):
                     continue
-                model_id = item.get("id")
-                if not isinstance(model_id, str) or not model_id:
+                try:
+                    payload = adapter.fetch_models_raw(timeout)
+                    entries = adapter.parse_models(payload)
+                except Exception as e:
+                    reason = f"{type(e).__name__}: {e}"
+                    kept = pentry.get("models")
+                    has_static = (isinstance(kept, MetaList) and len(kept) > 0
+                                  and bool(self._llm_static_models(api, provider)))
+                    if has_static:
+                        pentry["source"] = "config"
+                        pentry["reason"] = reason
+                        print(
+                            f"[AVM] 模型目录：{api}/{provider} 没能取到上游清单（{reason}），"
+                            f"继续使用配置里的静态清单",
+                            file=sys.stderr,
+                        )
+                        api_summary[provider] = {"source": "config",
+                                                 "count": len(kept), "reason": reason}
+                    else:
+                        pentry["source"] = "unavailable"
+                        pentry["reason"] = reason
+                        if not isinstance(kept, MetaList):
+                            pentry["models"] = MetaList(
+                                data=[], metadata="上游模型清单；每项一个 id")
+                        print(
+                            f"[AVM] 模型目录：{api}/{provider} 没能取到上游清单（{reason}），"
+                            f"本轮不校验该 provider 的模型名",
+                            file=sys.stderr,
+                        )
+                        api_summary[provider] = {"source": "unavailable", "reason": reason}
                     continue
-                meta = MetaDict(data={"id": model_id}, metadata="上游模型 id")
-                for key, value in item.items():
-                    if key == "id" or value is None:
+                items = []
+                for item in entries:
+                    if not isinstance(item, dict):
                         continue
-                    meta[key] = (", ".join(str(v) for v in value)
-                                 if isinstance(value, list) else str(value))
-                items.append(meta)
-            entry["models"] = MetaList(data=items, metadata="上游模型清单；每项一个 id")
-            entry["source"] = "api"
-            if "reason" in entry:
-                del entry["reason"]
-            print(f"[AVM] 模型目录：{api} 接口取到 {len(items)} 个模型", file=sys.stderr)
-            summary[api] = {"source": "api", "count": len(items)}
-        self._warn_unlisted_para_model(interfaces)
+                    model_id = item.get("id")
+                    if not isinstance(model_id, str) or not model_id:
+                        continue
+                    meta = MetaDict(data={"id": model_id}, metadata="上游模型 id")
+                    for key, value in item.items():
+                        if key == "id" or value is None:
+                            continue
+                        meta[key] = (", ".join(str(v) for v in value)
+                                     if isinstance(value, list) else str(value))
+                    items.append(meta)
+                pentry["models"] = MetaList(data=items, metadata="上游模型清单；每项一个 id")
+                pentry["source"] = "api"
+                if "reason" in pentry:
+                    del pentry["reason"]
+                print(f"[AVM] 模型目录：{api}/{provider} 取到 {len(items)} 个模型",
+                      file=sys.stderr)
+                api_summary[provider] = {"source": "api", "count": len(items)}
+            summary[api] = {"providers": api_summary}
+        self._warn_unlisted_para_model()
         self._refresh_catalog_summary()
         return {"interfaces": summary}
 
@@ -1991,8 +2073,9 @@ class Core:
             catalog["summary"] = self._catalog_summary_text(catalog)
 
     def _catalog_summary_text(self, catalog: MetaDict) -> str:
-        """目录 → 紧凑文本：一行 default、一行每个接口、一行 PLM 名单。"""
-        lines = ["model_catalog（基本数据；逐模型元数据仍读 llm.interfaces.<api>）"]
+        """目录 → 紧凑文本：一行 default、每个接口一行、每个 provider 一行、一行 PLM。"""
+        lines = ["model_catalog（基本数据；逐 provider 模型元数据仍读 "
+                 "llm.interfaces.<api>.providers.<provider>）"]
         llm = catalog.get("llm")
         if isinstance(llm, MetaDict):
             default = llm.get("default")
@@ -2003,21 +2086,31 @@ class Core:
                 for api, entry in interfaces.items():
                     if not isinstance(entry, MetaDict):
                         continue
-                    source = entry.get("source") or "unavailable"
-                    models = [
-                        e.get("id") for e in (entry.get("models") or [])
-                        if isinstance(e, MetaDict) and isinstance(e.get("id"), str)
-                    ]
                     params = entry.get("params")
                     names = list(params.keys()) if isinstance(params, MetaDict) else []
-                    model_text = ", ".join(models) if models else "(none)"
+                    providers = entry.get("providers")
+                    provider_names = (list(providers.keys())
+                                      if isinstance(providers, MetaDict) else [])
                     lines.append(
-                        f"{api}: source={source}, models=[{model_text}], "
-                        f"params=[{', '.join(names)}]"
+                        f"{api}: params=[{', '.join(names)}], "
+                        f"providers=[{', '.join(provider_names)}]"
                     )
-                    reason = entry.get("reason")
-                    if isinstance(reason, str) and reason:
-                        lines.append(f"{api}.reason={reason}")
+                    if not isinstance(providers, MetaDict):
+                        continue
+                    for provider, pentry in providers.items():
+                        if not isinstance(pentry, MetaDict):
+                            continue
+                        source = pentry.get("source") or "unavailable"
+                        models = [
+                            e.get("id") for e in (pentry.get("models") or [])
+                            if isinstance(e, MetaDict) and isinstance(e.get("id"), str)
+                        ]
+                        model_text = ", ".join(models) if models else "(none)"
+                        lines.append(
+                            f"{api}.{provider}: source={source}, models=[{model_text}]")
+                        reason = pentry.get("reason")
+                        if isinstance(reason, str) and reason:
+                            lines.append(f"{api}.{provider}.reason={reason}")
         plm = catalog.get("plm")
         if isinstance(plm, MetaList):
             names = [
@@ -2027,8 +2120,8 @@ class Core:
             lines.append(f"plm=[{', '.join(names)}]（python 程序的 model 用这些名字）")
         return "\n".join(lines)
 
-    def _warn_unlisted_para_model(self, interfaces: MetaDict) -> None:
-        """默认 para 的 model 不在该接口清单里时提醒运行者（例如用着已退役的别名）。"""
+    def _warn_unlisted_para_model(self) -> None:
+        """默认 para 的 model 不在其显式 provider 的清单里时提醒运行者。"""
         try:
             para = self.unwrap(self.para_ref, for_llm=False)
         except Exception:
@@ -2038,15 +2131,39 @@ class Core:
         model = para.get("model")
         if not isinstance(model, str) or not model:
             return
-        api = para.get("api") or "chat"
-        entry = interfaces.get(api)
-        if not isinstance(entry, MetaDict) or entry.get("source") != "api":
+        catalog = self.mem._data.get(MODEL_CATALOG_KEY)
+        if not isinstance(catalog, MetaDict):
             return
-        listed = {e.get("id") for e in (entry.get("models") or []) if isinstance(e, MetaDict)}
+        plm_names = {e.get("name") for e in (catalog.get("plm") or [])
+                     if isinstance(e, MetaDict)}
+        if model in plm_names:
+            return  # 默认 para 指向 python 程序（PLM），不需要 provider
+        llm = catalog.get("llm")
+        interfaces = llm.get("interfaces") if isinstance(llm, MetaDict) else None
+        if not isinstance(interfaces, MetaDict):
+            return
+        api = para.get("api") or (llm.get("default") if isinstance(llm, MetaDict) else None) or "chat"
+        entry = interfaces.get(api)
+        providers = entry.get("providers") if isinstance(entry, MetaDict) else None
+        if not isinstance(providers, MetaDict):
+            return
+        provider = para.get("provider")
+        if not isinstance(provider, str) or not provider:
+            print(
+                f"[AVM] 模型目录：默认 para {self.para_ref} 缺少 provider"
+                f"（LLM 对话必须显式声明；{api} 接口可用：{sorted(providers.keys())}）",
+                file=sys.stderr,
+            )
+            return
+        pentry = providers.get(provider)
+        if not isinstance(pentry, MetaDict) or pentry.get("source") not in ("api", "config"):
+            return
+        listed = {e.get("id") for e in (pentry.get("models") or [])
+                  if isinstance(e, MetaDict)}
         if model not in listed:
             print(
-                f"[AVM] 模型目录：para {self.para_ref} 的 model {model!r} 不在 {api} 接口的清单里"
-                f"（可能是拼写错误或已退役的别名）",
+                f"[AVM] 模型目录：para {self.para_ref} 的 model {model!r} 不在 "
+                f"{api}/{provider} 的清单里（可能是拼写错误或已退役的别名）",
                 file=sys.stderr,
             )
 

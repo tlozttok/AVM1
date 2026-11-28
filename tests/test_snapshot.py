@@ -203,7 +203,7 @@ class TestDevices:
         mem = {
             "model_params": {
                 "kind": "dict", "ctrl": {"type": "para"},
-                "value": {"model": {"kind": "str", "value": "test-model"}},
+                "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
             },
             "programs": {"kind": "dict", "value": {"main": {
                 "kind": "dict", "ctrl": {"type": "settingup"},
@@ -315,12 +315,12 @@ PLM_IMAGE_COUNTER = {
     "counter_params": {
         "kind": "dict",
         "ctrl": {"type": "para"},
-        "value": {"model": {"kind": "str", "value": "plm.python"}},
+        "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.python"}},
     },
     "counter": {"kind": "str", "value": "0"},
     "model_params": {
         "kind": "dict", "ctrl": {"type": "para"},
-        "value": {"model": {"kind": "str", "value": "test-model"}},
+        "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
     },
     "programs": {"kind": "dict", "value": {"main": {
         "kind": "dict", "ctrl": {"type": "settingup"},

@@ -143,9 +143,11 @@ class TestServiceProviders:
         with pytest.raises(Exception, match=r"\['a', 'b'\]"):
             service.adapter_for(_para(provider="zzz"))
 
-    def test_single_provider_can_still_resolve_without_provider_in_p1(self):
+    def test_single_provider_still_requires_explicit_provider(self):
         service = LLMService.from_providers({"chat": {"a": {"api_key": "ka"}}})
-        assert service.adapter_for(_para())._api_key == "ka"
+        with pytest.raises(Exception, match="缺少 provider"):
+            service.adapter_for(_para())
+        assert service.adapter_for(_para(provider="a"))._api_key == "ka"
 
     def test_from_env_uses_default_provider_id(self):
         service = LLMService.from_env(env={"OPENAI_API_KEY": "k"}, load_env=False)

@@ -23,7 +23,7 @@ from avm.types import MetaDict, MetaList, StrNode
 
 def _core():
     core = Core()
-    core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+    core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
     core._active_cid = root.cid

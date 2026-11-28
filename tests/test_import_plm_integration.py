@@ -89,13 +89,13 @@ def _image(program_content, user_code, caps_imports=None):
         "plm_params": {
             "kind": "dict",
             "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "plm.python"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.python"}},
         },
         "user": {"kind": "str", "value": user_code},
         "model_params": {
             "kind": "dict",
             "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         },
     }
     return {

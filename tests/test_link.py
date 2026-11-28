@@ -160,7 +160,7 @@ class TestImageBuiltin:
                 "model_params": {
                     "kind": "dict",
                     "ctrl": {"type": "para"},
-                    "value": {"model": {"kind": "str", "value": "test"}},
+                    "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test"}},
                 },
                 "game": {
                     "kind": "dict",
@@ -232,7 +232,7 @@ class TestEventTransparency:
     def test_alias_register_no_owner_check_and_after_memory(self):
         core = Core()
         root = _new_root(core)
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._dormant_cids.append(sink.cid)
@@ -261,7 +261,7 @@ class TestEventTransparency:
     def test_alias_after_payload_ref_is_alias(self):
         core = Core()
         root = _new_root(core)
-        core.mem["p"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._dormant_cids.append(sink.cid)

@@ -302,9 +302,9 @@ class MockLMU:
 
 def _setup_core(program_content, model):
     core = Core()
-    core.mem["model_params"] = MetaDict(data={"model": "gpt"}, ctrl={"type": "para"})
+    core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "gpt"}, ctrl={"type": "para"})
     core.mem["program"] = MetaDict(data={"content": program_content}, ctrl={"type": "python"})
-    core.mem["params"] = MetaDict(data={"model": model}, ctrl={"type": "para"})
+    core.mem["params"] = MetaDict(data={"provider": "default", "model": model}, ctrl={"type": "para"})
     root = core.start("sys", "hello", "$MEM.model_params")
     root.name = "init"
     core._ready_cids.clear()

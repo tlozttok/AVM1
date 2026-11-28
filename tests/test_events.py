@@ -57,7 +57,7 @@ def _settingup(content="sys"):
 
 
 def _para():
-    return MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+    return MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
 
 
 # ------------------------------------------------------------------

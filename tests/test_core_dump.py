@@ -130,7 +130,7 @@ class TestImageFields:
             "meta": {"version": 1},
             "mem": {
                 "model_params": {"kind": "dict", "ctrl": {"type": "para"},
-                                 "value": {"model": {"kind": "str", "value": "gpt-4"}}},
+                                 "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "gpt-4"}}},
             },
         }
         doc.update(extra)

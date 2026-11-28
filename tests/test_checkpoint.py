@@ -13,7 +13,7 @@ from avm.memory_device import InputsListDevice
 
 
 def _root(core):
-    core.mem["model_params"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+    core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "hello")
     conv.name = "init"
     return conv
@@ -191,7 +191,7 @@ class TestSaveDebugCommand:
     def test_prompt_shows_waiting_conversation_identity(self, monkeypatch):
         """输入提示标明正在等待输入的对话身份，避免黑屏裸等"""
         core = Core()
-        core.mem["model_params"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         root = core.start("sys", "hello")
         root.name = "tester"
         core._active_cid = root.cid

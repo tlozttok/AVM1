@@ -76,7 +76,7 @@ def test_core_advances_with_injected_llm_service():
     core = _core()
     conv = core.start("sys", "hi")
     core._active_cid = conv.cid
-    core.mem["para"] = MetaDict(data={"model": "fake-model"}, ctrl={"type": "para"})
+    core.mem["para"] = MetaDict(data={"provider": "default", "model": "fake-model"}, ctrl={"type": "para"})
     conv.para_ref = "$MEM.para"
 
     core.advance_conversation()
@@ -174,7 +174,7 @@ def test_boot_accepts_injected_services(tmp_path):
     image = {
         "meta": {"version": 1},
         "mem": {"model_params": {"kind": "dict", "ctrl": {"type": "para"},
-                                 "value": {"model": {"kind": "str", "value": "m"}}}},
+                                 "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "m"}}}},
     }
     path = tmp_path / "image.json"
     path.write_text(_json.dumps(image), encoding="utf-8")

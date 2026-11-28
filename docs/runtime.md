@@ -162,12 +162,33 @@ Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话�
 启动自带的普通内存节点（不是设备、不产生事件），由 `Core.install_model_catalog()` 在 `Core()` 与镜像装载之后安装，镜像或检查点里已有的字段不覆盖。作用是让对话读得到"有哪些模型可用、各自要什么参数"，并给 `create_cmd` / `create_sub` 的命名空间校验提供依据。
 
 - `llm`：`default`（缺省接口，当前为 `"chat"`）与 `interfaces`（按接口分栏的普通 dict，只列宿主已装配的接口）：
-  - `interfaces.<api>`：`api` 取 `chat` / `responses` / `anthropic` / `gemini`；每栏有 `source`（`"api"` 已从该接口上游 `/models` 取到 / `"unavailable"` 没取到 / `"image"` 镜像自带）、`reason`（取不到时的原因）、`required`（`"model"`）、`params`（该接口接受的 para 参数，数值型由适配器标注）、`models`（该接口的上游清单，每项 `id` 加可选元数据：`name` / `owned_by` / `context_window` / `max_output_tokens` / 输入输出模态 / `reasoning_effort_levels` / `default_effort_level`）。
-  - para 的 `api` 选择接口（缺省 `chat`），`model` 按该接口的清单校验；接口未装配或模型不在清单时拒绝建对话，清单取不到时只警告（见下文命名空间校验）。
+  - `interfaces.<api>`：`api` 取 `chat` / `responses` / `anthropic` / `gemini`；有 `params`（该接口接受的 para 参数，数值型由适配器标注）与 `providers`（按供应方分栏的普通 dict）。
+  - `interfaces.<api>.providers.<provider>`：每个供应方一份；`provider` 是宿主配置里的 id（不含点号，可 `$MEM` 寻址）；有 `source`（`"api"` 已从该 provider 的上游 `/models` 取到 / `"config"` 用配置里的静态清单 / `"unavailable"` 没取到）、`reason`（取不到时的原因）、`required`（`"model"`）、`models`（该 provider 的上游清单，每项 `id` 加可选元数据：`name` / `owned_by` / `context_window` / `max_output_tokens` / 输入输出模态 / `reasoning_effort_levels` / `default_effort_level`）。
+  - para 用 `api` 选择接口（缺省 `chat`）、用 `provider` 选择供应方（**LLM 对话必填**）；`model` 按该 `api`/`provider` 的清单校验；接口或 provider 未装配、model 不在清单时拒绝建对话，清单取不到时只警告（见下文命名空间校验）。
 - `plm`：列表，每项 `name`（`plm.simple` 等）、`required`、`params`（`只有 model 有效；tools 由内核注入；LLM 参数无效`）与来自类文档串首行的说明；宿主独占的 PLM（如 `plm.operator`）不列进这个列表——模型目录是对话可见面。
-- `summary`：一段紧凑文本，一次 `memory_read` 就能拿到目录基本数据（一行 `default`；每个接口一行 `source` + `models` 的 id 列表 + `params` 参数名，取不到清单时附 `.<api>.reason`；一行 PLM 名单）。逐模型元数据（`name` / `context_window` / …）仍在 `llm.interfaces.<api>.models` 节点里按需读。`summary` 是派生字段：目录安装与刷新时重建，不受「镜像里已有的字段不覆盖」约束。
+- `summary`：一段紧凑文本，一次 `memory_read` 就能拿到目录基本数据（一行 `default`；每个接口一行 `params` 参数名与 provider 名单；每个 provider 一行 `source` + `models` 的 id 列表，取不到清单时附 `.<api>.<provider>.reason`；一行 PLM 名单）。逐模型元数据（`name` / `context_window` / …）仍在 `llm.interfaces.<api>.providers.<provider>.models` 节点里按需读。`summary` 是派生字段：目录安装与刷新时重建，不受「镜像里已有的字段不覆盖」约束。
 - 名字（`plm.*` 与带点的模型 id）装在列表项的 `name` / `id` 字段里，不当键——`$MEM` 寻址按点号切段，带点的键读不回来。
-- `Core.refresh_model_catalog(timeout)` 拉一次上游 `GET {base_url}/models` 填充 `models`：自己校验信封（`object="list"` 且 `data` 是数组）、除 `id` 外全部按可选字段读、任何失败都收敛成 `source="unavailable"` 并只打一行 stderr。原始响应的解析兼容 openai 各版本（1.x 的 `.json()`、2.x 的 `.http_response`/`.text`），不依赖 SDK 的强类型页面对象；该解析在 LLM 服务模块（`avm/llm.py`）里，目录节点写入仍由 Core 负责。清单只当参考：取不到时不拦启动，也不拦模型名。宿主在启动时调一次（`avm/boot.py` 的 `start_core`）。
+- `Core.refresh_model_catalog(timeout)` 对每个已装配的 `(接口, provider)` 各拉一次上游 `GET {base_url}/models`，填进该 provider 的 `models`：信封校验与字段归一化由适配器的 `parse_models` 负责（OpenAI / Anthropic / Gemini 三种信封各自防御解析），单 provider 失败只写该 provider 的 `source`/`reason`，不抛、不影响其它 provider。配置里给了静态 `models` 的 provider 在取不到时保留静态清单并标 `source="config"`。清单只当参考：取不到时不拦启动，也不拦模型名。宿主在启动时调一次（`avm/boot.py` 的 `start_core`）。
+
+### 宿主 LLM 供应方配置
+
+配置文件是**宿主事实**，不进镜像、不进 `$MEM`、不写 journal/snapshot；凭据只通过 `api_key_env` 引用的环境变量提供。路径优先级：`--llm-config PATH`（main/console）> `AVM_LLM_CONFIG` > `./llm_providers.json`（存在时）> 无配置（回退旧的每接口单 provider，id 固定 `"default"`）。示例见仓库根 `llm_providers.example.json`：
+
+```json
+{
+  "version": 1,
+  "providers": [
+    {"id": "deepseek", "api_key_env": "DEEPSEEK_API_KEY",
+     "interfaces": {
+       "chat":      {"base_url": "https://api.deepseek.com"},
+       "anthropic": {"base_url": "https://api.deepseek.com/anthropic"}}}
+  ]
+}
+```
+
+- `providers[]` 每项：`id`（`[A-Za-z0-9_-]+`，不能含点号）、`api_key_env`（环境变量名；该变量必须存在）、`interfaces`（接口名 → 端点配置）。
+- 每接口端点配置：`base_url`（可选，缺省用适配器默认）、`version`（可选，Anthropic/Gemini 用）、`models`（可选静态清单，取不到上游时保留并标 `source="config"`）、`timeout`（可选正数）。
+- 一个 provider 可声明多个接口；配置错误（JSON/版本/id/接口/重复/密钥缺失）在宿主启动前报 `LLMConfigError` 并退出。
 
 ### 模块目录（`$MEM.module_catalog`）
 

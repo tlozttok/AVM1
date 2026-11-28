@@ -34,8 +34,8 @@ def _caps_node(caps):
 
 def _core():
     core = Core()
-    core.mem["model_params"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
-    core.mem["para"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+    core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
+    core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "user", para_ref="$MEM.model_params")
     core._active_cid = conv.cid
     return core, conv
@@ -233,7 +233,7 @@ class TestCtrlCapsRejectedByImage:
             "meta": {"version": 1},
             "mem": {
                 "model_params": {"kind": "dict", "ctrl": {"type": "para"},
-                                 "value": {"model": {"kind": "str", "value": "test"}}},
+                                 "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test"}}},
                 "prog": {"kind": "dict", "ctrl": {"type": "settingup", "caps": "{}"},
                          "value": {"content": {"kind": "str", "value": "sys"}}},
                 "u": {"kind": "str", "value": "go"},
@@ -254,7 +254,7 @@ class TestInitCaps:
             "meta": {"version": 1},
             "mem": {
                 "model_params": {"kind": "dict", "ctrl": {"type": "para"},
-                                 "value": {"model": {"kind": "str", "value": "test"}}},
+                                 "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test"}}},
                 "programs": {"kind": "dict", "value": {
                     "init": {"kind": "dict", "ctrl": {"type": "settingup"},
                              "value": {"content": {"kind": "str", "value": "sys"},

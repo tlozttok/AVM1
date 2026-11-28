@@ -110,7 +110,7 @@ class TestStrInImage:
             "meta": {"version": 1},
             "mem": {
                 "model_params": {"kind": "dict", "ctrl": {"type": "para"},
-                                 "value": {"model": {"kind": "str", "value": "test"}}},
+                                 "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test"}}},
                 "s": str_node,
                 "u": {"kind": "str", "value": "go"},
                 "programs": {"kind": "dict", "value": {
@@ -146,7 +146,7 @@ class TestRemovedOwnNodesPreset:
     def test_user_memory_listener_preset_removed(self):
         """own_nodes.memory 依赖已删除的节点所有权：用户态注册报明确错误。"""
         core = Core()
-        core.mem["model_params"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+        core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         parent = core.start("sys", "parent", para_ref="$MEM.model_params")
         core._active_cid = parent.cid
         prog = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})

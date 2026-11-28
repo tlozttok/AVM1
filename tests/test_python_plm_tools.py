@@ -50,7 +50,7 @@ def _plm_image(program, user_code="yield from pack()", extra=None):
         "packer_params": {
             "kind": "dict",
             "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "plm.python"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.python"}},
         },
         "src": {"kind": "str", "value": "你好"},
         "dst": {"kind": "str", "value": ""},
@@ -58,7 +58,7 @@ def _plm_image(program, user_code="yield from pack()", extra=None):
         "model_params": {
             "kind": "dict",
             "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         },
     }
     mem.update(extra or {})

@@ -14,7 +14,7 @@ from avm.types import MetaDict
 
 def _core():
     core = Core()
-    core.mem["model_params"] = MetaDict(data={"model": "test"}, ctrl={"type": "para"})
+    core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "user", para_ref="$MEM.model_params")
     core._active_cid = conv.cid
     return core, conv

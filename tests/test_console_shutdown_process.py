@@ -60,7 +60,7 @@ sys.exit(main(sys.argv[1:]))
 
 PY_PARA = {
     "kind": "dict", "ctrl": {"type": "para"},
-    "value": {"model": {"kind": "str", "value": "plm.python"}},
+    "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.python"}},
 }
 
 
@@ -96,7 +96,7 @@ def _power_image_mem():
         "para": {"kind": "dict", "value": {"python": PY_PARA}},
         "model_params": {
             "kind": "dict", "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         },
         "programs": {"kind": "dict", "value": {
             "init": _py_program(INIT),

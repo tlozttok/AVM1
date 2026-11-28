@@ -27,7 +27,7 @@ DEVICE_LOADER_FILE = os.path.join(
 PY_PARA = {
     "kind": "dict",
     "ctrl": {"type": "para"},
-    "value": {"model": {"kind": "str", "value": "plm.python"}},
+    "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.python"}},
 }
 
 
@@ -60,7 +60,7 @@ def device_loader_image(tmp_path, *, devices=None):
     mem = {
         "model_params": {
             "kind": "dict", "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         },
         "para": PY_PARA,
         "programs": {"kind": "dict", "value": {"main": {

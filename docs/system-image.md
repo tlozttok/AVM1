@@ -74,15 +74,16 @@ python -m avm.image <image.json>
 
 程序的 `para` 里 `model` 取 LLM 模型名，或 PLM 注册表（`PLM_REGISTRY`）中的名字（`plm.simple` / `plm.function` / `plm.machine` / `plm.command` / `plm.python`）。
 
-两个命名空间由 `create_cmd` / `create_sub` 在输入边界交叉校验，依据是启动自带的 `$MEM.model_catalog`（结构见 [docs/runtime.md](runtime.md) 的"模型目录"一节）：`python` 程序的 `model` 必须是 `plm` 注册名；`settingup` 程序的 `model` 在上游清单取到时必须在 `llm.models` 里，取不到时只警告不拦。清单来自宿主启动时的一次 `GET /models`，失败不影响加载。
+两个命名空间由 `create_cmd` / `create_sub` 在输入边界交叉校验，依据是启动自带的 `$MEM.model_catalog`（结构见 [docs/runtime.md](runtime.md) 的"模型目录"一节）：`python` 程序的 `model` 必须是 `plm` 注册名；`settingup` 程序的 `model` 在清单取到时必须在对应的 `llm.interfaces.<api>.providers.<provider>.models` 里，取不到时只警告不拦。清单来自宿主启动时对每个 `(接口, provider)` 的一次 `GET /models`，失败不影响加载。
 
 `init` 的入口也是程序节点（`settingup` 或 `python`），校验与 `create_cmd` 一致；`init.system` 字面量那条路不注册节点，只用于 LLM 入口。
 
 ## para（模型调用参数）
 
 - mem 中必须存在一个 `ctrl.type="para"` 的 dict 节点（默认路径 `$MEM.model_params`），否则加载报错。
-- 其 `value` 是 LLM API 参数（`model`、`api`、`temperature`、`use_tool` 等），均以 str 存储；数值型参数（temperature、max_tokens、top_p 等）在每次调用 API 前由 LLM 服务模块转回数值，镜像加载本身不做转换。
-- `api`（可选，LLM 对话）：接口声明，取 `chat`（缺省）/ `responses` / `anthropic` / `gemini`；`model` 按该接口在 `$MEM.model_catalog.llm.interfaces.<api>` 的清单校验。python 程序忽略该字段。
+- 其 `value` 是 LLM API 参数（`model`、`api`、`provider`、`temperature`、`use_tool` 等），均以 str 存储；数值型参数（temperature、max_tokens、top_p 等）在每次调用 API 前由 LLM 服务模块转回数值，镜像加载本身不做转换。
+- `api`（可选，LLM 对话）：接口声明，取 `chat`（缺省）/ `responses` / `anthropic` / `gemini`。
+- `provider`（**LLM 对话必填**）：供应方声明，取宿主 LLM 配置里该接口下的 provider id；无配置文件时 legacy 单 provider 的 id 固定为 `"default"`（示例镜像用它）。`model` 按 `$MEM.model_catalog.llm.interfaces.<api>.providers.<provider>` 的清单校验。python 程序忽略 `api` 与 `provider`。
 - `para_ref` 顶层声明 para 路径，覆盖默认值。
 
 ## devices（设备插件）
@@ -234,6 +235,7 @@ init 强制内核态：程序 `ctrl.caps.mode` 声明 `user` 时装载报 `Image
       "ctrl": { "type": "para" },
       "value": {
         "model": { "kind": "str", "value": "gpt-4o-mini" },
+        "provider": { "kind": "str", "value": "default" },
         "temperature": { "kind": "str", "value": "0.7" },
         "use_tool": { "kind": "str", "value": "auto" }
       }

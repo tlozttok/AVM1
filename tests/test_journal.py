@@ -152,7 +152,7 @@ class TestReplay:
         mem = {
             "model_params": {
                 "kind": "dict", "ctrl": {"type": "para"},
-                "value": {"model": {"kind": "str", "value": "test-model"}},
+                "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
             },
             "programs": {
                 "kind": "dict", "value": {"main": {
@@ -531,7 +531,7 @@ def _user_image(tmp_path):
     mem = {
         "model_params": {
             "kind": "dict", "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         },
         "programs": {"kind": "dict", "value": {
             "main": {

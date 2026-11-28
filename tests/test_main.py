@@ -18,7 +18,7 @@ def _no_init_image():
             "model_params": {
                 "kind": "dict",
                 "ctrl": {"type": "para"},
-                "value": {"model": {"kind": "str", "value": "m"}},
+                "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "m"}},
             }
         },
         "para_ref": "$MEM.model_params",
@@ -74,7 +74,7 @@ def _make_checkpoint(tmp_path):
     from avm.types import MetaDict
 
     core = Core()
-    core.mem["model_params"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+    core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
     conv = core.start("sys", "hello")
     conv.append_assistant_message("done")
     cp = tmp_path / "cp.json"

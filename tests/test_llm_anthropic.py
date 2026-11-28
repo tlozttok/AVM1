@@ -37,7 +37,7 @@ def _client(events, captured, status=200, body=None):
 
 
 def _para(**extra):
-    data = {"model": "claude-test", "api": "anthropic"}
+    data = {"model": "claude-test", "api": "anthropic", "provider": "default"}
     data.update(extra)
     return MetaDict(data=data, ctrl={"type": "para"})
 

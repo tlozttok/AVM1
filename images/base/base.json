@@ -73,6 +73,10 @@
             "model": {
               "kind": "str",
               "value": "gpt-4o-mini"
+            },
+            "provider": {
+              "kind": "str",
+              "value": "default"
             }
           },
           "meta": "示例 settingup 的模型档位：把 model 改成你的上游模型名后再 create_cmd",

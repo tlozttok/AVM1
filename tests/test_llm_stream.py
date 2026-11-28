@@ -61,7 +61,7 @@ def _conv():
 
 
 def _para(**extra):
-    data = {"model": "test-model"}
+    data = {"model": "test-model", "provider": "default"}
     data.update(extra)
     return MetaDict(data=data, ctrl={"type": "para"})
 

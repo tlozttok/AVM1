@@ -99,7 +99,7 @@ def _plm_init_image():
     image["mem"]["plm_params"] = {
         "kind": "dict",
         "ctrl": {"type": "para"},
-        "value": {"model": {"kind": "str", "value": "plm.command"}},
+        "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.command"}},
     }
     image["init"] = {"name": "speaker", "system_ref": "$MEM.speaker", "user_ref": "$MEM.user"}
     return image
@@ -123,7 +123,7 @@ def _sample_image():
                 "kind": "dict",
                 "meta": "模型参数",
                 "ctrl": {"type": "para"},
-                "value": {
+                "value": {"provider": {"kind": "str", "value": "default"}, 
                     "model": {"kind": "str", "value": "test-model"},
                     "temperature": {"kind": "str", "value": "0.5"},
                 },
@@ -249,7 +249,7 @@ class TestLoadImage:
         image["mem"]["other_params"] = {
             "kind": "dict",
             "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "plm.command"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "plm.command"}},
         }
         image["init"]["para_ref"] = "$MEM.other_params"
         path = _write(tmp_path, image, devices_code=DEVICE_CODE)
@@ -271,7 +271,7 @@ class TestLoadImage:
         image["mem"]["other_params"] = {
             "kind": "dict",
             "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "test-model"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "test-model"}},
         }
         image["init"] = {
             "system_ref": "$MEM.system",
@@ -475,7 +475,7 @@ class TestPersistRoundtrip:
         path = tmp_path / "mem.json"
         mem = Memory()
         mem["a"] = "hello"
-        mem["cfg"] = MetaDict(data={"k": "v"}, metadata="描述", ctrl={"type": "para"})
+        mem["cfg"] = MetaDict(data={"provider": "default", "k": "v"}, metadata="描述", ctrl={"type": "para"})
         mem["tags"] = MetaList(data=["x", "y"], metadata="标签")
         mem.save(str(path))
 

@@ -372,7 +372,7 @@ class TestSubClosedBeforeReturn:
         parent = core.start("sys", "parent")
         other = core.start("sys", "other")
         core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
-        core.mem["para"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        core.mem["para"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core.mem["u"] = "任务"
         parent.append_assistant_message("", tool_calls=[{
             "id": "call_sub", "type": "function",
@@ -425,7 +425,7 @@ class TestSubClosedBeforeReturn:
 
 def _seed_create_nodes(core, *, prog_type="settingup", prog_content="内容", model="m"):
     core.mem["prog"] = MetaDict(data={"content": prog_content}, ctrl={"type": prog_type})
-    core.mem["para"] = MetaDict(data={"model": model}, ctrl={"type": "para"})
+    core.mem["para"] = MetaDict(data={"provider": "default", "model": model}, ctrl={"type": "para"})
 
 
 class TestCreateBoundarySafety:
@@ -461,7 +461,7 @@ class TestCreateBoundarySafety:
     def test_program_without_content_rejected(self):
         core, conv = _core()
         core.mem["prog"] = MetaDict(data={}, ctrl={"type": "settingup"})
-        core.mem["para"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        core.mem["para"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
         content = _responses(conv)[-1][0]
         assert content.startswith("Error:") and "缺 content" in content
@@ -470,7 +470,7 @@ class TestCreateBoundarySafety:
     def test_settingup_para_without_model_is_illegal(self):
         core, conv = _core()
         _seed_create_nodes(core)
-        core.mem["para"] = MetaDict(data={}, ctrl={"type": "para"})
+        core.mem["para"] = MetaDict(data={"provider": "default", }, ctrl={"type": "para"})
         _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
         content = _responses(conv)[-1][0]
         assert content.startswith("Illegal:") and "缺少 model" in content
@@ -846,7 +846,7 @@ class TestSingleResponsePerCall:
         """亚对话用完即删：返回写回父对话后个体从对话表消失，父拿到一条响应。"""
         core = Core()
         parent = core.start("sys", "hello")
-        core.mem["model_params"] = MetaDict(data={"model": "m"}, ctrl={"type": "para"})
+        core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
         core.mem["u"] = "任务"
         core._ready_cids.remove(parent.cid)
@@ -969,7 +969,7 @@ _BASE_IMAGE = {
         "model_params": {
             "kind": "dict",
             "ctrl": {"type": "para"},
-            "value": {"model": {"kind": "str", "value": "gpt-4"}},
+            "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "gpt-4"}},
         },
         "seed": {"kind": "str", "value": "x"},
     },

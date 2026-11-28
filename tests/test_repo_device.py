@@ -39,7 +39,7 @@ def _minimal_image(tmp_path) -> str:
             "user": {"kind": "str", "value": "开始"},
             "model_params": {
                 "kind": "dict", "ctrl": {"type": "para"},
-                "value": {"model": {"kind": "str", "value": "deepseek-flash"}},
+                "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "deepseek-flash"}},
             },
             "AVMRepo": {"kind": "device"},
             "inputs": {"kind": "device"},
@@ -375,7 +375,7 @@ class TestImage:
                 "model_params": {
                     "kind": "dict",
                     "ctrl": {"type": "para"},
-                    "value": {"model": {"kind": "str", "value": "deepseek-v4-flash"}},
+                    "value": {"provider": {"kind": "str", "value": "default"}, "model": {"kind": "str", "value": "deepseek-v4-flash"}},
                 },
             },
             "devices": [
