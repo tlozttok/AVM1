@@ -39,7 +39,7 @@ def builder_conversation(core):
     return _build_conversation(
         core,
         "$MEM.sys.programs.builder",
-        "$MEM.para.builder",
+        "$MEM.sys.para.builder",
         parent=init,
         is_sub=False,
         space=init.caps.space(),
@@ -88,7 +88,7 @@ CREATE_SPEC = {
         },
         {
             "type": "para",
-            "path": "$MEM.para.builder_test",
+            "path": "$MEM.sys.para.builder_test",
             "fields": {"model": "plm.python", "temperature": 0.2},
         },
     ],
@@ -104,7 +104,7 @@ def test_image_declares_builder_command_program():
     assert "plm.command" in names
     assert "plm.builder" not in names
 
-    para = core.unwrap("$MEM.para.builder", for_llm=False)
+    para = core.unwrap("$MEM.sys.para.builder", for_llm=False)
     assert para.get_ctrl() == {"type": "para"}
     assert para.get("model") == "plm.command"
 
@@ -114,7 +114,7 @@ def test_image_declares_builder_command_program():
     assert "def handle(cmd)" in content
     assert "错误: builder" in content
     assert "JSON" in content
-    assert program.get("para_ref") == "$MEM.para.builder"
+    assert program.get("para_ref") == "$MEM.sys.para.builder"
     # 程序正文就是 system 消息：构建出的对话里能读到同一份源码。
     conv = builder_conversation(core)
     assert conv.messages[0].content == content
@@ -135,13 +135,13 @@ def test_create_builds_all_node_kinds_end_to_end():
         "$MEM.programs.hello",
         "$MEM.programs.py",
         "$MEM.handlers.h",
-        "$MEM.para.builder_test",
+        "$MEM.sys.para.builder_test",
     }
     assert summary["verified"] == {
         "$MEM.programs.hello": {"expected": "settingup", "actual": "settingup", "ok": True},
         "$MEM.programs.py": {"expected": "python", "actual": "python", "ok": True},
         "$MEM.handlers.h": {"expected": "handler", "actual": "handler", "ok": True},
-        "$MEM.para.builder_test": {"expected": "para", "actual": "para", "ok": True},
+        "$MEM.sys.para.builder_test": {"expected": "para", "actual": "para", "ok": True},
     }
 
     # 共享祖先 $MEM.programs 由第一个 op 建出，后续 op 不再重复 make。
@@ -169,15 +169,15 @@ def test_create_builds_all_node_kinds_end_to_end():
     assert parsed["events"] == ["memory_write"]
     assert parsed["phases"] == ["before"]
 
-    para = core.unwrap("$MEM.para.builder_test", for_llm=False)
+    para = core.unwrap("$MEM.sys.para.builder_test", for_llm=False)
     assert para.get_ctrl() == {"type": "para"}
-    assert core.unwrap("$MEM.para.builder_test.model", for_llm=False) == "plm.python"
-    assert core.unwrap("$MEM.para.builder_test.temperature", for_llm=False) == "0.2"
+    assert core.unwrap("$MEM.sys.para.builder_test.model", for_llm=False) == "plm.python"
+    assert core.unwrap("$MEM.sys.para.builder_test.temperature", for_llm=False) == "0.2"
 
     # 构造出的 python 程序 + para 能真的建出对话：节点不只字段齐全，机制上也合法。
     init = core.get_conversation(0)
     child = _build_conversation(
-        core, "$MEM.programs.py", "$MEM.para.builder_test",
+        core, "$MEM.programs.py", "$MEM.sys.para.builder_test",
         parent=init, is_sub=False, space=init.caps.space(),
     )
     assert child.is_python is True
@@ -188,20 +188,20 @@ def test_create_skips_existing_path_and_keeps_content():
     conv = builder_conversation(core)
     spec = {
         "ops": [
-            {"type": "python", "path": "$MEM.workshop.py", "content": "v1"},
+            {"type": "python", "path": "$MEM.home.py", "content": "v1"},
         ],
     }
     summary, _ = send(core, conv, spec)
     assert summary["ok"] is True
-    assert summary["built"] == ["$MEM.workshop.py"]
+    assert summary["built"] == ["$MEM.home.py"]
 
     summary, _ = send(core, conv, spec)
     assert summary["ok"] is False
     assert summary["built"] == []
-    assert summary["skipped"] == ["$MEM.workshop.py"]
+    assert summary["skipped"] == ["$MEM.home.py"]
     assert any("已存在" in error for error in summary["errors"])
     # create 不覆盖已有内容。
-    assert core.unwrap("$MEM.workshop.py.content", for_llm=False) == "v1"
+    assert core.unwrap("$MEM.home.py.content", for_llm=False) == "v1"
 
 
 def test_update_rewrites_existing_content_and_fills_missing_field():
@@ -211,7 +211,7 @@ def test_update_rewrites_existing_content_and_fills_missing_field():
         "ops": [
             {
                 "type": "settingup",
-                "path": "$MEM.workshop.hello",
+                "path": "$MEM.home.hello",
                 "name": "hello",
                 "content": "v1",
             },
@@ -225,7 +225,7 @@ def test_update_rewrites_existing_content_and_fills_missing_field():
         "ops": [
             {
                 "type": "settingup",
-                "path": "$MEM.workshop.hello",
+                "path": "$MEM.home.hello",
                 "content": "v2",
                 "signature": "新增字段",
                 "meta": "更新后的描述",
@@ -234,21 +234,21 @@ def test_update_rewrites_existing_content_and_fills_missing_field():
     }
     summary, _ = send(core, conv, update)
     assert summary["ok"] is True
-    assert summary["updated"] == ["$MEM.workshop.hello"]
+    assert summary["updated"] == ["$MEM.home.hello"]
     assert summary["errors"] == []
-    assert core.unwrap("$MEM.workshop.hello.content", for_llm=False) == "v2"
-    assert core.unwrap("$MEM.workshop.hello.signature", for_llm=False) == "新增字段"
-    assert core.unwrap("$MEM.workshop.hello.name", for_llm=False) == "hello"
-    assert core.unwrap("$MEM.workshop.hello", for_llm=False).get_metadata() == "更新后的描述"
+    assert core.unwrap("$MEM.home.hello.content", for_llm=False) == "v2"
+    assert core.unwrap("$MEM.home.hello.signature", for_llm=False) == "新增字段"
+    assert core.unwrap("$MEM.home.hello.name", for_llm=False) == "hello"
+    assert core.unwrap("$MEM.home.hello", for_llm=False).get_metadata() == "更新后的描述"
 
     # update 缺失目标：记错误并跳过，不建节点。
     missing = {
         "mode": "update",
-        "ops": [{"type": "para", "path": "$MEM.workshop.nope", "fields": {"model": "x"}}],
+        "ops": [{"type": "para", "path": "$MEM.home.nope", "fields": {"model": "x"}}],
     }
     summary, _ = send(core, conv, missing)
     assert summary["ok"] is False
-    assert summary["skipped"] == ["$MEM.workshop.nope"]
+    assert summary["skipped"] == ["$MEM.home.nope"]
     assert any("不存在" in error for error in summary["errors"])
 
 
@@ -273,7 +273,7 @@ def test_invalid_spec_returns_error_without_tool_calls(bad):
     assert conv.messages[-1].content.startswith("错误: builder:")
     assert conv.cid in core._dormant_cids
     # 规格非法时不执行任何指令：目标路径没有被建出来。
-    assert "x" not in core.unwrap("$MEM.workshop", for_llm=False)
+    assert "x" not in core.unwrap("$MEM.home", for_llm=False)
 
 
 def test_calls_passthrough_and_summary_results():
@@ -285,7 +285,7 @@ def test_calls_passthrough_and_summary_results():
             {"tool": "memory_write",
              "arguments": {"ref": "$MEM.sys.outbox.-1", "content": "via-builder"}},
             {"tool": "edit_metadata",
-             "arguments": {"ref": "$MEM.para.command", "type": "get"}},
+             "arguments": {"ref": "$MEM.sys.para.command", "type": "get"}},
         ],
     }
     summary, _ = send(core, conv, spec)
@@ -310,12 +310,12 @@ def test_builder_can_create_a_runnable_command_program():
         "ops": [
             {
                 "type": "python",
-                "path": "$MEM.workshop.echo",
+                "path": "$MEM.home.echo",
                 "content": "def handle(cmd):\n    return 'echo:' + cmd\n",
             },
             {
                 "type": "para",
-                "path": "$MEM.para.echo",
+                "path": "$MEM.sys.para.echo",
                 "fields": {"model": "plm.command"},
             },
         ],
@@ -325,7 +325,7 @@ def test_builder_can_create_a_runnable_command_program():
 
     init = core.get_conversation(0)
     child = _build_conversation(
-        core, "$MEM.workshop.echo", "$MEM.para.echo",
+        core, "$MEM.home.echo", "$MEM.sys.para.echo",
         parent=init, is_sub=False, space=init.caps.space(),
     )
     assert child.is_python is True

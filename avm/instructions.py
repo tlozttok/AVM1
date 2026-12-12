@@ -293,10 +293,28 @@ class MemoryReadInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "memory_read",
-            "description": "从内存读取数据",
+            "description": (
+                "读 AVM 内存树或设备。ref 必须以 $ 开头、按点分段：`$MEM` 是根（读它列出"
+                "顶层节点与统计）；`$MEM.sys.para.python` 是内存路径；已挂载设备以 "
+                "`$MEM.<设备名>` 进入，设备内部语法由设备自述给出（如 "
+                "`$MEM.AVMRepo.read.\"docs/x.md\"`，参数用双引号包裹）。str 节点返回原文；"
+                "dict 返回 `dict[keys=[...],metadata=...]`；list 返回 "
+                "`list[len=...,elem=...,metadata=...]`；设备返回其自述。路径不存在或无权"
+                "返回 Error/Illegal。读设备可能触发设备动作（如 `$MEM.inputs.next` 阻塞等"
+                "一行）。引用根由本对话的 caps 决定：内核态有 `$MEM` 与设备简写；用户态只有"
+                "被授予的根与只读 caps 根。内存节点 = kind（str/dict/list/link/device）+ "
+                "value + 可选 meta（描述）+ ctrl（控制数据 dict[str,str]）；ctrl.type 声明"
+                "用途（para/settingup/python/handler）。运行模型：同一时刻只有一个活跃对话；"
+                "每轮激活有 instruction_budget 条指令预算（见 `$MEM.scheduler`），用尽在安全"
+                "点让出；对话状态 active/ready/dormant/finished 见 `$MEM.conversations`；宿主"
+                "或内核可用中断夺取执行权。返回不含工具调用的 assistant 消息即结束本轮、"
+                "对话转休眠；含工具调用则继续。link 节点是地址别名，读取时跟随目标（设备挂载"
+                "点也是 link）。工具失败返回以 `Error:`/`Illegal:` 开头的文本，对话保持活跃，"
+                "可自纠。"
+            ),
             "parameters": {
                 "type": "object",
-                "properties": {"ref": {"type": "string", "description": "内存引用如 $MEM.input"}},
+                "properties": {"ref": {"type": "string", "description": "内存或设备引用，如 $MEM.sys.boot.state、$MEM.outputs.out、$MEM.AVMRepo"}},
                 "required": ["ref"],
             }
         }
@@ -347,12 +365,19 @@ class MemoryWriteInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "memory_write",
-            "description": "向内存写入数据",
+            "description": (
+                "写入一个已存在的内存节点或设备，不创建节点（新建用 memory_make）。str 节点："
+                "替换内容。dict 节点：写入改该节点的 metadata（不是加键）。list 节点：用 "
+                "`<ref>.-1` 在末尾追加，只能追加 str；返回 `Success appended ...`。设备：由设备"
+                "解释，如 `$MEM.outputs.out` 追加一行输出。成功返回 `Success set: <ref>`。键"
+                "不存在返回 Error；写入产生 memory_write 事件，before 监听器可拦截或改写 "
+                "content。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string"},
-                    "content": {"type": "string"},
+                    "ref": {"type": "string", "description": "目标节点或设备写入口（str 节点、dict 本体、list 的 `.-1`、设备命名入口）"},
+                    "content": {"type": "string", "description": "要写入的字符串；list 追加时必须是 str"},
                 },
                 "required": ["ref", "content"],
             }
@@ -413,13 +438,19 @@ class MemoryMakeInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "memory_make",
-            "description": "创建新内存地址",
+            "description": (
+                "在已存在的 dict 下创建一个子节点。ref 是父 dict 引用（`$MEM` 表示根），key 是"
+                "单段键名（不能含点），mem_type=dict/list/str。父不存在、键已存在返回 Error。"
+                "创建出的 str 是空串、dict/list 是空容器，再用 memory_write 写内容。成功返回 "
+                "`Success created <type> at <path>, key='<key>'`。ctrl.type 不在这里设，用 "
+                "edit_metadata。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string"},
-                    "key": {"type": "string"},
-                    "mem_type": {"type": "string", "enum": ["str", "dict", "list"]},
+                    "ref": {"type": "string", "description": "父 dict 引用，如 $MEM.home 或 $MEM"},
+                    "key": {"type": "string", "description": "单段键名（不能含点）"},
+                    "mem_type": {"type": "string", "enum": ["str", "dict", "list"], "description": "新节点的数据类型"},
                 },
                 "required": ["ref", "key", "mem_type"],
             }
@@ -491,7 +522,11 @@ class MemoryDeleteInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "memory_delete",
-            "description": "删除内存节点（只删叶子与空容器；挂载点与根不能删；整棵子树删除保留给内核态对话）",
+            "description": (
+                "删除内存节点：只删 str 叶子或空 dict/list；根、设备挂载点、链接、非空容器"
+                "不能删；整棵子树删除不在本指令内。成功返回 `Success deleted <type> at "
+                "<ref>`。删除产生 memory_delete 事件，before 监听器可拦截。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -545,7 +580,14 @@ class EditMetadataInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "edit_metadata",
-            "description": "编辑内存节点的 ctrl 元数据（元数据二，dict[str,str]）。type=set：用 value 写入 ctrl[key]（key/value 都必需，ctrl 不存在时创建）；type=get：key 省略时返回整个 ctrl（JSON），带 key 时返回 ctrl[key]；type=del：删除 ctrl[key]（key 必需）。非法参数以 Error 工具响应返回，对话保持活跃可自纠",
+            "description": (
+                "编辑节点的 ctrl（控制数据，`dict[str,str]`，不是可寻址子树）。type=get：无 key "
+                "返回整个 ctrl 的 JSON，有 key 返回该值；type=set：写 ctrl[key]=value（value "
+                "可为空串，ctrl 不存在则创建）；type=del：删除键。ctrl.type 的约定：para=模型"
+                "参数、settingup=LLM 程序、python=PLM 程序、handler=事件处理器。非法参数以 "
+                "Error/Illegal 工具响应返回，对话保持活跃可自纠；set/del 产生 edit_metadata "
+                "事件。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -679,12 +721,20 @@ class CreateInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "create_cmd",
-            "description": "创建子对话（system_ref 必须指向 ctrl.type='settingup' 的 LLM 程序节点或 ctrl.type='python' 的 Python 程序节点；只创建并返回 cid，子对话进入休眠等待指令；本对话保持活跃）",
+            "description": (
+                "创建一个独立子对话，立即让它休眠，本对话继续执行（不等待结果）。system_ref "
+                "必须指向程序节点（ctrl.type=settingup 的 LLM 程序，或 ctrl.type=python 的 "
+                "PLM 程序），para_ref 指向 ctrl.type=para 的参数节点；程序节点的 `name` 数据"
+                "字段成为对话名字（没有则回退父身份#cid）。成功返回 `Success created: cid=N`。"
+                "新对话进入休眠，等 send_instruction 唤醒；它有独立指令预算与独立生命周期，"
+                "父对话结束不影响它。创建会产生 create_cmd 生命周期事件，before 监听器可拦截。"
+                "需要同步等待结果用 create_sub。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "system_ref": {"type": "string", "description": "程序节点引用（settingup 或 python）"},
-                    "para_ref": {"type": "string", "description": "参数引用"},
+                    "system_ref": {"type": "string", "description": "程序节点引用（$MEM 开头的 ctrl.type=settingup/python 节点）"},
+                    "para_ref": {"type": "string", "description": "ctrl.type=para 的参数节点引用"},
                 },
                 "required": ["system_ref", "para_ref"],
             }
@@ -736,13 +786,21 @@ class CreateSubInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "create_sub",
-            "description": "创建亚对话",
+            "description": (
+                "创建亚对话并同步等待：本对话本轮立即让出（休眠），亚对话马上执行；它结束"
+                "本轮（不再产生工具调用）时，最后输出写回本对话对应的工具响应，亚对话个体"
+                "被删除，本对话恢复。system_ref 是程序节点（同上），user_ref 是承载用户消息"
+                "的 str 节点引用，para_ref 是参数节点。亚对话与本对话共享指令预算链；它不能"
+                "关闭父对话，不能向祖先投递；同一轮可发多个 create_sub，父等全部返回才恢复。"
+                "与 create_cmd 的区别：create_sub 是本次调用的同步子过程，create_cmd 是独立"
+                "常驻对话。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "system_ref": {"type": "string", "description": "系统提示词引用"},
-                    "user_ref": {"type": "string", "description": "用户消息引用"},
-                    "para_ref": {"type": "string", "description": "参数引用"},
+                    "system_ref": {"type": "string", "description": "程序节点引用（ctrl.type=settingup/python）"},
+                    "user_ref": {"type": "string", "description": "承载用户消息的 str 节点引用"},
+                    "para_ref": {"type": "string", "description": "ctrl.type=para 的参数节点引用"},
                 },
                 "required": ["system_ref", "user_ref", "para_ref"],
             }
@@ -797,7 +855,14 @@ class SendInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "send_instruction",
-            "description": "向指定 cid 的对话投递指令内容（不保证对方返回消息，只确认投递成功）。不允许向自己投递。cid 可为整数或整数列表（多播，每个目标各收一条）；多播先整体校验所有目标的存在性与开启状态，任一不满足则整体不投递；校验通过后，单个目标被事件拦截/处理失败不阻断其他目标。投递后本对话继续执行，不等待返回；是否休眠由本对话自己决定",
+            "description": (
+                "投递一段内容到已存在的对话并唤醒它（若休眠），本对话不等待返回、继续执行。"
+                "cid 可为整数或整数列表：多播先整体校验（任一目标不存在/已关闭则整体不投），"
+                "然后逐目标投递，单个目标被监听器拦截或失败不阻断其他。内容进入目标的 "
+                "user_batch，成为它下一轮的用户消息；成功返回 `已投递到 <名字>（cid=N）`。"
+                "不能发给自身，不能寻址隐藏的宿主对话。目标是否存在、名字与状态可用 "
+                "`$MEM.conversations` 查；投递产生 send_instruction 事件。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -942,7 +1007,11 @@ class CloseInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "close_conversation",
-            "description": "内核级关闭指令：关闭指定 cid 的对话（可关闭自身或其他对话），不需要被关闭对话的回应。关闭后该对话不可再调度、不可再被调用，记录为 finished；其注册的事件监听自动撤销、PLM 状态释放。若目标还有待执行批次，关闭会一并丢弃，工具响应里会说明",
+            "description": (
+                "内核级关闭对话（可关闭自身）：目标不可再调度/调用，记为 finished；其注册的"
+                "事件监听自动撤销、PLM 状态释放；未执行批次一并丢弃，工具响应说明结果。亚对话"
+                "不能关闭其祖先（只能靠返回通道结束）。关闭产生 close_conversation 事件。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1005,13 +1074,25 @@ class ListenEventInstruction(Instruction):
         "type": "function",
         "function": {
             "name": "listen_event",
-            "description": "注册/修改/取消事件监听。监听条件在 handler 节点的 condition 数据叶子中声明（events/phase/target/source；用户态只能用命名条件子集 preset）。action=listen：只提供 handler_ref，注册时解析 handler 的 condition；priority 可选（0 起，降序执行；>0 只有内核态对话可设置）；tier 可选 normal/kernel（kernel 级载荷含目标完整数据与来源上下文，只有内核态对话可注册）；action=modify：用新的 handler_ref 和/或 priority 更新已注册监听器（重新解析 handler 的 condition；event_type/target/phase/tier 不可变）；action=cancel：取消监听器。注册/修改/取消只允许所有者执行。处理器返回 notify 时不允许投递给当前对话（禁止自我投递）",
+            "description": (
+                "注册/修改/取消事件监听。action=listen：只给 handler_ref（ctrl.type=handler "
+                "节点：content 定义 `def handle(event)`，condition 是 JSON 字符串叶，含 "
+                "events/phase/target/source），注册时解析并抄副本；之后改节点需 action=modify。"
+                "priority 降序执行（默认 0；>0 仅内核态可设）；tier=normal/kernel（kernel 载荷"
+                "含 target_full、source_context，仅内核态可注册）。before 处理器返回 execute"
+                "（继续）或 replace（阻断原指令，把 response 返回调用者）；allow 仅 kernel 级"
+                "可用；after 的决策被忽略。处理器可返回 notify=[{cid,content}] 由 Core 投递"
+                "（禁止自我投递）。注册/修改/取消只允许监听器所有者；cancel 需要 listener_id。"
+                "handler 在受限沙箱执行（math/json/re 与基线视图），不创建对话、不保留状态。"
+                "条件 target 支持 exact/subtree + `$` 引用、cid_owner、self_lifecycle；source "
+                "支持 mode/groups 过滤；用户态只能用命名 preset（inbox/self.lifecycle）。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["listen", "modify", "cancel"]},
-                    "handler_ref": {"type": "string"},
-                    "listener_id": {"type": "integer"},
+                    "action": {"type": "string", "enum": ["listen", "modify", "cancel"], "description": "listen 注册 / modify 改 handler 或 priority / cancel 取消"},
+                    "handler_ref": {"type": "string", "description": "ctrl.type=handler 的节点引用（listen/modify 用）"},
+                    "listener_id": {"type": "integer", "description": "监听器 id（modify/cancel 用，来自注册响应或 $MEM.listeners）"},
                     "priority": {"type": "integer", "description": "监听优先级，非负整数，缺省 0；大的先执行"},
                     "tier": {"type": "string", "enum": ["normal", "kernel"], "description": "载荷级别，缺省 normal"},
                 },

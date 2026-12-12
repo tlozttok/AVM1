@@ -503,6 +503,12 @@ class Core:
         self._finished: set = set()  # 已关闭（个体结束）的对话 cid；记录供监测/信息设备展示
         self._instruction_budget: int = 50  # 每次激活的指令预算（核心中断阈值）
         self._activation_instructions: int = 0
+        # 关机预算（宿主进入 stopping 后打开）：非 shutdown 对话共享一份
+        # instruction_budget，用尽即在安全点把 shutdown 中断交给 guest-shutdown。
+        # guest-shutdown 是内核进程管理，不扣预算；P 是固定值，不随对话数扩大。
+        self._shutdown_cid: Optional[int] = None
+        self._shutdown_budget: int = 0
+        self._shutdown_idle_handed: bool = False
         self.image_dir: Optional[str] = None  # 调试用：镜像目录（检查点默认路径）
         self.image_name: Optional[str] = None  # 调试用：镜像名（不含扩展名，检查点默认路径）
         # 启动标志：本次运行由哪个宿主托管（如 {"console": True}）。宿主事实，不属于镜像内容；
@@ -1028,6 +1034,58 @@ class Core:
         """设定链内计数：断链时归零（重新给满预算），重放时按记录恢复。"""
         self._activation_instructions = int(count)
 
+    @property
+    def shutdown_cid(self) -> Optional[int]:
+        """关机处理程序 cid；None 表示未在关机预算模式。"""
+        return self._shutdown_cid
+
+    @property
+    def shutdown_budget(self) -> int:
+        """关机预算余量；0 表示未在关机预算模式。"""
+        return self._shutdown_budget if self._shutdown_cid is not None else 0
+
+    def begin_shutdown_budget(self) -> bool:
+        """进入关机预算模式；镜像没有声明 shutdown 角色时返回 False。
+
+        关机的重查不再由 guest 钟提供：非 shutdown 对话每执行一条指令从共享池扣，
+        用尽即在安全点补一枚 shutdown 中断，把执行权交给处理程序。处理程序自己的
+        指令不扣（内核进程管理）。
+        """
+        info = self.guest_roles.get("shutdown")
+        if info is None:
+            return False
+        self._shutdown_cid = info.get("cid")
+        self._shutdown_budget = self._instruction_budget
+        self._shutdown_idle_handed = False
+        return True
+
+    def end_shutdown_budget(self) -> None:
+        """退出关机预算模式（force-stop / 测试收尾）。"""
+        self._shutdown_cid = None
+        self._shutdown_budget = 0
+        self._shutdown_idle_handed = False
+        self._activation_instructions = 0
+
+    def _shutdown_budget_active(self) -> bool:
+        return self._shutdown_cid is not None
+
+    def _shutdown_entry(self) -> str:
+        info = self.guest_roles.get("shutdown") or {}
+        return str(info.get("entry") or "")
+
+    def _raise_shutdown_interrupt(self) -> None:
+        """把执行权交给 guest-shutdown；同类型未派发中断由中断表去重。"""
+        if self.guest_roles.get("shutdown") is None:
+            return
+        self.interrupts.raise_("shutdown", payload=self._shutdown_entry())
+
+    def _charge_shutdown_budget(self, count: int) -> None:
+        """非 shutdown 对话的指令计入共享预算；用尽时补一枚 shutdown 中断并续满。"""
+        self._shutdown_budget -= int(count)
+        if self._shutdown_budget <= 0:
+            self._shutdown_budget = self._instruction_budget
+            self._raise_shutdown_interrupt()
+
     def stash_image_init(self, init) -> None:
         """暂存镜像 init 段：恢复路径不建对话，留给冷启动模式补跑（见 avm.image.start_cold）。"""
         self._image_init = init
@@ -1341,6 +1399,14 @@ class Core:
         elif conv.cid in self._dormant_cids:
             # 对话自己让出（等待返回/子完成）
             self._pick_next_active()
+        elif self._shutdown_budget_active():
+            # 关机期间预算合并：普通预算不再按对话生效。guest-shutdown 是内核
+            # 进程管理，豁免；其余对话的指令从共享池扣，用尽时补 shutdown 中断。
+            if conv.cid != self._shutdown_cid:
+                # 非 shutdown 对话跑过一轮：世界变了，下一次空闲应该再给处理程序
+                # 一次检查机会。
+                self._shutdown_idle_handed = False
+                self._charge_shutdown_budget(len(return_calls))
         elif self._activation_instructions >= self._instruction_budget:
             # 核心中断：工具返回已加入 batch、状态完整；让出执行权，进就绪队列末尾
             self._activation_instructions = 0  # 链被中断，重新计数
@@ -2480,6 +2546,18 @@ class Core:
             if self._active_cid is None and self._ready_cids:
                 self._pick_next_active()
             if self._idle_now():
+                if self._shutdown_budget_active() and not self._shutdown_idle_handed:
+                    # 关机期间空闲：执行权交给 shutdown 处理程序，不交面板。应用提前
+                    # 收尾但预算还没用完时，这是它再次检查并写 off 的唯一机会。处理
+                    # 程序跑过一次后（没有写 off）不再重复交，避免空转。
+                    self._shutdown_idle_handed = True
+                    self._raise_shutdown_interrupt()
+                    self.interrupts.dispatch()
+                    if self._active_cid is not None or self._ready_cids:
+                        continue
+                    # 处理程序没有接住（帧里没有可运行目标）：退出关机模式，按普通
+                    # 空闲处理，由宿主 force-stop 兜底。
+                    self.end_shutdown_budget()
                 # 空闲时把执行权交给注册的 idle 向量。宿主 console 把保留对话注册成
                 # idle：面板对话的推理阻塞等操作员，交给它就是"系统空闲"；只有镜像
                 # 声明的 guest idle 程序才需要入口正文（否则本轮不会开始）。

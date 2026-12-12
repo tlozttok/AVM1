@@ -16,7 +16,7 @@
         {"type": "handler", "path": "$MEM.handlers.h", "name": "h",
          "content": "def handle(event): ...",
          "condition": {"events": ["memory_write"], "phase": ["before"]}},
-        {"type": "para", "path": "$MEM.para.python",
+        {"type": "para", "path": "$MEM.sys.para.python",
          "fields": {"model": "plm.python", "temperature": "0.2"}}
       ],
       "calls": [{"tool": "memory_read", "arguments": {"ref": "$MEM.x"}}]
@@ -431,7 +431,7 @@ _USAGE = """builder —— 构造/更新内存节点与批量指令
       "name": "...", "content": "...", "signature": "...", "meta": "..."},
      {"type": "handler", "path": "$MEM.handlers.h", "name": "...",
       "content": "...", "condition": {"events": [...], "phase": [...]}},
-     {"type": "para", "path": "$MEM.para.x",
+     {"type": "para", "path": "$MEM.sys.para.x",
       "fields": {"model": "plm.python", "temperature": "0.2"}}
    ],
    "calls": [{"tool": "memory_read", "arguments": {"ref": "$MEM.x"}}]}

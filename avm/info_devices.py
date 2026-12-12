@@ -91,7 +91,11 @@ class ConversationsDevice(MemoryDevice):
             if self._core.is_hidden_cid(cid):
                 continue
             groups.setdefault(_state_of(self._core, cid), []).append((cid, conv))
-        lines = ["对话列表（按状态分组；cid 空洞表示已关闭或已回收的个体，不保留记录）："]
+        lines = [
+            "对话列表（按状态分组；cid 空洞表示已关闭或已回收的个体，不保留记录）：",
+            "字段：identity=名字（没有 name 时为父身份#cid）、para=参数档、python=是否 PLM "
+            "程序、mode=kernel/user、groups=组标签；隐藏的宿主对话不在列表里。",
+        ]
         for state in ("active", "ready", "dormant", "finished"):
             entries = groups.get(state)
             if not entries:
@@ -330,17 +334,20 @@ class SchedulerDevice(MemoryDevice):
             f"ready={self._visible_list(self._core.ready_ids())}\n"
             f"dormant={self._visible_list(self._core.dormant_ids())}\n"
             f"instruction_budget={self._core.instruction_budget} "
-            f"(当前链计数={self._core.activation_instructions})"
+            f"(当前链计数={self._core.activation_instructions})\n"
+            f"shutdown_budget={self._core.shutdown_budget} "
+            f"(shutdown_cid={self._core.shutdown_cid})"
         )
 
     def resolve_path(self, path):
-        if len(path) != 1 or path[0] not in ("active", "ready", "dormant", "budget"):
-            raise VMMemoryError("$MEM.scheduler 支持 active/ready/dormant/budget")
+        if len(path) != 1 or path[0] not in ("active", "ready", "dormant", "budget", "shutdown_budget"):
+            raise VMMemoryError("$MEM.scheduler 支持 active/ready/dormant/budget/shutdown_budget")
         return {
             "active": self._visible(self._core.active_conversation_id()),
             "ready": self._visible_list(self._core.ready_ids()),
             "dormant": self._visible_list(self._core.dormant_ids()),
             "budget": f"{self._core.activation_instructions}/{self._core.instruction_budget}",
+            "shutdown_budget": self._core.shutdown_budget,
         }[path[0]]
 
 

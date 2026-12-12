@@ -1,17 +1,18 @@
 """base 母板镜像的冒烟测试（MockLMU / 无 LLM 调用）。
 
 验收（空闲与关机按作者 2026-11-11 的口径重写）：
-1. 冷启动：boot 程序写 running / boot id / report、创建 clock 服务；空闲时执行权
-   交给宿主面板对话（cid -1，阻塞等操作员），不是 Core 自己等待，也不读任何
+1. 冷启动：boot 程序写 running / boot id / report；空闲时执行权交给宿主面板对话
+   （cid -1，阻塞等操作员），不是 Core 自己等待，也不读任何
    `$MEM.sys.idle.state` 之类节点；
 2. 清单：manifest 有服务时 boot 程序按清单创建对话并写 registry；
 3. 面板写入：面板对话的普通写入进日志、可重放，快照 + 日志尾部恢复后仍在；
 4. 设备装载入口：经 device_loader 装入临时设备，日志重放后设备仍在；
 5. 无阻塞：base 的程序里都没有 `$MEM.inputs.next` 阻塞读；
 6. 约定清理：base 不再有 inbox / idle.state / power.request 节点；
-7. 分区与设备集合：mem 只有 para / sys / workshop / home / device_loader 与设备挂载
-   点；设备是 device_loader / AVMRepo / pkgrepo / inputs / outputs；
-8. 示例 settingup：$MEM.sys.programs.assistant 的提示词按作者原文，para 可改模型。
+7. 分区与设备集合：mem 只有 sys / home / device_loader 与设备挂载点；para 在
+   sys.para；设备是 device_loader / AVMRepo / pkgrepo / inputs / outputs；
+8. 示例 settingup：$MEM.sys.programs.assistant 的提示词按作者原文，para 可改模型；
+9. 说明手册：manual.md 逐字进 sys.boot.manual，冷启动 init 复制到 sys.manual。
 """
 
 import hashlib
@@ -22,6 +23,7 @@ import time
 
 from avm.console import Console, OperatorChannel
 from avm.core import Core, PANEL_CID
+from avm.instructions import MemoryReadInstruction
 from avm.image import load_image
 from avm.snapshot import snapshot
 
@@ -149,7 +151,13 @@ def test_cold_boot_and_idle_is_panel_blocking():
         assert core.unwrap("$MEM.sys.boot.id", for_llm=False) == "1"
         report = core.unwrap("$MEM.sys.boot.report", for_llm=False)
         assert "prior=clean" in report and "boot_id=1" in report
-        assert dict(core.unwrap("$MEM.sys.registry", for_llm=False)) == {}
+        # init 启动项把 sys.boot.manual 安装到 sys.manual。
+        with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
+                  encoding="utf-8") as f:
+            manual = f.read()
+        assert core.unwrap("$MEM.sys.manual", for_llm=False) == manual
+        assert core.unwrap("$MEM.sys.boot.manual", for_llm=False) == manual
+        assert dict(core.unwrap("$MEM.sys.registry", for_llm=False)) == {"maintainer": "3"}
         assert list(core.unwrap("$MEM.sys.outbox", for_llm=False))
         assert 0 in core._dormant_cids
         assert core.guest_roles["boot"]["cid"] == 1
@@ -157,13 +165,31 @@ def test_cold_boot_and_idle_is_panel_blocking():
         assert "idle" not in core.guest_roles
         assert core.interrupts.vectors["idle"] == console.panel.cid
         assert core.interrupts.vectors["shutdown"] == 2
+        # init 冷启动登记了 AVMRepo 访问监听（只放行 maintainer）。
+        assert len(core.events.listeners) == 1
+        assert core.events.listeners[0]["event_type"] == "memory_read"
 
-        for name in ("clock_a", "clock_b"):
-            assert any(conv.name == name for conv in core._conv_by_cid.values()), \
-                name + " 服务对话没创建"
+        # 冷启动：init / guest-boot / guest-shutdown + manifest 的 maintainer。
+        assert set(core._conv_by_cid) == {PANEL_CID, 0, 1, 2, 3}
+        assert core.get_conversation(3).name == "maintainer"
+        for name in ("clock_a", "clock_b", "shell"):
+            assert not any(conv.name == name for conv in core._conv_by_cid.values()), \
+                name + " 不应再被创建"
     finally:
         stop_run(core, thread, console)
     assert errors == []
+
+
+def test_avmrepo_only_maintainer_can_read():
+    """init 登记的监听器：AVMRepo 只对名为 maintainer 的对话开放。"""
+    core = load_core(BASE_IMAGE)
+    boot_cold(core)
+    maint = next(c for c in core._conv_by_cid.values() if c.name == "maintainer")
+    init = core.get_conversation(0)
+    MemoryReadInstruction("r-maint", maint.cid, {"ref": "$MEM.AVMRepo"}).execute(core, maint)
+    assert "AVMRepo" in str(maint.user_batch.tool_responses[-1])
+    MemoryReadInstruction("r-init", init.cid, {"ref": "$MEM.AVMRepo"}).execute(core, init)
+    assert "只允许 maintainer" in str(init.user_batch.tool_responses[-1])
 
 
 def test_manifest_creates_service_and_registry(tmp_path):
@@ -172,16 +198,16 @@ def test_manifest_creates_service_and_registry(tmp_path):
         "ctrl": {"type": "python"},
         "value": {
             "content": {"kind": "str", "value": "def handle(cmd):\n    return 'ok'\n"},
-            "para_ref": {"kind": "str", "value": "$MEM.para.python"},
+            "para_ref": {"kind": "str", "value": "$MEM.sys.para.python"},
         },
     }
     manifest = json.dumps([
-        {"name": "echo", "program": "$MEM.sys.programs.echo", "para": "$MEM.para.echo"},
+        {"name": "echo", "program": "$MEM.sys.programs.echo", "para": "$MEM.sys.para.echo"},
     ])
 
     def mutate(image):
         mem = image["mem"]
-        mem["para"]["value"]["echo"] = PY_PARA
+        mem["sys"]["value"]["para"]["value"]["echo"] = PY_PARA
         mem["sys"]["value"]["programs"]["value"]["echo"] = program
         mem["sys"]["value"]["boot"]["value"]["manifest"]["value"] = manifest
 
@@ -200,16 +226,16 @@ def test_manifest_service_is_not_duplicated_on_later_boot(tmp_path):
         "ctrl": {"type": "python"},
         "value": {
             "content": {"kind": "str", "value": "def handle(cmd):\n    return 'ok'\n"},
-            "para_ref": {"kind": "str", "value": "$MEM.para.python"},
+            "para_ref": {"kind": "str", "value": "$MEM.sys.para.python"},
         },
     }
     manifest = json.dumps([
-        {"name": "echo", "program": "$MEM.sys.programs.echo", "para": "$MEM.para.echo"},
+        {"name": "echo", "program": "$MEM.sys.programs.echo", "para": "$MEM.sys.para.echo"},
     ])
 
     def mutate(image):
         mem = image["mem"]
-        mem["para"]["value"]["echo"] = PY_PARA
+        mem["sys"]["value"]["para"]["value"]["echo"] = PY_PARA
         mem["sys"]["value"]["programs"]["value"]["echo"] = program
         mem["sys"]["value"]["boot"]["value"]["manifest"]["value"] = manifest
 
@@ -234,7 +260,7 @@ def test_panel_write_is_journaled_and_replayable(tmp_path):
     boot_cold(core)
 
     channel = OperatorChannel()
-    panel = core.bind_console_conversation(channel, para_ref="$MEM.para.python")
+    panel = core.bind_console_conversation(channel, para_ref="$MEM.sys.para.python")
     _panel_write(core, channel, panel, "panel-写入")
 
     restored = load_core(image, journal=True)
@@ -250,7 +276,7 @@ def test_panel_write_survives_snapshot_and_journal_tail(tmp_path):
     boot_cold(core)
 
     channel = OperatorChannel()
-    panel = core.bind_console_conversation(channel, para_ref="$MEM.para.python")
+    panel = core.bind_console_conversation(channel, para_ref="$MEM.sys.para.python")
     _panel_write(core, channel, panel, "first")
 
     snap_path = tmp_path / "snap.json"
@@ -296,7 +322,7 @@ def test_device_loader_mounts_device_and_replay_keeps_it(tmp_path):
         "args": {"value": "初始"},
     })
     channel = OperatorChannel()
-    panel = core.bind_console_conversation(channel, para_ref="$MEM.para.python")
+    panel = core.bind_console_conversation(channel, para_ref="$MEM.sys.para.python")
     _panel_actions(core, channel, panel, [
         {"tool": "memory_write",
          "arguments": {"ref": "$MEM.device_loader.request.echo", "content": request}},
@@ -329,14 +355,37 @@ def test_device_loader_mounts_device_and_replay_keeps_it(tmp_path):
     assert "echo" in restored.device_specs
 
 
+def test_base_manual_source_matches_file():
+    """手册源逐字进镜像，目标是普通 str 节点；init 负责安装。"""
+    with open(BASE_IMAGE, encoding="utf-8") as f:
+        image = json.load(f)
+    with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
+              encoding="utf-8") as f:
+        manual = f.read()
+    sys_mem = image["mem"]["sys"]["value"]
+    assert sys_mem["boot"]["value"]["manual"] == {"kind": "str", "value": manual}
+    assert sys_mem["manual"] == {"kind": "str", "value": ""}
+    assert "sys.manual" in sys_mem["handbook"]["value"]
+
+
+def test_init_creates_manual_target_when_missing(tmp_path):
+    """老镜像没有 sys.manual 占位时，init 先 memory_make 再写。"""
+    def mutate(image):
+        del image["mem"]["sys"]["value"]["manual"]
+
+    with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
+              encoding="utf-8") as f:
+        manual = f.read()
+    core = load_core(prepared_image(tmp_path, mutate=mutate))
+    boot_cold(core)
+    assert core.unwrap("$MEM.sys.manual", for_llm=False) == manual
+
+
 def test_base_programs_have_no_blocking_input_read():
     with open(BASE_IMAGE, encoding="utf-8") as f:
         image = json.load(f)
     programs = image["mem"]["sys"]["value"]["programs"]["value"]
-    assert set(programs) == {
-        "boot", "supervisor", "clock_a", "clock_b", "builder", "shell",
-        "assistant",
-    }
+    assert set(programs) == {"boot", "supervisor", "builder", "assistant", "maintainer"}
     for name, node in programs.items():
         content = node["value"]["content"]["value"]
         assert "$MEM.inputs.next" not in content, f"程序 {name} 含阻塞读"
@@ -350,17 +399,20 @@ def test_base_assistant_settingup_example():
     node = programs["assistant"]
     assert node["ctrl"] == {"type": "settingup"}
     assert node["value"]["name"] == {"kind": "str", "value": "assistant"}
-    expected = (
-        "你是一个帮助用户使用他开发的AI系统的助手，你可以访问$MEM.AVMRepo获取系统的代码、文档。"
-        "由于你的权限极高，请只执行用户通过cid为-1的对话发送的指令，只做执行指令必须做的事情，"
-        "不要自行设计方案实现目标，对于AVM仓库中未明确定义的设计，必须从用户那里获取相关信息。"
-        "可以在MEM.workshop.impl_info里存放用户的非指令信息，以供以后参考"
-    )
-    assert node["value"]["content"] == {"kind": "str", "value": expected}
-    para = image["mem"]["para"]["value"]["assistant"]
+    # 提示词由作者重写，base 只留空节点占位。
+    assert node["value"]["content"] == {"kind": "str", "value": ""}
+    para = image["mem"]["sys"]["value"]["para"]["value"]["assistant"]
     assert para["ctrl"] == {"type": "para"}
     assert isinstance(para["value"]["model"]["value"], str)
     assert para["value"]["model"]["value"]
+
+    maint = programs["maintainer"]
+    assert maint["ctrl"] == {"type": "settingup"}
+    assert maint["value"]["name"] == {"kind": "str", "value": "maintainer"}
+    assert "底层原理" in maint["value"]["content"]["value"]
+    assert "$MEM.AVMRepo" in maint["value"]["content"]["value"]
+    maint_para = image["mem"]["sys"]["value"]["para"]["value"]["maintainer"]
+    assert maint_para["ctrl"] == {"type": "para"}
 
 
 def test_base_image_drops_old_os_conventions():
@@ -383,7 +435,7 @@ def test_base_image_mem_partitions_and_device_loader():
     # 包机制归 OS：base 的 mem 只有这些分区，不再有包与安装记录的空分区；
     # pkgrepo 是 OS 的包接入设备（只读，装载/安装归 OS）。
     assert set(image["mem"]) == {
-        "para", "sys", "workshop", "home", "device_loader",
+        "sys", "home", "device_loader",
         "AVMRepo", "pkgrepo", "inputs", "outputs",
     }
     assert image["mem"]["device_loader"] == {"kind": "device"}

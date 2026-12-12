@@ -38,6 +38,8 @@
 
 为防止单个对话占用过多执行权，每轮激活有指令预算（`instruction_budget`，默认 50，镜像 `meta` 可配）。Core 在**工具返回加入批次之后**检查预算：达到预算就中断当前对话，把它放回就绪队列末尾，让出执行权。预算按调用链继承：亚对话与父对话共享同一预算（`is_sub` 且 parent 匹配），`create_cmd` 创建的子对话有独立预算。调用链断开（选中了另一个无关对话）时预算重新计数。
 
+**关机预算**（宿主 `request_shutdown` 在镜像声明了 `shutdown` 角色时打开）：stopping 期间，非 shutdown 对话不再各自拥有预算，而是共享一份固定的 `instruction_budget`（不随对话数量扩大）。它们的指令从这份池里扣；用尽时 Core 在安全点补一枚 `shutdown` 中断，把执行权交给 guest-shutdown，池续满。guest-shutdown 是内核态的进程管理者，自己的指令不扣预算。stopping 期间系统先进入空闲时，空闲也派给 `shutdown` 中断而不是面板；处理程序跑过一次且没有写 off 时不重复派发，避免空转。这样关机等待不依赖 guest 钟、VM timer 或宿主墙钟轮询。
+
 ### 中断（外部控制权转移）
 
 中断是**外部**发起的控制权转移请求，与事件是两回事：事件通知"发生了什么"，中断夺取"下一个执行谁"。v1 的中断源只有调试面板——面板的暂停按钮挂起 `operator` 类型中断，向量指向面板的操作员对话（`avm/interrupts.py` 的 `InterruptTable`）。
@@ -45,6 +47,7 @@
 - 任意线程都可挂起中断（控制台的后端线程就是这么做的）；同类型已有未派发的挂起中断时去重——连点两次暂停与点一次等价。
 - Core 在**安全点**派发：每轮推理（含该轮产生的全部指令）执行完之后、下一次推进之前——与预算中断用的是同一边界，状态完整、可恢复。
 - 派发把执行权交给向量指向的对话；被打断的活跃对话插回就绪队列**队首**，让出后先跑。目标从就绪/休眠队列中摘除；调用链断开时重置指令预算。
+- stopping 期间有两类 VM 中断源：关机预算用尽（每 P 条指令一次）与系统进入空闲；两者都把 `shutdown` 中断交给 guest-shutdown（见上文「关机预算」）。
 - 没有注册向量、目标对话不存在或已关闭 → 丢弃，原因记 stderr；目标已是活跃对话 → 不动作。最近一次非空派发的记录留在 `InterruptTable.last_dispatch`，经 `GET /api/state` 给面板看（监测帧不含中断数据）。
 - 优先级、屏蔽位，以及它与其他中断源（预算中断、事件 `notify`）的关系都不在 v1。
 
@@ -134,7 +137,7 @@ Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不�
 
 运行期装卸设备是纯内存操作（`Memory.mount`/`unmount` 只改设备表与挂载点链接节点，不发事件），所以在指令执行中途调用是安全的。运行期装载的设备，重启复原依赖设备文件留在原路径；文件缺失时恢复失败并明确报错。镜像可以挂一台设备装载入口（base 的 `$MEM.device_loader` 是一例），把"宿主/操作员审批后挂载设备代码"拆成设备地址空间里的三步：写 `$MEM.device_loader.request.<名字>` 登记申请（只算哈希、不挂载），操作员在面板的设备动作里批准（设备记录 `approved_*`，仍不挂载），再写 `$MEM.device_loader.resume.<名字>`，由这条写指令调用 `mount_device_entry` 完成挂载并记 `device_mount`。它只是宿主入口的示例，不是 VM 规则——哪段代码可挂、何时挂、由谁挂是宿主/OS 的决定。base 的 `$MEM.pkgrepo`（`PackageRepoDevice`）是 OS 层包接入示例：只读接入，装载与安装归 OS，VM 不校验包格式。
 
-Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠与预算）、`$MEM.memory`（内存树摘要）、`$MEM.monitor`（监测帧摘要）、`$MEM.listeners`（事件监听器列表）。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
+Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.monitor`（监测帧摘要）、`$MEM.listeners`（事件监听器列表）。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
 
 ### 挂载与链接节点
 
@@ -646,7 +649,7 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 
 **OS 电源与关机约定**（数据面在 `$MEM.sys`，程序实现见 [images/base/README.md](../images/base/README.md)）：
 
-- 操作员的关机请求经 `shutdown` **中断**通知镜像声明的处理程序（宿主挂中断，payload 是角色入口正文）；没有声明该角色时请求停在挂起、VM 不自行断电。OS 软件负责收尾：停服务、写 `clean`，最后写 `$MEM.sys.power.state = "off"`。
+- 操作员的关机请求经 `shutdown` **中断**通知镜像声明的处理程序（宿主挂中断，payload 是角色入口正文）；没有声明该角色时请求停在挂起、VM 不自行断电。OS 软件负责收尾：停服务、写 `clean`，最后写 `$MEM.sys.power.state = "off"`。收尾期间的重查由关机预算的中断提供（见「指令预算」），不需要 guest 钟。
 - `$MEM.sys.power.state` 变为 `"off"` 的**边沿**是正常断电边界：`run()` 在安全点返回，宿主写快照与 `persist_to` 后退出。`power.state` 是 VM 唯一读取的 OS 节点（断电寄存器）；VM 不写 `clean`、不改 `$MEM.sys.boot.*`——脏关闭判定属于 OS 数据面。
 
 ## 持久运行（重启恢复 / 回合日志）
@@ -764,7 +767,7 @@ cd web && npm run dev                    # 开发期：Vite 代理 /api 到 AVM_
 - **读取端点**：`GET /api/state`（运行状态、调度、对话（不过滤 cid -1）、中断、屏蔽账本、生命周期、API 暂停、恢复报告、IO 总线状态）、`/api/tools`（十条指令表）、`/api/conversations/<cid>`、`/api/memory`（可带 `ref`，整树无分页）、`/api/memory/diff?from=&to=`、`/api/listeners`、`/api/devices`、`/api/events`（SSE：面板输出与调度变化的有序流，按 `seq` 增量读）、`/api/io/stream?after=`（SSE：宿主 IO 输出流）。
 - **介入端点**：`POST /api/action`（面板对话执行一条工具调用）、`POST /api/io/input`（调试输入 → 宿主 IO 总线，200 返回 `debug: true`）、`POST /api/system/shutdown`（挂 shutdown 中断通知 OS，见下）、`POST /api/system/resume`（清除 API 暂停并唤醒主线程继续 run）、`POST /api/system/force-stop`（操作员强制退出，见下）、`POST /api/device-action`（调设备自己声明的调试动作，可按动作名或 index；如给 `$inputs` 投喂一行、批准或拒绝 `$MEM.device_loader` 的装载申请）、`/api/memory/snapshot`、`PATCH /api/listeners/<id>`（就地启停监听器、改 priority/tier）、`POST|DELETE /api/mask/memory`、`/api/mask/device`（临时摘下一个内存节点或卸载一台设备，`DELETE` 还原；调试原语不产生事件）、`POST /api/session/acquire|release`（单客户端席位）。
 - **关机与强制退出**：`POST /api/system/shutdown` 不执行关机语义，只挂 `shutdown` 中断通知镜像声明的处理程序（中断是 VM 通知软件的通道）；面板占执行权（系统空闲态）时，关机按钮同时在操作员通道提交一次 `{"end": True}`，让阻塞的面板回合回到安全点才能派发中断。OS 软件收尾后写 `$MEM.sys.power.state = "off"`，宿主在安全点看到该边沿后写快照并退出。没有声明 shutdown 处理程序时请求停在挂起（warning），VM 不自行断电；请求关机 `force_stop_after` 秒后可用 `POST /api/system/force-stop` 强制退出——**不写快照、不写 clean**，响应 `{"status": "force-stopped", "snapshot_written": false}`。
-- **界面当前接的**：四段式操作面板（顶栏状态 / 左资源栏 + 中工作台 / 底部系统日志条 / 底部调试抽屉）。顶栏只报一个状态：已停止、关机中、API 暂停（带分类与原因，恢复走 `POST /api/system/resume`）、操作员接管、空闲、运行中——空闲与操作员接管按最近一次中断派发区分，面板 cid 不再作为「活跃对话」展示。资源栏是对话列表（按 `is_python` 分组、按 cid 平铺排序；`create_cmd` 的创建关系只在小字里标父 cid，不画成树，和进程列表一样）与内存树（行上标节点类型与 `ctrl.type`）。中工作台按选中对象切换：对话 → 命令台（该对话的历史 + 一行输入；发送以面板对话 cid -1 的身份 `send_instruction`，随后 `POST /api/resume` 让出执行权；默认目标是名字为 `shell` 的对话，选中其它对话即切换目标；已投递未执行的输入单列「已投递、待执行」）；内存节点 → 三个区域（① 节点类型 str/dict/list/link 的编辑操作：正文/描述、`memory_make`、`memory_delete`（str 叶子、空容器、树链接可删，删除前内联确认）；② 数据类型 `ctrl.type` 的快捷修改、结构校验与类型动作——程序节点启动为常驻对话、handler 注册/查看监听；启动与注册只认节点上已保存的 `content` / `para_ref` / `condition`，快捷修改未保存的草稿不参与，缺项时按钮禁用并列出缺项；控制数据 ctrl 对任何非设备节点都可以 set/del/新增（没有 `ctrl.type` 的节点还能在这里直接设置类型），链接节点的 ctrl 只读（引用进入目标）；③ 设备节点的类型、挂载、自述与设备自己声明的调试动作（`GET /api/devices` 列出动作，`POST /api/device-action` 可按动作名或 index 调用）。设备挂载点在树里是链接节点。底部系统日志条订阅 `/api/io/stream`（`$MEM.outputs`，默认一行、展开成列表，可过滤来源/通知与清屏）。调试抽屉默认收起：原始动作（以 cid -1 直接执行任意指令的保留通道，含未知工具与错误路径、原始 JSON 兜底）、面板对话（cid -1：操作员每次动作的 `tool_call` 与 `tool_result` 按 `call_id` 成对列出，用来查看原始调用收到的工具返回值）、事件流、监听器编辑、IO 调试输入（`POST /api/io/input`，不进日志、不重放）、值暂存区、对话原始详情（历史/user_batch/metadata）、系统信息（恢复摘要、中断派发、客户端席位、IO 总线）。屏蔽还原、快照与 diff 视图、设备动作全量仍只有后端端点。
+- **界面当前接的**：四段式操作面板（顶栏状态 / 左资源栏 + 中工作台 / 底部系统日志条 / 底部调试抽屉）。顶栏只报一个状态：已停止、关机中、API 暂停（带分类与原因，恢复走 `POST /api/system/resume`）、操作员接管、空闲、运行中——空闲与操作员接管按最近一次中断派发区分，面板 cid 不再作为「活跃对话」展示。资源栏是对话列表（按 `is_python` 分组、按 cid 平铺排序；`create_cmd` 的创建关系只在小字里标父 cid，不画成树，和进程列表一样）与内存树（行上标节点类型与 `ctrl.type`）。中工作台按选中对象切换：对话 → 命令台（该对话的历史 + 一行输入；发送以面板对话 cid -1 的身份 `send_instruction`，随后 `POST /api/resume` 让出执行权；默认目标是名字为 `shell` 的对话（若存在），选中其它对话即切换目标；已投递未执行的输入单列「已投递、待执行」）；内存节点 → 三个区域（① 节点类型 str/dict/list/link 的编辑操作：正文/描述、`memory_make`、`memory_delete`（str 叶子、空容器、树链接可删，删除前内联确认）；② 数据类型 `ctrl.type` 的快捷修改、结构校验与类型动作——程序节点启动为常驻对话、handler 注册/查看监听；启动与注册只认节点上已保存的 `content` / `para_ref` / `condition`，快捷修改未保存的草稿不参与，缺项时按钮禁用并列出缺项；控制数据 ctrl 对任何非设备节点都可以 set/del/新增（没有 `ctrl.type` 的节点还能在这里直接设置类型），链接节点的 ctrl 只读（引用进入目标）；③ 设备节点的类型、挂载、自述与设备自己声明的调试动作（`GET /api/devices` 列出动作，`POST /api/device-action` 可按动作名或 index 调用）。设备挂载点在树里是链接节点。底部系统日志条订阅 `/api/io/stream`（`$MEM.outputs`，默认一行、展开成列表，可过滤来源/通知与清屏）。调试抽屉默认收起：原始动作（以 cid -1 直接执行任意指令的保留通道，含未知工具与错误路径、原始 JSON 兜底）、面板对话（cid -1：操作员每次动作的 `tool_call` 与 `tool_result` 按 `call_id` 成对列出，用来查看原始调用收到的工具返回值）、事件流、监听器编辑、IO 调试输入（`POST /api/io/input`，不进日志、不重放）、值暂存区、对话原始详情（历史/user_batch/metadata）、系统信息（恢复摘要、中断派发、客户端席位、IO 总线）。屏蔽还原、快照与 diff 视图、设备动作全量仍只有后端端点。
 - **边界**：面板对话的消息随每次动作增长，且不能存检查点（v1 检查点不支持 Python 对话）；面板输出是容量 4000 条的有界环形缓冲，丢弃数记在状态里；`GET /api/devices` 的动作账本只留最近 50 条；`GET /api/memory?ref=` 落在阻塞读的命名子键（当前只有 `next`，如 `$MEM.inputs.next`）上会挂起，操作面板不再提供手填路径的读取入口，抽屉里的调试输入与原始动作仍可达这条路径；`/api/memory` 把 str 叶子与 dict/list/link 一样显式导出（`{kind:"str", value, ctrl}`），节点工作台的控制数据区域对任何非设备节点都可查看、set/del、新增 `ctrl`（落点仍是 `edit_metadata`）。面板对话的工具返回值有两条查看途径：事件流里的 `tool_call`/`tool_result`，以及调试抽屉的「面板对话（cid -1）」页签（按 `call_id` 配对，数据源是操作员通道的 SSE 缓冲，容量见事件流上限）；`GET /api/conversations/-1` 仍可读面板对话的完整历史。命令台的发送是两次既有端点的顺序组合：快速连发时后一条命令可能落到下一个安全点执行。
 
 ### 思维链内容

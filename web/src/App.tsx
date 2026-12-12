@@ -109,7 +109,7 @@ export default function App() {
   const selectedMessages =
     selectedCid === null ? 0 : (conversations.find((conv) => conv.cid === selectedCid)?.messages ?? 0)
 
-  // 首次拿到 state 后默认选中 shell（base 镜像的 boot 会创建它）；没有 shell 时留在空态。
+  // 首次拿到 state 后默认选中名字为 shell 的对话（若镜像创建了它）；没有时留在空态。
   useEffect(() => {
     if (autoSelected.current || state === null) return
     if (selection.kind !== 'none') {
@@ -278,7 +278,7 @@ export default function App() {
             <div className="workbench-empty">
               <div className="workbench-empty-title">从左侧资源栏选一个对话或内存节点</div>
               <div className="workbench-empty-text">
-                日常入口是命令台：默认目标 <span className="mono">shell</span>；选中其它对话即切换目标。
+                日常入口是命令台：默认目标是名字为 <span className="mono">shell</span> 的对话（若存在）；选中其它对话即切换目标。
               </div>
             </div>
           )}

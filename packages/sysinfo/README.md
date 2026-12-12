@@ -41,24 +41,24 @@ $MEM.pkgrepo.installer    # 安装程序正文
 把 `$MEM.pkgrepo.installer` 的全文作为程序节点 `content`（`ctrl.type="python"`），`para` 的 `model` 为 `plm.command`。可以用 base 的构造器一步建出来，也可以手写：
 
 ```text
-memory_make  $MEM.workshop  programs  dict
-memory_make  $MEM.workshop.programs  pkg_installer  dict
-memory_make  $MEM.workshop.programs.pkg_installer  name     str
-memory_write $MEM.workshop.programs.pkg_installer.name      pkg_installer
-memory_make  $MEM.workshop.programs.pkg_installer  content  str
-memory_write $MEM.workshop.programs.pkg_installer.content   <install.py 全文>
-edit_metadata $MEM.workshop.programs.pkg_installer type=set key=type value=python
-memory_make  $MEM.workshop  paras  dict
-memory_make  $MEM.workshop.paras  pkg_install  dict
-memory_make  $MEM.workshop.paras.pkg_install  model  str
-memory_write $MEM.workshop.paras.pkg_install.model  plm.command
-edit_metadata $MEM.workshop.paras.pkg_install type=set key=type value=para
+memory_make  $MEM.home  programs  dict
+memory_make  $MEM.home.programs  pkg_installer  dict
+memory_make  $MEM.home.programs.pkg_installer  name     str
+memory_write $MEM.home.programs.pkg_installer.name      pkg_installer
+memory_make  $MEM.home.programs.pkg_installer  content  str
+memory_write $MEM.home.programs.pkg_installer.content   <install.py 全文>
+edit_metadata $MEM.home.programs.pkg_installer type=set key=type value=python
+memory_make  $MEM.home  paras  dict
+memory_make  $MEM.home.paras  pkg_install  dict
+memory_make  $MEM.home.paras.pkg_install  model  str
+memory_write $MEM.home.paras.pkg_install.model  plm.command
+edit_metadata $MEM.home.paras.pkg_install type=set key=type value=para
 ```
 
 **3. 建安装对话**
 
 ```text
-create_cmd $MEM.workshop.programs.pkg_installer $MEM.workshop.paras.pkg_install
+create_cmd $MEM.home.programs.pkg_installer $MEM.home.paras.pkg_install
 ```
 
 得到 `cid=N`。
@@ -73,7 +73,7 @@ create_cmd $MEM.workshop.programs.pkg_installer $MEM.workshop.paras.pkg_install
  "mount": "sysinfo",
  "device_class": "SysInfoDevice",
  "device_args": {"probe_versions": ["git", "python3", "pip3"]},
- "dest_parent": "$MEM.workshop.installed",
+ "dest_parent": "$MEM.home.installed",
  "dest_name": "sysinfo"}
 ```
 
@@ -81,7 +81,7 @@ create_cmd $MEM.workshop.programs.pkg_installer $MEM.workshop.paras.pkg_install
 send_instruction <cid> '<上面的 JSON>'
 ```
 
-安装程序会依次：读 `$MEM.pkgrepo.data` 把字段搬进 `$MEM.workshop.installed.sysinfo`（`memory_make`/`memory_write`）→ 写 `$MEM.device_loader.request.sysinfo` 提交挂载申请。返回 JSON 摘要，`pending=true` 表示数据已搬入、设备**尚未挂载**，等操作员批准。
+安装程序会依次：读 `$MEM.pkgrepo.data` 把字段搬进 `$MEM.home.installed.sysinfo`（`memory_make`/`memory_write`）→ 写 `$MEM.device_loader.request.sysinfo` 提交挂载申请。返回 JSON 摘要，`pending=true` 表示数据已搬入、设备**尚未挂载**，等操作员批准。
 
 **5. 在面板批准装载**
 
@@ -111,7 +111,7 @@ $MEM.sysinfo.disk."/tmp"     # 指定路径的容量
 $MEM.sysinfo.json            # 以上合成的 JSON
 ```
 
-`$MEM.workshop.installed.sysinfo` 是本次安装搬进来的包数据；`core.device_specs["sysinfo"]` 里有设备来源、文件哈希与审批字段。
+`$MEM.home.installed.sysinfo` 是本次安装搬进来的包数据；`core.device_specs["sysinfo"]` 里有设备来源、文件哈希与审批字段。
 
 ## 安全与审批
 
@@ -121,8 +121,8 @@ $MEM.sysinfo.json            # 以上合成的 JSON
 
 ## 清理
 
-安装没有对应的 guest 卸载指令。需要摘掉设备时，用控制台的设备屏蔽/卸载路径（宿主调试原语）或重启宿主；包数据节点在 `$MEM.workshop.installed.sysinfo` 下，删掉它们即回到安装前。
+安装没有对应的 guest 卸载指令。需要摘掉设备时，用控制台的设备屏蔽/卸载路径（宿主调试原语）或重启宿主；包数据节点在 `$MEM.home.installed.sysinfo` 下，删掉它们即回到安装前。
 
 ## 来源
 
-设备代码来自 AVM 内的 assistant 对话（cid 6）在 2026-11-14 20:37 通过 `memory_make`/`memory_write` 写入 `$MEM.workshop.devices.sysinfo`；进程没有留下对应 generation 快照，代码与说明从当前 `base.journal` 的 `memory_set` effect 还原，语法检查通过、未执行。
+设备代码来自 AVM 内的 assistant 对话（cid 6）在 2026-11-14 20:37 通过 `memory_make`/`memory_write` 写入 `$MEM.home.devices.sysinfo`；进程没有留下对应 generation 快照，代码与说明从当前 `base.journal` 的 `memory_set` effect 还原，语法检查通过、未执行。

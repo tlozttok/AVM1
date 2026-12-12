@@ -519,9 +519,12 @@ class InputsListDevice(MetaListDevice):
         if self._pending_input:
             return "[等待用户输入...]"
         if not self._data:
-            return f"inputs[list_len=0,metadata={self._metadata!r}]"
-        recent = self._data[-3:]
-        return f"inputs[list_len={len(self._data)}, recent={recent!r},metadata={self._metadata!r}]"
+            head = f"inputs[list_len=0,metadata={self._metadata!r}]"
+        else:
+            recent = self._data[-3:]
+            head = f"inputs[list_len={len(self._data)}, recent={recent!r},metadata={self._metadata!r}]"
+        return (head + "\n用法：读 $MEM.inputs.next 阻塞等待下一行输入（由宿主/面板喂入）；"
+                "读 $MEM.inputs 看已收到的行数；输入行追加到列表末尾。")
 
 
 class OutputsListDevice(MetaListDevice):
@@ -532,7 +535,6 @@ class OutputsListDevice(MetaListDevice):
     - 读取其他索引时，像正常列表一样返回已有元素
     - 不可通过索引修改已有元素，只支持命名写入（通过 out 追加）
     """
-
     def _parse_index(self, index):
         if isinstance(index, str):
             try:
@@ -571,7 +573,9 @@ class OutputsListDevice(MetaListDevice):
             raise MemoryTypeError(f"OutputsListDevice 只接受 str 或 list，got {type(value).__name__}")
 
     def to_llm_string(self) -> str:
-        return f"outputs[list_len={len(self._data)}, items={self._data!r},metadata={self._metadata!r}]"
+        head = f"outputs[list_len={len(self._data)}, items={self._data!r},metadata={self._metadata!r}]"
+        return (head + "\n用法：写 $MEM.outputs.out 追加一行输出并打印到屏幕；按数字索引读历史行；"
+                "不能修改已有行。")
 
     def resolve_path(self, path: list) -> Any:
         if len(path) == 1:

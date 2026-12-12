@@ -1,13 +1,14 @@
 """OS 层空闲与关机验收（按作者 2026-11-11 的口径重写）。
 
 覆盖：
-1. base 冷启动创建 guest 程序与 clock 服务；空闲时执行权交给宿主面板对话
-   （面板阻塞保持活跃），Core 不轮询、不读任何 OS 空闲节点；面板可通过 HTTP
-   `/api/action` + `/api/resume` 交互；
+1. base 冷启动创建 init / guest-boot / guest-shutdown 三条对话；空闲时执行权交给
+   宿主面板对话（面板阻塞保持活跃），Core 不轮询、不读任何 OS 空闲节点；面板可
+   通过 HTTP `/api/action` + `/api/resume` 交互；
 2. 优雅关机：`console.request_shutdown()` 挂 `shutdown` 中断唤醒 supervisor，
    它写 clean/off，宿主在安全点退出并写快照；resume 后 boot 读到 last_exit；
 3. resume 后可以再次关机：boot 复位 `power.state`，新的 off 才有边沿；
-4. 顽固对话：超时只发通知，supervisor 不自动断电，进程保持运行；收尾后正常关机；
+4. 顽固对话：关机预算用尽会产生 shutdown 中断，supervisor 只发等待记录、不自动
+   断电，进程保持运行；收尾后空闲中断再唤醒 supervisor，正常关机；
 5. 脏关闭（日志比快照长）resume 时 boot 报告 last_exit=forced。
 
 全程离线：base 程序都是 plm.python；LLM 执行器换成会报错的 NoLMU。
@@ -69,19 +70,17 @@ def _py_program(source, name):
         "ctrl": {"type": "python"},
         "value": {
             "content": {"kind": "str", "value": source},
-            "para_ref": {"kind": "str", "value": "$MEM.para.python"},
+            "para_ref": {"kind": "str", "value": "$MEM.sys.para.python"},
             "name": {"kind": "str", "value": name},
         },
     }
 
 
-def _add_stubborn_apps(image, interval="2"):
-    """加两个互相投递的 Python 应用，并把设备事件钟间隔调小。"""
+def _add_stubborn_apps(image):
+    """加两个互相投递的 Python 应用（永不收尾，用来压关机预算）。"""
     programs = image["mem"]["sys"]["value"]["programs"]["value"]
     programs["app_a"] = _py_program(APP_A, "app_a")
     programs["app_b"] = _py_program(APP_B, "app_b")
-    clock = image["mem"]["sys"]["value"]["clock"]["value"]
-    clock["interval"]["value"] = interval
 
 
 def prepared_image(tmp_path, *, mutate=None):
@@ -154,10 +153,6 @@ def find_conversation(core, name):
     return None
 
 
-def memory_int(core, ref):
-    return int(str(core.unwrap(ref, for_llm=False)).strip() or "0")
-
-
 def outbox(core):
     return list(core.unwrap("$MEM.sys.outbox", for_llm=False))
 
@@ -165,7 +160,7 @@ def outbox(core):
 def create_app(console, core, name):
     console.submit_action(
         "create_cmd",
-        {"system_ref": "$MEM.sys.programs." + name, "para_ref": "$MEM.para.python"},
+        {"system_ref": "$MEM.sys.programs." + name, "para_ref": "$MEM.sys.para.python"},
     )
     wait_for(lambda: find_conversation(core, name) is not None,
              message="服务对话 " + name + " 没有创建")
@@ -202,7 +197,7 @@ def _request(base, method, path, body=None):
 
 
 # ----------------------------------------------------------------------
-# 1. 冷启动：guest 程序、clock 服务、空闲 = 面板阻塞
+# 1. 冷启动：guest 程序、空闲 = 面板阻塞
 # ----------------------------------------------------------------------
 
 def test_cold_boot_creates_os_programs_and_panel_idles(tmp_path):
@@ -218,8 +213,9 @@ def test_cold_boot_creates_os_programs_and_panel_idles(tmp_path):
         assert "idle" not in core.guest_roles
         assert core.interrupts.vectors["idle"] == console.panel.cid
         assert core.interrupts.vectors["shutdown"] == 2
-        for name in ("clock_a", "clock_b"):
-            assert find_conversation(core, name) is not None, name + " 服务对话没创建"
+        assert set(core._conv_by_cid) == {-1, 0, 1, 2, 3}
+        for name in ("clock_a", "clock_b", "shell"):
+            assert find_conversation(core, name) is None, name + " 不应再被创建"
         assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "running"
         assert core.unwrap("$MEM.sys.boot.id", for_llm=False) == "1"
         report = core.unwrap("$MEM.sys.boot.report", for_llm=False)
@@ -282,7 +278,6 @@ def test_graceful_shutdown_writes_clean_and_off_then_resume_reports(tmp_path):
 
     assert core.unwrap("$MEM.sys.power.state", for_llm=False) == "off"
     assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "clean"
-    assert core.unwrap("$MEM.sys.clock.state", for_llm=False) == "stopped"
     assert any("shutdown:" in item for item in outbox(core))
     assert write_snapshot(core), "正常退出应写重启快照"
 
@@ -356,7 +351,7 @@ def test_resume_can_request_shutdown_again(tmp_path):
 # 3. 顽固对话：超时通知不断电，进程保持运行
 # ----------------------------------------------------------------------
 
-def test_stubborn_conversation_is_not_powered_off_after_timeout(tmp_path):
+def test_stubborn_conversation_is_not_powered_off_after_budget_interrupts(tmp_path):
     image_path = prepared_image(tmp_path, mutate=_add_stubborn_apps)
     core = load_core(image_path)
     console = Console(core, mount_io_devices=True)
@@ -365,15 +360,16 @@ def test_stubborn_conversation_is_not_powered_off_after_timeout(tmp_path):
         wait_panel_active(core, console)
         start_stubborn_apps(core, console)
         console.request_shutdown()
+        # 应用一直在跑、永不空闲：第二次等待记录只能来自关机预算用尽后的
+        # shutdown 中断（处理程序自己的指令不扣预算）。
         wait_for(
-            lambda: memory_int(core, "$MEM.sys.clock.timeouts") >= 1,
-            message="设备事件钟没有发出超时通知",
+            lambda: sum(1 for item in outbox(core) if "shutdown: 等待" in item) >= 2,
+            message="关机预算用尽后没有再次唤醒 supervisor",
         )
         assert thread.is_alive(), "顽固对话未收尾时进程必须保持运行"
         assert core.unwrap("$MEM.sys.power.state", for_llm=False) != "off"
         assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "running"
-        assert any("未收尾" in item or "等待" in item or "超时" in item
-                   for item in outbox(core))
+        assert console.lifecycle_state.state == "stopping"
         assert not errors
     finally:
         stop_run(core, thread, console)
@@ -384,7 +380,7 @@ def test_stubborn_conversation_is_not_powered_off_after_timeout(tmp_path):
 # 4. 顽固对话收尾后：下一次超时唤醒 supervisor，正常关机
 # ----------------------------------------------------------------------
 
-def test_timeout_then_apps_close_leads_to_clean_shutdown(tmp_path):
+def test_budget_then_apps_close_leads_to_clean_shutdown(tmp_path):
     image_path = prepared_image(tmp_path, mutate=_add_stubborn_apps)
     core = load_core(image_path)
     console = Console(core, mount_io_devices=True)
@@ -394,13 +390,13 @@ def test_timeout_then_apps_close_leads_to_clean_shutdown(tmp_path):
         cid_a, cid_b = start_stubborn_apps(core, console)
         console.request_shutdown()
         wait_for(
-            lambda: memory_int(core, "$MEM.sys.clock.timeouts") >= 1,
-            message="设备事件钟没有发出超时通知",
+            lambda: any("shutdown: 等待" in item for item in outbox(core)),
+            message="supervisor 没有写等待记录",
         )
         assert thread.is_alive() and core.unwrap("$MEM.sys.power.state",
                                                   for_llm=False) != "off"
 
-        # 应用收尾（内核级关闭），让下一次超时唤醒 supervisor 时全部已休眠
+        # 应用收尾（内核级关闭）：系统进入空闲，空闲中断唤醒 supervisor 写 off。
         console.submit_action("close_conversation", {"cid": cid_a})
         console.submit_action("close_conversation", {"cid": cid_b})
         console.resume()
@@ -412,7 +408,6 @@ def test_timeout_then_apps_close_leads_to_clean_shutdown(tmp_path):
 
     assert core.unwrap("$MEM.sys.power.state", for_llm=False) == "off"
     assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "clean"
-    assert core.unwrap("$MEM.sys.clock.state", for_llm=False) == "stopped"
 
 
 # ----------------------------------------------------------------------

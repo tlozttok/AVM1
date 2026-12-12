@@ -36,14 +36,14 @@ AVM 不是 Agent 框架。它不预设编排模式，不提供业务提示词，
     "inputs": { "kind": "device" },
     "outputs": { "kind": "device" }
   },
-  "para_ref": "$MEM.para.python",
+  "para_ref": "$MEM.sys.para.python",
   "devices": [
     { "path": "device_loader", "file": "../devices/device_loader.py", "class": "DeviceLoader", "args": {} },
     { "path": "inputs",  "file": "../devices/io.py",      "class": "InputsListDevice",  "args": {} },
     { "path": "outputs", "file": "../devices/io.py",      "class": "OutputsListDevice", "args": {} }
   ],
   "init": { "name": "init", "system_ref": "$MEM.sys.programs.boot",
-            "user": "yield from init()", "para_ref": "$MEM.para.python" },
+            "user": "yield from init()", "para_ref": "$MEM.sys.para.python" },
   "journal_to": "out/base.journal",
   "snapshot_to": "out/base.snapshot.json",
   "persist_to": "out/base_mem.json"

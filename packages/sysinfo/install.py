@@ -38,10 +38,10 @@ def _install(spec):
     if mount is None:
         return _err("mount 必须是单段设备名（不含点号）")
 
-    parent = spec.get("dest_parent", "$MEM.workshop.installed")
+    parent = spec.get("dest_parent", "$MEM.home.installed")
     name = spec.get("dest_name", "sysinfo")
-    if parent == "$MEM.workshop":
-        response = yield from memory_make("$MEM.workshop", "installed", "dict")
+    if parent == "$MEM.home":
+        response = yield from memory_make("$MEM.home", "installed", "dict")
         if _is_error(response):
             return _err("建 installed 分区失败：" + str(response))
     response = yield from memory_make(parent, name, "dict")

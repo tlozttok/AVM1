@@ -1,8 +1,9 @@
 # base 母板镜像
 
-第一块长期运行的镜像：不带业务，只带持久化、设备装载入口、OS 程序（引导/关机监督/
-设备事件钟）、统一命令入口 shell 与空分区。空闲由宿主控制台的面板对话承担，镜像
-不再声明空闲处理程序。其余基础由作者在系统内手动搭建。
+第一块长期运行的镜像：不带业务，只带持久化、设备装载入口、OS 程序（引导 / 关机监督 /
+维护助手 maintainer）、AI 说明手册与空分区。空闲由宿主控制台的面板对话承担，镜像不再
+声明空闲处理程序；关机等待由 VM 的关机预算与 `shutdown` 中断驱动，不使用 guest 钟。
+`AVMRepo` 只对 maintainer 开放（init 冷启动登记监听器）。其余基础由作者在系统内手动搭建。
 
 ```bash
 python images/base/build_image.py          # 重新生成 base.json（首次生成后 base.json 是种子）
@@ -21,15 +22,16 @@ python -m avm.console images/base/base.json
 |---|---|
 | `$MEM.sys.power.state` | 断电寄存器（`on` / `off`）；只有 OS 写 `off`，宿主才正常断电退出。这是 VM 在安全点唯一读取的 OS 约定节点 |
 | `$MEM.sys.boot.state` / `.prior` / `.id` / `.report` | 启动标记（`running` / `clean`）、上次状态、上电序号、最近一次恢复报告 |
-| `$MEM.sys.boot.manifest` | 常驻服务清单（JSON 字符串，初始 `[]`）；boot 程序按它创建缺失对话 |
-| `$MEM.sys.registry` | 名字 → cid；boot 程序重写（只记 manifest 服务；OS 服务的 cid 不落持久 MEM） |
-| `$MEM.sys.programs.*` | OS 程序节点（`boot` / `supervisor` / `clock_a` / `clock_b`）、构造器命令程序（`builder`）、shell 程序（`shell`）与示例 settingup 助手（`assistant`），可在系统内改写 |
-| `$MEM.sys.shell` | 统一命令入口：`args`（分发暂存位，str）与 `commands`（命令注册表：名字 → `{program, para}` 引用） |
+| `$MEM.sys.boot.manifest` | 常驻服务清单（JSON 字符串，初始只含 `maintainer`）；boot 程序按它创建缺失对话 |
+| `$MEM.sys.registry` | 名字 → cid；boot 程序重写（只记 manifest 服务；OS 角色的 cid 不落持久 MEM） |
+| `$MEM.sys.programs.*` | OS 程序节点（`boot` / `supervisor`）、构造器命令程序（`builder`）、维护助手（`maintainer`）与空提示词占位（`assistant`），可在系统内改写 |
+| `$MEM.sys.handlers.avmrepo` | init 冷启动注册的处理器：`memory_read` 目标是 `$MEM.AVMRepo` 子树时，只放行名为 `maintainer` 的对话 |
+| `$MEM.sys.para.*` | 模型档位：`python`（`plm.python`）、`command` / `builder`（`plm.command`）、`assistant`（`gpt-4o-mini` 占位）/ `maintainer`（`deepseek-flash`，provider `default`）；设成你的账号可用的上游模型名后 boot 才能建出 maintainer |
 | `$MEM.sys.outbox` | 持久输出（作者约定怎么用） |
-| `$MEM.sys.clock` | 设备事件钟：`tick` / `target` / `interval` / `timeouts` / `state` |
+| `$MEM.sys.manual` | AI 说明手册（普通 str 节点）；init 冷启动从 `sys.boot.manual` 复制 |
+| `$MEM.sys.boot.manual` | 手册源（构建时由 `manual.md` 逐字读入；作者可编辑） |
 | `$MEM.sys.handbook` | 分区与自举约定 |
-| `$MEM.para.python` / `.command` / `.builder` / `.shell` / `.assistant` | 内建 PLM 的参数档（`.builder` / `.shell` 用 `plm.command`；`.assistant` 是示例 settingup 的模型档，`model` 改成上游模型名后才能建对话） |
-| `$MEM.workshop` / `$MEM.home` | 试验区 / 个人数据区（空） |
+| `$MEM.home` | 个人数据区（空） |
 | `$MEM.device_loader` | 设备装载入口：写 `.request.<名字>` 登记申请、面板设备动作批准、写 `.resume.<名字>` 完成挂载；请求方不提供审批值 |
 | `$MEM.AVMRepo` | 仓库只读设备（查文档用） |
 | `$MEM.pkgrepo` | OS 包仓库设备（只读）：向根地址写入一行相对路径装载；验证后读 `.manifest` / `.data` / `.files` / `.read."<相对路径>"`。设备不 import 设备代码、不写安装事务，装载/安装归 OS |
@@ -48,42 +50,49 @@ memory_read  $MEM.pkgrepo.data
 仓库里试；正式系统应在自己的镜像里把 `devices.args.root` 指向专门的包目录。
 
 OS 程序节点里 `ctrl.type="python"`、`value.content` 是程序源、`value.para_ref` 指向
-`$MEM.para.python`；服务节点的 `value.name`（`clock_a` / `clock_b` / `shell`）会成为
-对话身份。构造器与 shell 程序节点同样是 `ctrl.type="python"`，`value.content` 是
-`plm.command` 程序正文，`value.para_ref` 分别指向 `$MEM.para.builder` /
-`$MEM.para.shell`（`model` 为 `plm.command`）。顶层声明
-`journal_to` / `snapshot_to` / `persist_to`，落点在 `images/base/out/`；
-`meta.snapshot_every=200`。
+`$MEM.sys.para.python`；guest 角色的对话身份由内核按角色名设置（`guest-boot` /
+`guest-shutdown`）。构造器程序节点同样是 `ctrl.type="python"`，`value.content` 是
+`plm.command` 程序正文，`value.para_ref` 指向 `$MEM.sys.para.builder`（`model` 为
+`plm.command`）。顶层声明 `journal_to` / `snapshot_to` / `persist_to`，落点在
+`images/base/out/`；`meta.snapshot_every=200`。
 
-## 示例 settingup：assistant
+## maintainer 与 assistant
 
-`$MEM.sys.programs.assistant` 是 `ctrl.type="settingup"` 的程序节点，正文按作者原文：
+`$MEM.sys.programs.maintainer` 是 `ctrl.type="settingup"` 的程序节点，正文：
 
 ```text
-你是一个帮助用户使用他开发的AI系统的助手，你可以访问$MEM.AVMRepo获取系统的代码、文档。由于你的权限极高，请只执行用户通过cid为-1的对话发送的指令，只做执行指令必须做的事情，不要自行设计方案实现目标，对于AVM仓库中未明确定义的设计，必须从用户那里获取相关信息。可以在MEM.workshop.impl_info里存放用户的非指令信息，以供以后参考
+你是一个维护AVM系统的助手，目的是解决系统中需要底层原理的问题，你可以访问$MEM.AVMRepo获取系统的代码、文档。由于你的权限极高，请只执行用户通过cid为-1的对话发送的指令，只做执行指令必须做的事情，不要自行设计方案实现目标，对于AVM仓库中未明确定义的设计，必须从用户那里获取相关信息。可以在$MEM.home.impl_info里存放用户的非指令信息，以供以后参考
 ```
 
 用法：
 
-1. 把 `$MEM.para.assistant` 的 `model` 改成上游模型名（模型的上下文/能力按你的账号）；
-2. 在系统里 `create_cmd("$MEM.sys.programs.assistant", "$MEM.para.assistant")` 建对话；
+1. `$MEM.sys.para.maintainer` 当前是 `model=deepseek-flash`、`provider=default`；按你的账号改成可用的上游模型名；
+2. boot 冷启动按 `$MEM.sys.boot.manifest` 建出 `maintainer` 对话（cid 不持久化，registry 记名字 → cid）；建失败时 boot 写 report/outbox，不影响其它步骤；
 3. 通过面板（cid -1）给它发指令。提示词只约束模型行为，不强制权限：它由内核态父对话创建，继承内核态能力，所以"只执行 cid -1 的指令"是提示词纪律，不是 VM 保证。
 
-设置与提示词都是内存里的数据，可在系统内直接改；`$MEM.workshop.impl_info` 是提示词约定的用户非指令信息存放点（base 只预留 workshop 分区，不预建该节点）。
+`$MEM.sys.programs.assistant` 是 `ctrl.type="settingup"` 的空提示词占位节点，正文由作者重写；
+`$MEM.sys.para.assistant` 是它的模型档。它不会被 boot 自动创建，作者要用时
+`create_cmd("$MEM.sys.programs.assistant", "$MEM.sys.para.assistant")`。
+
+**AVMRepo 访问限制。** `$MEM.sys.handlers.avmrepo` 是 `ctrl.type="handler"` 节点，条件是
+`memory_read` before、目标 `$MEM.AVMRepo` 子树；处理器比较 `event.source.conversation.name`，
+不是 `maintainer` 就返回 `replace`。init 冷启动时 `listen_event` 注册它（resume 由快照
+恢复监听器，不重跑 init）。面板、OS 程序及其它对话读 AVMRepo 都会被拒绝；要放行别的
+名字，改处理器代码后重新 `listen_event action=modify`（处理器代码与条件在注册时抄副本）。
 
 ## 构造器命令程序（plm.command）
 
 构造器是 base 预置的一个普通 `plm.command` 程序节点，不是镜像声明的自定义 PLM：
 程序正文就是 `$MEM.sys.programs.builder` 的 `value.content`（运行时的 system 消息），
-`$MEM.para.builder` 的 `model` 是 `plm.command`。它把「创建一个合法内存节点」的多步
-指令（探测、`memory_make`、`memory_write`、`edit_metadata`）打包成一条 JSON 请求：
+`$MEM.sys.para.builder` 的 `model` 是 `plm.command`。它把「创建一个合法内存节点」的
+多步指令（探测、`memory_make`、`memory_write`、`edit_metadata`）打包成一条 JSON 请求：
 作者只描述节点规格，不用手拼每一步工具调用。程序正文是内存里的数据，可以在系统内
 直接读、改、复制；运行时只注入 `math` / `json` / `re` 与工具函数，程序不能 import。
 
 入口已预置。用法是在内核态对话里创建它、再投递一条 JSON：
 
 ```python
-cid = yield from create_cmd("$MEM.sys.programs.builder", "$MEM.para.builder")
+cid = yield from create_cmd("$MEM.sys.programs.builder", "$MEM.sys.para.builder")
 yield from send_instruction(cid, json.dumps(spec, ensure_ascii=False))
 ```
 
@@ -93,13 +102,13 @@ yield from send_instruction(cid, json.dumps(spec, ensure_ascii=False))
 {
   "mode": "create",
   "ops": [
-    {"type": "settingup", "path": "$MEM.programs.hello", "name": "hello",
+    {"type": "settingup", "path": "$MEM.home.hello", "name": "hello",
      "content": "...", "signature": "...", "meta": "一句描述"},
-    {"type": "python", "path": "$MEM.programs.py", "name": "py", "content": "..."},
-    {"type": "handler", "path": "$MEM.handlers.h", "name": "h",
+    {"type": "python", "path": "$MEM.home.py", "name": "py", "content": "..."},
+    {"type": "handler", "path": "$MEM.home.h", "name": "h",
      "content": "def handle(event): ...",
      "condition": {"events": ["memory_write"], "phase": ["before"]}},
-    {"type": "para", "path": "$MEM.para.fast",
+    {"type": "para", "path": "$MEM.sys.para.fast",
      "fields": {"model": "plm.python", "temperature": "0.2"}}
   ],
   "calls": [{"tool": "memory_read", "arguments": {"ref": "$MEM.x"}}]
@@ -110,7 +119,7 @@ yield from send_instruction(cid, json.dumps(spec, ensure_ascii=False))
 |---|---|
 | `mode` | `create`（缺省）或 `update` |
 | `ops[].type` | `settingup` / `python` / `handler` / `para` |
-| `ops[].path` | `$` 开头、至少写到根下第一层的目标地址（如 `$MEM.programs.hello`） |
+| `ops[].path` | `$` 开头、至少写到根下第一层的目标地址（如 `$MEM.home.hello`） |
 | `ops[].name` / `content` / `signature` | 程序节点子字段；`content` 必填，其余可选 |
 | `ops[].condition` | handler 必填；JSON 字符串，给对象/数组时自动 `json.dumps` |
 | `ops[].fields` | para 必填；每个键值写成 str 子节点（数值/布尔按 JSON 字面量转字符串） |
@@ -136,9 +145,9 @@ yield from send_instruction(cid, json.dumps(spec, ensure_ascii=False))
 
 ```json
 {"ok": true, "mode": "create",
- "built": ["$MEM.programs.hello"], "updated": [], "skipped": [], "errors": [],
+ "built": ["$MEM.home.hello"], "updated": [], "skipped": [], "errors": [],
  "calls": [{"tool": "memory_read", "arguments": {"ref": "$MEM.x"}, "result": "..."}],
- "verified": {"$MEM.programs.hello": {"expected": "settingup", "actual": "settingup", "ok": true}}}
+ "verified": {"$MEM.home.hello": {"expected": "settingup", "actual": "settingup", "ok": true}}}
 ```
 
 `ok` 为真要求没有 `errors`（含重复/缺失目标与失败的直通指令）且全部 `verified`
@@ -146,81 +155,6 @@ yield from send_instruction(cid, json.dumps(spec, ensure_ascii=False))
 任何工具调用，对话直接收到 `错误: builder: ...`。摘要就是该对话最后一条 assistant
 消息；要让结果进内存，可在 `calls` 里写节点，或改用 `create_sub`（把规格先写进一个
 str 节点作为 `user_ref`，亚对话完成时自动把摘要写回父对话）。
-
-## shell（统一命令入口）
-
-shell 是 base 预置的第二个普通 `plm.command` 程序节点（`$MEM.sys.programs.shell`，
-para `$MEM.para.shell`），给作者一个统一命令入口：一条命令按注册表分发给对应的
-命令程序，不用为每个功能记一组 cid。它不是新 PLM 类型，程序正文同样可以在系统内
-直接读改。
-
-**怎么找到 shell 服务。** boot 冷启动/恢复时创建（或复用）名字为 `shell` 的常驻
-对话，规则与 `clock_a` / `clock_b` 相同：运行期按名字查 `$MEM.conversations`，cid
-不写进持久 MEM（`$MEM.sys.registry` 只记 manifest 服务）。
-
-```python
-listing = yield from memory_read("$MEM.conversations")
-match = re.search(r"cid=(\d+)\s+shell\b", str(listing))
-shell_cid = int(match.group(1)) if match else None
-yield from send_instruction(shell_cid, "builder {...JSON 规格...}")
-```
-
-`send_instruction` 只确认投递、不返回命令结果；命令的输出是 shell 对话自己的
-assistant 消息（例如 builder 直接返回的 JSON 摘要）。需要同步拿结果的调用方可以把
-`$MEM.sys.programs.shell` 当普通命令程序用 `create_sub` 启动（`user_ref` 指向一个
-装了整行命令的 str 节点），shell 会把子命令结果作为返回通道写回。注意
-`$MEM.sys.shell.args` 是共享暂存位：同一时刻只应有一条命令在分发。
-
-**命令格式。** `<命令名> <参数...>`：第一个空格前是命令名，其余整段原样作为参数
-（参数可以含空格）。整行只有空白时返回 `错误: shell: 空命令`。
-
-**内建命令。**
-
-| 命令 | 行为 |
-|---|---|
-| `help` | 列出已注册命令、`summary`，以及每个命令在 shell 里的调用形式（`usage`） |
-| `help <名字>` | 先显示 shell 调用形式，再把 `help` 分发给该命令程序，由程序回答自己的参数格式 |
-
-shell 不猜用法：列表里的说明来自注册项 `summary`，shell 调用形式来自 `usage`，
-详细参数格式由命令程序自己的 `handle("help")` 返回。命令程序应同时提供
-`summary`、`usage` 并处理 `help` 输入，否则 `help <名字>` 只会得到该程序对
-`help` 这个参数的正常处理结果。
-
-在 shell 里调用 builder 的完整命令（整行就是投递给 shell 的字符串）：
-
-```
-builder {"mode":"create","ops":[{"type":"python","path":"$MEM.workshop.hello","name":"hello","content":"..."}]}
-```
-
-命令名之后的内容原样作为参数传给命令程序：空格、引号、换行都不被 shell 处理
-（JSON 里的空格不影响解析）；分发是同步的，返回的就是命令程序的输出。
-
-**分发机制。** 从 `$MEM.sys.shell.commands.<名字>` 读 `program` 与 `para` 两个 str
-子节点；读不到（或读出来是 Error/Illegal）时返回
-`错误: shell: 未知命令 '<名字>'（用 help 查看）`。否则把剩余参数原样写入
-`$MEM.sys.shell.args`，再：
-
-```python
-result = yield from create_sub(program, "$MEM.sys.shell.args", para)
-return str(result)
-```
-
-`create_sub` 是同步的：shell 服务在亚对话返回前休眠，亚对话完成时输出自动写回，
-shell 把那条工具响应原样返回——子命令返回的 JSON 摘要、错误文本都直接成为 shell
-的输出，不再包装。程序内部异常不抛穿 Core，统一返回 `错误: shell: ...`。
-
-**加新命令。**
-
-1. 建一个 `ctrl.type="python"` 命令程序节点（正文是 `plm.command` 程序，定义
-   `handle(cmd)`）；para 的 `model` 为 `plm.command`，可以复用 `$MEM.para.shell`。
-2. 在 `$MEM.sys.shell.commands` 下建同名 dict，写 `program`、`para` 两个 str
-   子节点指向上面两个节点，再写可选的 `summary`（列表一行说明）与 `usage`
-   （shell 调用形式）两个 str 子节点；命令程序自己处理 `help` 输入返回详细用法。
-3. 无需重启：下一条命令即按新注册表分发。注册表只存引用、不存 cid，命令程序
-   按需现建现用。
-
-作者可以用构造器（`builder`）一次建出程序节点与注册项，也可以用 `memory_make` /
-`memory_write` 手工建，或直接改 `base.json` 再冷启动。
 
 ## OS 程序与自举
 
@@ -236,27 +170,43 @@ shell 把那条工具响应原样返回——子命令返回的 JSON 摘要、�
 `idle` 角色、不预置 inbox 与面板服务对话；非 console 宿主仍可由镜像声明
 `meta.guest_programs.idle` 提供空闲处理程序（内核只派发中断，不读任何空闲节点）。
 
-- **init** 是 `yield from init()`：boot 程序里的一个空入口，真正的引导在 guest
-  `boot` 角色；作者可以在系统内改写它加早期步骤。
+- **init** 是 `yield from init()`：冷启动启动项——把 `$MEM.sys.boot.manual` 复制到
+  `$MEM.sys.manual`，再登记 AVMRepo 访问监听；真正的引导在 guest `boot` 角色。
 - **boot**：写 `running` / 递增 `boot.id` / 复位 `power.state = on`（否则 resume
-  后第二次关机没有边沿）/ 按 manifest 创建缺失服务 / 创建缺失的 OS 服务对话
-  （`clock_a` / `clock_b` / `shell`）/ 写 `boot.report` / 休眠。
-  服务 cid 不写持久 MEM：运行期通过 `$MEM.conversations` 按名字查找。
+  后第二次关机没有边沿）/ 按 manifest 创建缺失服务并写 registry / 写 `boot.report`
+  / 休眠。冷启动产生 `init(0)`、`guest-boot(1)`、`guest-shutdown(2)` 与 `maintainer(3)`。
 - **shutdown（supervisor）**：检查 `$MEM.conversations` 里是否还有非 OS 对话处于
-  active / ready；有就启/保持设备事件钟、写等待/超时记录，**不写 off**；全部收尾
-  才停钟 → 写 `boot.state = "clean"` → 写 `power.state = "off"`。宿主在安全点看到
-  off 才写快照并退出。面板对话对普通对话隐藏，不出现在这个视图里。
-- **clock_a / clock_b**：两个互相激活的 `plm.python` 乒乓；每轮一个逻辑 tick，
-  跨过 `target` 就把超时通知投给 supervisor 并把 target 后移。只有 supervisor
-  能启停（`$MEM.sys.clock.state`）。
+  active / ready；有就写等待记录，**不写 off**；全部收尾才写 `boot.state = "clean"`
+  → 最后写 `power.state = "off"`。宿主在安全点看到 off 才写快照并退出。面板对话
+  对普通对话隐藏，不出现在这个视图里。
+
+**关机预算。** 宿主进入 stopping 后，VM 把非 shutdown 对话共享的一份
+`instruction_budget` 当作关机预算：它们的指令从这份固定预算里扣，用尽时在安全点补一枚
+`shutdown` 中断，把执行权交给 supervisor；supervisor 自己的指令不扣（它是内核态的
+进程管理者）。关机期间系统先进入空闲时，空闲也交给 supervisor（而不是面板）。所以应用
+先忙后收尾、或迟迟不收尾，supervisor 都会再次拿到执行权；它不依靠 guest 钟或宿主墙钟。
+顽固应用始终不收尾时，宿主保持 stopping，由操作员在 `force_stop_after` 秒后走
+`/api/system/force-stop` 兜底。
+
+## AI 说明手册
+
+`manual.md` 是手册源，逐字进入镜像，不做 Markdown 解析。`build_image.py` 把它写进
+`$MEM.sys.boot.manual`，镜像同时预置空的 `$MEM.sys.manual`；冷启动时 init 把源复制到
+`$MEM.sys.manual`。`resume` 不跑 init，手册随快照恢复；`reboot` 虽然重跑 init，但世界来自
+快照，只有快照里已经有 `sys.boot.manual` 时才会安装；`reset` 从原始镜像重跑 init，按镜像
+里的源安装。改镜像后第一次启动请用 `--mode reset`（或清理 `out/` 里的旧快照/日志），旧快照
+不会自动出现新节点。目标是普通 str 节点，能读 `$MEM.sys` 的对话用
+`memory_read $MEM.sys.manual` 读取。
+
+改手册有两条路：改 `manual.md` 后重跑 `build_image.py`，或直接改写镜像内
+`$MEM.sys.boot.manual`。后者是运行期数据，下一次冷启动生效；`resume` 不会重新安装。
+安装动作在 `$MEM.sys.programs.boot` 的 `init()` 里，是普通指令，不是内核硬编码。
 
 ## 输入
 
 输入路径冻结：UI 是设备，输入格式待作者定义。`POST /api/io/input` 只发布到宿主侧
-IO 总线，是不进日志的调试通道。base 不预置 inbox/面板输入服务。
-
-操作面板的主入口是命令台：它经面板对话（cid -1）向 name=shell 的对话发
-`send_instruction`，随后让出执行权；这不是 UI 输入设备，也不写 `$MEM.sys.inbox`。
+IO 总线，是不进日志的调试通道。base 不预置 inbox、面板输入服务或命令入口；作者要在
+系统内做统一命令入口时，自行建一个 `plm.command` 服务对话并在面板里选中它。
 
 ## 关机
 
@@ -270,12 +220,13 @@ IO 总线，是不进日志的调试通道。base 不预置 inbox/面板输入�
 ## 还没接上的部分
 
 - boot-check 的业务报告（作者写个人系统时完善）；base 只保留 `boot.report` 约定。
-- 配置层/前端对关机中、超时次数的展示。
+- assistant 的提示词待作者重写（节点为空）；maintainer 的 prompt 目前按 assistant 的句式改写。
+- 配置层/前端对关机中、预算等待的展示。
 - 设备审批由面板设备动作执行：内核仍不检查发起者，但申请只登记，挂载要等一次面板批准；审批值由设备在批准时生成。
 
 ## 测试
 
 ```bash
 python -m pytest tests/test_base_image.py tests/test_os_shutdown.py \
-    tests/test_builder_command.py tests/test_shell_command.py -q
+    tests/test_builder_command.py -q
 ```

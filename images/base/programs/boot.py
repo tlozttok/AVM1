@@ -1,19 +1,19 @@
 """base 镜像的引导程序（`plm.python`）。
 
-镜像 `init` 入口是 `yield from init()`：只保留一条空回合，真正的引导在 guest
-`boot` 角色里（`meta.guest_programs.boot`，内核对话入口是 `yield from boot()`）。
+镜像 `init` 入口是 `yield from init()`：冷启动先安装 AI 说明手册（把
+`$MEM.sys.boot.manual` 复制到 `$MEM.sys.manual`），再登记 AVMRepo 访问监听；
+真正的引导在 guest `boot` 角色里（`meta.guest_programs.boot`，内核对话入口是
+`yield from boot()`）。
 
-`boot()` 做六件事，然后结束本轮（对话休眠）：
+`boot()` 做四件事，然后结束本轮（对话休眠）：
 
 1. 把 `$MEM.sys.boot.state` 从旧值改成 `"running"`，并把旧值记到 `prior`；
 2. 递增 `$MEM.sys.boot.id`（每次上电/恢复一次）；
 3. 把 `$MEM.sys.power.state` 复位成 `"on"`（resume 恢复出来的 `off` 是上一次
    关机的存量值，不复位的话 supervisor 再写 off 就没有"非 off → off"的边沿）；
 4. 按 `$MEM.sys.boot.manifest` 创建缺失的常驻对话，名字 → cid 写 registry；
-5. 创建缺失的 OS 服务对话 `clock_a` / `clock_b` / `shell`；服务 cid 不写持久 MEM，
-   运行期由 OS 程序按名字查 `$MEM.conversations`（运行期视图）；
-6. 写 `$MEM.sys.boot.report`（boot id、上次状态、宿主给的 last_exit、本次新建的
-   服务），并往 `$MEM.sys.outbox` 与 `$MEM.outputs` 写一条启动记录。
+   最后写 `$MEM.sys.boot.report`，并往 `$MEM.sys.outbox` 与 `$MEM.outputs`
+   写一条启动记录。
 
 resume 时宿主用中断唤醒 boot，把 last_exit 放进入口 payload（形如
 `yield from boot('normal')`）；冷启动用默认 `"unknown"`。正常关机由 supervisor
@@ -58,14 +58,6 @@ def _conversations():
     return rows
 
 
-def _find_cid(name):
-    rows = yield from _conversations()
-    for cid, identity, state in rows:
-        if identity == name and state != "finished":
-            return cid
-    return None
-
-
 def _live_cid(cid):
     rows = yield from _conversations()
     for row_cid, _identity, state in rows:
@@ -74,21 +66,22 @@ def _live_cid(cid):
     return False
 
 
-def _ensure_service(name, program_ref, para_ref, created, existing):
-    cid = yield from _find_cid(name)
-    if cid is not None:
-        existing.append(name)
-        return
-    response = yield from create_cmd(program_ref, para_ref)
-    if _ok(response):
-        created.append(name)
-    else:
-        print("boot: 创建服务 " + name + " 失败: " + str(response))
-
-
 def init():
-    """最小的镜像 init 入口；真正的引导由 guest boot 角色执行。"""
-    yield from ()
+    """冷启动启动项：安装 AI 说明手册，再登记 AVMRepo 访问监听。
+
+    手册源是 `$MEM.sys.boot.manual`（构建时从 `images/base/manual.md` 读入），
+    目标是 `$MEM.sys.manual`。目标通常已由镜像预置为空 str；老镜像没有目标时
+    先 `memory_make` 再写。手册是普通 str 节点，能读 `$MEM.sys` 的对话都能读。
+    处理器与条件都在 `$MEM.sys.handlers.avmrepo` 节点里；真正的引导由 guest
+    boot 角色执行。
+    """
+    manual = yield from memory_read("$MEM.sys.boot.manual")
+    if _ok(manual):
+        existing = yield from memory_read("$MEM.sys.manual")
+        if not _ok(existing):
+            yield from memory_make("$MEM.sys", "manual", "str")
+        yield from memory_write("$MEM.sys.manual", str(manual))
+    yield from listen_event(action="listen", handler_ref="$MEM.sys.handlers.avmrepo")
 
 
 def boot(last_exit="unknown"):
@@ -101,16 +94,6 @@ def boot(last_exit="unknown"):
     # 新上电：复位断电寄存器。resume 恢复出来的 state=off 是上一次关机的存量值，
     # 不复位的话 supervisor 再写 off 就没有"非 off → off"的边沿，第二次关机不生效。
     yield from memory_write("$MEM.sys.power.state", "on")
-
-    # 服务对话只建一次：先按运行期视图找，找到就不再建（resume 时 cid 已在快照里）。
-    os_created = []
-    os_existing = []
-    for name, program_ref, para_ref in (
-        ("clock_a", "$MEM.sys.programs.clock_a", "$MEM.para.python"),
-        ("clock_b", "$MEM.sys.programs.clock_b", "$MEM.para.python"),
-        ("shell", "$MEM.sys.programs.shell", "$MEM.para.shell"),
-    ):
-        yield from _ensure_service(name, program_ref, para_ref, os_created, os_existing)
 
     raw = str((yield from memory_read("$MEM.sys.boot.manifest"))).strip()
     specs = []
@@ -170,7 +153,6 @@ def boot(last_exit="unknown"):
     report = (
         "boot_id=" + str(boot_id) + " prior=" + str(prior)
         + " last_exit=" + str(last_exit)
-        + " services=" + (",".join(os_existing + os_created) or "-")
         + " manifest_created=" + str(len(created))
         + " manifest_skipped=" + str(len(skipped))
         + " manifest_failed=" + str(len(failed))
@@ -181,8 +163,6 @@ def boot(last_exit="unknown"):
                + "；last_exit=" + str(last_exit))
     if manifest_error:
         summary = summary + "；" + manifest_error
-    if os_created:
-        summary = summary + "；OS 服务=" + ",".join(os_created)
     yield from memory_write("$MEM.sys.outbox.-1", summary)
     yield from memory_write("$MEM.outputs.out", summary)
     return

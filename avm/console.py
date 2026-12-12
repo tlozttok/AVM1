@@ -789,6 +789,9 @@ class Lifecycle:
             )
         else:
             self.core.interrupts.raise_("shutdown", payload=info.get("entry"))
+            # 关机预算：非 shutdown 对话共享一份 instruction_budget，用尽即在
+            # 安全点补一枚 shutdown 中断；处理程序自己的指令不扣。
+            self.core.begin_shutdown_budget()
             if self.core.active_conversation_id() == self.panel.cid:
                 # 面板关机按钮同时向操作员通道提交一次：结束面板这一轮，Core 回到
                 # 安全点才能派发 shutdown 中断（作者 2026-11-11 定）。
@@ -819,6 +822,7 @@ class Lifecycle:
             )
         with self._lock:
             self.state = self.STOPPED
+        self.core.end_shutdown_budget()
         hook = self.force_stop_hook
         if callable(hook):
             threading.Thread(target=hook, daemon=True).start()

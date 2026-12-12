@@ -4,24 +4,25 @@
 通知软件的通道，程序不读任何关机请求节点。它判断"应用是否全部收尾"：
 
 - 收尾 = 对话结束本轮、不再排工作、进入休眠。运行期视图 `$MEM.conversations`
-  里状态为 active / ready 的**非 OS 对话**都算未收尾；OS 自己的对话
-  （init、guest-boot、guest-shutdown、clock_a、clock_b）不是应用，不阻塞关机。
-  面板对话对普通对话隐藏，不出现在这个视图里。
-- 有未收尾对话：确保设备事件钟在跑（两个互相激活的 PLM，超时通知会再唤醒本程序），
-  往 outbox/outputs 写一条等待/超时记录，然后结束本轮；**不写 off**。
-- 全部收尾：停钟 → 写 `$MEM.sys.boot.state = "clean"` → 写
-  `$MEM.sys.power.state = "off"` → 结束本轮。宿主看到 off 后写快照并退出。
-  `power.state` 是 VM 在安全点唯一读取的约定节点（断电寄存器）。
+  里状态为 active / ready 的**非 OS 对话**都算未收尾；OS 自己的对话（init、
+  guest-boot、guest-shutdown）不是应用，不阻塞关机。面板对话对普通对话隐藏，
+  不出现在这个视图里。
+- 有未收尾对话：往 outbox/outputs 写一条等待记录，然后结束本轮；**不写 off**。
+- 全部收尾：写 `$MEM.sys.boot.state = "clean"` → 写 `$MEM.sys.power.state = "off"`
+  → 结束本轮。宿主看到 off 后写快照并退出。`power.state` 是 VM 在安全点唯一读取
+  的约定节点（断电寄存器）。
 
-OS 软件缺席或一直收不尾时，关机停在挂起；操作员可以走宿主的强制退出。
-超时次数、间隔由 `$MEM.sys.clock.interval` 等 OS 约定节点配置；发多少次超时都
-不会自动断电，只有这里写 off 才会。
+重查不需要 guest 钟：宿主进入 stopping 后，VM 的关机预算把非 shutdown 对话共享的
+一份 instruction_budget 用尽时，会在安全点补一枚 `shutdown` 中断；本程序自己的
+指令不扣预算。系统先进入空闲时，空闲也交给本程序（而不是面板）。所以应用先忙后
+收尾、或迟迟不收尾，本程序都会再次拿到执行权。发多少次等待记录都不会自动断电，
+只有这里写 off 才会；顽固应用由宿主的 force-stop 兜底。
 
 注意：plm.python 的沙箱禁止 import；`json` / `re` / `math` 由运行时注入。
 """
 
 _OS_NAMES = (
-    "init", "guest-boot", "guest-shutdown", "clock_a", "clock_b", "shell",
+    "init", "guest-boot", "guest-shutdown",
 )
 
 
@@ -40,39 +41,6 @@ def _conversations():
     return rows
 
 
-def _find_cid(name):
-    rows = yield from _conversations()
-    for cid, identity, state in rows:
-        if identity == name and state != "finished":
-            return cid
-    return None
-
-
-def _int_at(ref, default=0):
-    raw = yield from memory_read(ref)
-    try:
-        return int(str(raw).strip())
-    except Exception:
-        return default
-
-
-def _start_clock():
-    tick = yield from _int_at("$MEM.sys.clock.tick", 0)
-    interval = yield from _int_at("$MEM.sys.clock.interval", 5)
-    if interval < 1:
-        interval = 1
-    yield from memory_write("$MEM.sys.clock.timeouts", "0")
-    yield from memory_write("$MEM.sys.clock.target", str(tick + interval))
-    yield from memory_write("$MEM.sys.clock.state", "running")
-    clock_a = yield from _find_cid("clock_a")
-    if clock_a is not None:
-        response = yield from send_instruction(clock_a, "yield from clock_a()")
-        if not str(response).startswith(("Error:", "Illegal:")):
-            return
-    # clock_a 缺席：状态留着 running，下一轮超时唤醒本程序时会再尝试。
-    print("shutdown: 设备事件钟无法启动（clock_a 不存在或投递失败）")
-
-
 def shutdown():
     rows = yield from _conversations()
     waiting = []
@@ -82,25 +50,15 @@ def shutdown():
         if state in ("active", "ready"):
             waiting.append(identity + "(cid=" + str(cid) + ")")
 
-    clock_state = str((yield from memory_read("$MEM.sys.clock.state"))).strip()
-
     if waiting:
-        if clock_state != "running":
-            yield from _start_clock()
-            notice = ("shutdown: 等待 " + str(len(waiting)) + " 个对话收尾: "
-                      + ",".join(waiting))
-        else:
-            timeouts = yield from _int_at("$MEM.sys.clock.timeouts", 0)
-            notice = ("shutdown: 超时 #" + str(timeouts) + "，仍有 "
-                      + str(len(waiting)) + " 个对话未收尾: " + ",".join(waiting))
+        notice = ("shutdown: 等待 " + str(len(waiting)) + " 个对话收尾: "
+                  + ",".join(waiting))
         yield from memory_write("$MEM.sys.outbox.-1", notice)
         yield from memory_write("$MEM.outputs.out", notice)
         return
 
-    # 全部收尾：停钟 → 写 clean → 记录一条总结 → 最后写断电标记。off 必须最后写：
+    # 全部收尾：先写 clean，再记录一条总结，最后写断电标记。off 必须最后写：
     # 宿主在下一个安全点看到 off 就退出，这之后的指令不会再有执行机会。
-    yield from memory_write("$MEM.sys.clock.state", "stopped")
-    yield from memory_write("$MEM.sys.clock.target", "0")
     yield from memory_write("$MEM.sys.boot.state", "clean")
     summary = "shutdown: 全部对话已收尾，写 clean 并断电"
     yield from memory_write("$MEM.sys.outbox.-1", summary)
