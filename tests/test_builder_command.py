@@ -188,20 +188,20 @@ def test_create_skips_existing_path_and_keeps_content():
     conv = builder_conversation(core)
     spec = {
         "ops": [
-            {"type": "python", "path": "$MEM.home.py", "content": "v1"},
+            {"type": "python", "path": "$MEM.sys.home.py", "content": "v1"},
         ],
     }
     summary, _ = send(core, conv, spec)
     assert summary["ok"] is True
-    assert summary["built"] == ["$MEM.home.py"]
+    assert summary["built"] == ["$MEM.sys.home.py"]
 
     summary, _ = send(core, conv, spec)
     assert summary["ok"] is False
     assert summary["built"] == []
-    assert summary["skipped"] == ["$MEM.home.py"]
+    assert summary["skipped"] == ["$MEM.sys.home.py"]
     assert any("已存在" in error for error in summary["errors"])
     # create 不覆盖已有内容。
-    assert core.unwrap("$MEM.home.py.content", for_llm=False) == "v1"
+    assert core.unwrap("$MEM.sys.home.py.content", for_llm=False) == "v1"
 
 
 def test_update_rewrites_existing_content_and_fills_missing_field():
@@ -211,7 +211,7 @@ def test_update_rewrites_existing_content_and_fills_missing_field():
         "ops": [
             {
                 "type": "settingup",
-                "path": "$MEM.home.hello",
+                "path": "$MEM.sys.home.hello",
                 "name": "hello",
                 "content": "v1",
             },
@@ -225,7 +225,7 @@ def test_update_rewrites_existing_content_and_fills_missing_field():
         "ops": [
             {
                 "type": "settingup",
-                "path": "$MEM.home.hello",
+                "path": "$MEM.sys.home.hello",
                 "content": "v2",
                 "signature": "新增字段",
                 "meta": "更新后的描述",
@@ -234,21 +234,21 @@ def test_update_rewrites_existing_content_and_fills_missing_field():
     }
     summary, _ = send(core, conv, update)
     assert summary["ok"] is True
-    assert summary["updated"] == ["$MEM.home.hello"]
+    assert summary["updated"] == ["$MEM.sys.home.hello"]
     assert summary["errors"] == []
-    assert core.unwrap("$MEM.home.hello.content", for_llm=False) == "v2"
-    assert core.unwrap("$MEM.home.hello.signature", for_llm=False) == "新增字段"
-    assert core.unwrap("$MEM.home.hello.name", for_llm=False) == "hello"
-    assert core.unwrap("$MEM.home.hello", for_llm=False).get_metadata() == "更新后的描述"
+    assert core.unwrap("$MEM.sys.home.hello.content", for_llm=False) == "v2"
+    assert core.unwrap("$MEM.sys.home.hello.signature", for_llm=False) == "新增字段"
+    assert core.unwrap("$MEM.sys.home.hello.name", for_llm=False) == "hello"
+    assert core.unwrap("$MEM.sys.home.hello", for_llm=False).get_metadata() == "更新后的描述"
 
     # update 缺失目标：记错误并跳过，不建节点。
     missing = {
         "mode": "update",
-        "ops": [{"type": "para", "path": "$MEM.home.nope", "fields": {"model": "x"}}],
+        "ops": [{"type": "para", "path": "$MEM.sys.home.nope", "fields": {"model": "x"}}],
     }
     summary, _ = send(core, conv, missing)
     assert summary["ok"] is False
-    assert summary["skipped"] == ["$MEM.home.nope"]
+    assert summary["skipped"] == ["$MEM.sys.home.nope"]
     assert any("不存在" in error for error in summary["errors"])
 
 
@@ -273,7 +273,7 @@ def test_invalid_spec_returns_error_without_tool_calls(bad):
     assert conv.messages[-1].content.startswith("错误: builder:")
     assert conv.cid in core._dormant_cids
     # 规格非法时不执行任何指令：目标路径没有被建出来。
-    assert "x" not in core.unwrap("$MEM.home", for_llm=False)
+    assert "x" not in core.unwrap("$MEM.sys", for_llm=False)
 
 
 def test_calls_passthrough_and_summary_results():
@@ -283,9 +283,9 @@ def test_calls_passthrough_and_summary_results():
         "calls": [
             {"tool": "memory_read", "arguments": {"ref": "$MEM.sys.power.state"}},
             {"tool": "memory_write",
-             "arguments": {"ref": "$MEM.sys.outbox.-1", "content": "via-builder"}},
+             "arguments": {"ref": "$MEM.sys.manual", "content": "via-builder"}},
             {"tool": "edit_metadata",
-             "arguments": {"ref": "$MEM.sys.para.command", "type": "get"}},
+             "arguments": {"ref": "$MEM.sys.para.builder", "type": "get"}},
         ],
     }
     summary, _ = send(core, conv, spec)
@@ -298,8 +298,7 @@ def test_calls_passthrough_and_summary_results():
     assert summary["calls"][0]["result"] == "on"
     assert summary["calls"][1]["result"].startswith("Success")
     assert json.loads(summary["calls"][2]["result"]) == {"type": "para"}
-    outbox = list(core.unwrap("$MEM.sys.outbox", for_llm=False))
-    assert outbox[-1] == "via-builder"
+    assert core.unwrap("$MEM.sys.manual", for_llm=False) == "via-builder"
 
 
 def test_builder_can_create_a_runnable_command_program():
@@ -310,7 +309,7 @@ def test_builder_can_create_a_runnable_command_program():
         "ops": [
             {
                 "type": "python",
-                "path": "$MEM.home.echo",
+                "path": "$MEM.sys.home.echo",
                 "content": "def handle(cmd):\n    return 'echo:' + cmd\n",
             },
             {
@@ -325,7 +324,7 @@ def test_builder_can_create_a_runnable_command_program():
 
     init = core.get_conversation(0)
     child = _build_conversation(
-        core, "$MEM.home.echo", "$MEM.sys.para.echo",
+        core, "$MEM.sys.home.echo", "$MEM.sys.para.echo",
         parent=init, is_sub=False, space=init.caps.space(),
     )
     assert child.is_python is True

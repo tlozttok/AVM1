@@ -76,7 +76,7 @@ class ConversationsDevice(MemoryDevice):
     """$MEM.conversations：读对话列表/详情；写 groups/roots/meta（批次三控制面）。"""
 
     WRITABLE_FIELDS = ("groups", "roots", "meta")
-    READABLE_FIELDS = ("groups", "roots", "meta", "mode", "tools", "context", "messages")
+    READABLE_FIELDS = ("uid", "groups", "roots", "meta", "mode", "tools", "context", "messages")
 
     def __init__(self, core):
         self._core = core
@@ -103,14 +103,17 @@ class ConversationsDevice(MemoryDevice):
             lines.append(f"  {state}:")
             for cid, conv in entries:
                 lines.append(
-                    f"    cid={cid} {conv.identity} para={conv.para_ref} python={conv.is_python} "
-                    f"mode={conv.caps.mode} groups={list(conv.caps.groups)}"
+                    f"    cid={cid} {conv.identity} uid={conv.uid} para={conv.para_ref} "
+                    f"python={conv.is_python} mode={conv.caps.mode} groups={list(conv.caps.groups)}"
                 )
         return "\n".join(lines)
 
     def _conv_read(self, cid: int):
         conv = self._core.get_conversation(cid)
         if conv is None or self._core.is_hidden_cid(cid):
+            uid = self._core.closed_uid(cid)
+            if uid:
+                raise VMMemoryError(f"对话 {cid} 已关闭（uid={uid}）")
             raise VMMemoryError(f"对话 {cid} 不存在")
         return conv
 
@@ -146,6 +149,8 @@ class ConversationsDevice(MemoryDevice):
 
     def _read_field(self, cid: int, field: str):
         conv = self._conv_read(cid)
+        if field == "uid":
+            return conv.uid or ""
         if field == "groups":
             return json.dumps(list(conv.caps.groups), ensure_ascii=False)
         if field == "roots":
@@ -695,3 +700,121 @@ class MonitorDevice(MemoryDevice):
         )
 
 
+
+
+class HistoryDevice(MemoryDevice):
+    """$MEM.history：按 UID 查询本代际的对话历史；日志是权威存储。
+
+    不复制消息到内存树：每次按日志的已提交位置重建索引，再按需返回摘要或消息。
+    读根得到摘要；读 `.recent` 得到最近的 UID 列表；读 `.by_uid.<uid>` 得到 JSON
+    摘要；读 `.by_uid.<uid>.messages` 得到消息 JSON。
+    """
+
+    def __init__(self, core):
+        self._core = core
+        self._cache = None
+        self._cache_seq = None
+
+    def pretend_as_type(self):
+        return "str"
+
+    def _index(self):
+        journal = self._core.journal
+        if journal is None:
+            return None
+        last = journal.last_seq()
+        if self._cache is not None and self._cache_seq == last:
+            return self._cache
+        index = {}
+        cid_uid = {}
+
+        def item(uid, seq):
+            data = index.setdefault(uid, {
+                "uid": uid, "cid": None, "cid_at_close": None, "name": None,
+                "parent_uid": None, "para_ref": None, "is_python": None,
+                "mode": None, "created_seq": seq, "closed_seq": None,
+                "end": None, "messages": [],
+            })
+            return data
+
+        for record in journal.iter_records(0):
+            if not isinstance(record, dict):
+                break
+            seq = record.get("seq")
+            uid = record.get("uid")
+            for change in record.get("changes") or []:
+                if not isinstance(change, dict):
+                    continue
+                kind = change.get("kind")
+                if kind == "message" and isinstance(uid, str):
+                    item(uid, seq)["messages"].append(change.get("message"))
+                elif kind == "effect":
+                    effect = change.get("effect") or {}
+                    ekind = effect.get("kind")
+                    if ekind == "conversation_create":
+                        doc = effect.get("conversation") or {}
+                        conv_uid = doc.get("uid") or uid
+                        if not isinstance(conv_uid, str):
+                            continue
+                        data = item(conv_uid, seq)
+                        data["cid"] = doc.get("cid")
+                        data["name"] = doc.get("name")
+                        data["parent_uid"] = doc.get("parent_uid")
+                        data["para_ref"] = doc.get("para_ref")
+                        data["is_python"] = doc.get("is_python")
+                        caps = doc.get("caps") or {}
+                        data["mode"] = caps.get("mode")
+                        data["messages"] = list(doc.get("messages") or [])
+                        if isinstance(doc.get("cid"), int):
+                            cid_uid[doc["cid"]] = conv_uid
+                    elif ekind in ("conversation_close", "conversation_delete"):
+                        conv_uid = effect.get("uid") or cid_uid.get(effect.get("cid"))
+                        if not isinstance(conv_uid, str):
+                            continue
+                        data = item(conv_uid, seq)
+                        data["end"] = "closed" if ekind == "conversation_close" else "deleted"
+                        data["closed_seq"] = seq
+                        data["cid_at_close"] = effect.get("cid", data.get("cid"))
+        # 最近：按创建序号倒序，取前 20
+        index["__recent__"] = sorted(
+            (uid for uid, data in index.items()
+             if uid != "__recent__" and data.get("end") is not None),
+            key=lambda u: (index[u].get("closed_seq") or 0),
+            reverse=True,
+        )[:20]
+        self._cache = index
+        self._cache_seq = last
+        return index
+
+    def to_llm_string(self):
+        index = self._index()
+        if index is None:
+            return "history：未挂载日志（镜像没有 journal_to），没有历史记录"
+        records = [uid for uid in index if uid != "__recent__"]
+        recent = index.get("__recent__") or []
+        return (
+            f"history：本代际 {len(records)} 个对话记录；最近结束：{recent or '（无）'}\n"
+            "读 .recent 看最近 UID；读 .by_uid.<uid> 看摘要；"
+            "读 .by_uid.<uid>.messages 看完整消息（UID 来自 $MEM.conversations 或 close 响应）。"
+        )
+
+    def resolve_path(self, path):
+        index = self._index()
+        if index is None:
+            raise VMMemoryError("history：没有挂载日志")
+        if path == ["recent"]:
+            return json.dumps(index.get("__recent__") or [], ensure_ascii=False)
+        if len(path) >= 2 and path[0] == "by_uid":
+            uid = path[1]
+            data = index.get(uid)
+            if not isinstance(data, dict):
+                raise VMMemoryError(f"history 里没有 uid {uid!r}")
+            if len(path) == 2:
+                summary = {key: value for key, value in data.items() if key != "messages"}
+                summary["message_count"] = len(data.get("messages") or [])
+                return json.dumps(summary, ensure_ascii=False, sort_keys=True)
+            if len(path) == 3 and path[2] == "messages":
+                return json.dumps(data.get("messages") or [], ensure_ascii=False)
+        raise VMMemoryError(
+            "history 支持 .recent、.by_uid.<uid>、.by_uid.<uid>.messages"
+        )

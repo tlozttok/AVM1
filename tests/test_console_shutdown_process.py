@@ -39,7 +39,7 @@ def fake_run(self):
     """与 Core.run 的安全点同序：派发中断 → 断电边沿 → 推进回合。"""
     self._pick_next_active()
     self._power_state_seen = self.read_power_state()
-    self._wake_resumed_boot()
+    self._wake_resume()
     while not self._stop_requested:
         self.interrupts.dispatch()
         if self.power_off_requested():
@@ -79,7 +79,7 @@ INIT = (
     "    yield from memory_write('$MEM.boot_ran', '1')\n"
 )
 BOOT = (
-    "def boot(last_exit='unknown'):\n"
+    "def resume(last_exit='unknown'):\n"
     "    yield from memory_write('$MEM.sys.power.state', 'on')\n"
     "    yield from memory_write('$MEM.sys.boot.state', 'running')\n"
 )
@@ -128,7 +128,7 @@ def _write_power_image(tmp_path, **extra):
     doc = json.loads(Path(image_path).read_text(encoding="utf-8"))
     doc["persist_to"] = "out/mem.json"
     doc["meta"]["guest_programs"] = {
-        "boot": "$MEM.programs.boot",
+        "resume": "$MEM.programs.boot",
         "shutdown": "$MEM.programs.shutdown",
     }
     doc.update(extra)

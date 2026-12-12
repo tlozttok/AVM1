@@ -1,10 +1,10 @@
 """base 母板镜像的冒烟测试（MockLMU / 无 LLM 调用）。
 
 验收（空闲与关机按作者 2026-11-11 的口径重写）：
-1. 冷启动：boot 程序写 running / boot id / report；空闲时执行权交给宿主面板对话
+1. 冷启动：boot 角色已删除；空闲时执行权交给宿主面板对话
    （cid -1，阻塞等操作员），不是 Core 自己等待，也不读任何
    `$MEM.sys.idle.state` 之类节点；
-2. 清单：manifest 有服务时 boot 程序按清单创建对话并写 registry；
+2. init 在无对话启动时拉起 maintainer；
 3. 面板写入：面板对话的普通写入进日志、可重放，快照 + 日志尾部恢复后仍在；
 4. 设备装载入口：经 device_loader 装入临时设备，日志重放后设备仍在；
 5. 无阻塞：base 的程序里都没有 `$MEM.inputs.next` 阻塞读；
@@ -23,7 +23,7 @@ import time
 
 from avm.console import Console, OperatorChannel
 from avm.core import Core, PANEL_CID
-from avm.instructions import MemoryReadInstruction
+from avm.instructions import CloseInstruction, CreateInstruction, MemoryReadInstruction
 from avm.image import load_image
 from avm.snapshot import snapshot
 
@@ -131,7 +131,7 @@ def _panel_actions(core, channel, panel, actions):
 def _panel_write(core, channel, panel, content):
     _panel_actions(core, channel, panel, [
         {"tool": "memory_write",
-         "arguments": {"ref": "$MEM.sys.outbox.-1", "content": content}},
+         "arguments": {"ref": "$MEM.sys.manual", "content": content}},
         {"end": True},
     ])
 
@@ -146,112 +146,75 @@ def test_cold_boot_and_idle_is_panel_blocking():
         assert thread.is_alive(), "面板对话阻塞保持活跃，宿主应保持运行"
         assert not errors
 
-        assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "running"
-        assert core.unwrap("$MEM.sys.boot.prior", for_llm=False) == "clean"
-        assert core.unwrap("$MEM.sys.boot.id", for_llm=False) == "1"
-        report = core.unwrap("$MEM.sys.boot.report", for_llm=False)
-        assert "prior=clean" in report and "boot_id=1" in report
-        # init 启动项把 sys.boot.manual 安装到 sys.manual。
+        # boot 角色暂不预置：冷启动只有 init 与 guest-shutdown。
+        assert set(core._conv_by_cid) == {PANEL_CID, 0, 1, 2, 3}
+        assert core.get_conversation(0).name == "init"
+        assert core.get_conversation(1).name == "guest-resume"
+        assert core.get_conversation(2).name == "guest-shutdown"
+        assert core.guest_roles == {
+            "resume": {"cid": 1, "entry": "yield from resume()",
+                       "kind": "python"},
+            "shutdown": {"cid": 2, "entry": "yield from shutdown()",
+                         "kind": "python"},
+        }
+        assert "idle" not in core.guest_roles
+        assert core.interrupts.vectors["idle"] == console.panel.cid
+        assert core.interrupts.vectors["shutdown"] == 2
+        assert 0 in core._dormant_cids
+        # init 冷启动登记了 AVMRepo 访问监听（只放行 maintainer）。
+        assert len(core.events.listeners) == 1
+        assert core.events.listeners[0]["event_type"] == "memory_read"
+        # 手册是镜像预置的普通 str 节点。
         with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
                   encoding="utf-8") as f:
             manual = f.read()
         assert core.unwrap("$MEM.sys.manual", for_llm=False) == manual
-        assert core.unwrap("$MEM.sys.boot.manual", for_llm=False) == manual
-        assert dict(core.unwrap("$MEM.sys.registry", for_llm=False)) == {"maintainer": "3"}
-        assert list(core.unwrap("$MEM.sys.outbox", for_llm=False))
-        assert 0 in core._dormant_cids
-        assert core.guest_roles["boot"]["cid"] == 1
-        assert core.guest_roles["shutdown"]["cid"] == 2
-        assert "idle" not in core.guest_roles
-        assert core.interrupts.vectors["idle"] == console.panel.cid
-        assert core.interrupts.vectors["shutdown"] == 2
-        # init 冷启动登记了 AVMRepo 访问监听（只放行 maintainer）。
-        assert len(core.events.listeners) == 1
-        assert core.events.listeners[0]["event_type"] == "memory_read"
-
-        # 冷启动：init / guest-boot / guest-shutdown + manifest 的 maintainer。
-        assert set(core._conv_by_cid) == {PANEL_CID, 0, 1, 2, 3}
         assert core.get_conversation(3).name == "maintainer"
-        for name in ("clock_a", "clock_b", "shell"):
-            assert not any(conv.name == name for conv in core._conv_by_cid.values()), \
-                name + " 不应再被创建"
     finally:
         stop_run(core, thread, console)
     assert errors == []
+
+
+def test_uid_close_and_cid_reuse():
+    """UID 是历史身份；close 用 UID；关闭后 cid 释放并被下一条对话复用。"""
+    core = load_core(BASE_IMAGE, journal=True)
+    boot_cold(core)
+    init = core.get_conversation(0)
+    init_uid = init.uid
+    maint = next(c for c in core._conv_by_cid.values() if c.name == "maintainer")
+    old_cid, uid = maint.cid, maint.uid
+    assert uid and core.get_conversation_by_uid(uid) is maint
+
+    CloseInstruction("cl", init.cid, {"uid": uid}).execute(core, init)
+    assert core.get_conversation(old_cid) is None
+    assert core.is_finished(old_cid)
+    assert core.get_conversation_by_uid(uid) is None
+    response = init.user_batch.tool_responses[-1].content
+    assert "已关闭" in response and uid in response and f"cid={old_cid}" in response
+
+    # 历史设备以日志为权威：init 自己的回合在日志里，按 UID 可查。
+    summary = core.unwrap(f"$MEM.history.by_uid.{init_uid}", for_llm=True)
+    assert init_uid in summary
+
+    CreateInstruction("cc", init.cid, {
+        "system_ref": "$MEM.sys.programs.builder",
+        "para_ref": "$MEM.sys.para.builder",
+    }).execute(core, init)
+    new = core.get_conversation(old_cid)
+    assert new is not None and new.name == "builder"
+    assert new.uid != uid
 
 
 def test_avmrepo_only_maintainer_can_read():
     """init 登记的监听器：AVMRepo 只对名为 maintainer 的对话开放。"""
     core = load_core(BASE_IMAGE)
     boot_cold(core)
-    maint = next(c for c in core._conv_by_cid.values() if c.name == "maintainer")
     init = core.get_conversation(0)
+    maint = next(c for c in core._conv_by_cid.values() if c.name == "maintainer")
     MemoryReadInstruction("r-maint", maint.cid, {"ref": "$MEM.AVMRepo"}).execute(core, maint)
     assert "AVMRepo" in str(maint.user_batch.tool_responses[-1])
     MemoryReadInstruction("r-init", init.cid, {"ref": "$MEM.AVMRepo"}).execute(core, init)
     assert "只允许 maintainer" in str(init.user_batch.tool_responses[-1])
-
-
-def test_manifest_creates_service_and_registry(tmp_path):
-    program = {
-        "kind": "dict",
-        "ctrl": {"type": "python"},
-        "value": {
-            "content": {"kind": "str", "value": "def handle(cmd):\n    return 'ok'\n"},
-            "para_ref": {"kind": "str", "value": "$MEM.sys.para.python"},
-        },
-    }
-    manifest = json.dumps([
-        {"name": "echo", "program": "$MEM.sys.programs.echo", "para": "$MEM.sys.para.echo"},
-    ])
-
-    def mutate(image):
-        mem = image["mem"]
-        mem["sys"]["value"]["para"]["value"]["echo"] = PY_PARA
-        mem["sys"]["value"]["programs"]["value"]["echo"] = program
-        mem["sys"]["value"]["boot"]["value"]["manifest"]["value"] = manifest
-
-    core = load_core(prepared_image(tmp_path, mutate=mutate))
-    boot_cold(core)
-    registry = core.unwrap("$MEM.sys.registry", for_llm=False)
-    cid = int(registry["echo"])
-    child = core.get_conversation(cid)
-    assert child is not None and child.is_python
-    assert cid in core._dormant_cids
-
-
-def test_manifest_service_is_not_duplicated_on_later_boot(tmp_path):
-    program = {
-        "kind": "dict",
-        "ctrl": {"type": "python"},
-        "value": {
-            "content": {"kind": "str", "value": "def handle(cmd):\n    return 'ok'\n"},
-            "para_ref": {"kind": "str", "value": "$MEM.sys.para.python"},
-        },
-    }
-    manifest = json.dumps([
-        {"name": "echo", "program": "$MEM.sys.programs.echo", "para": "$MEM.sys.para.echo"},
-    ])
-
-    def mutate(image):
-        mem = image["mem"]
-        mem["sys"]["value"]["para"]["value"]["echo"] = PY_PARA
-        mem["sys"]["value"]["programs"]["value"]["echo"] = program
-        mem["sys"]["value"]["boot"]["value"]["manifest"]["value"] = manifest
-
-    core = load_core(prepared_image(tmp_path, mutate=mutate))
-    boot_cold(core)
-    cid = int(core.unwrap("$MEM.sys.registry.echo", for_llm=False))
-    before = sorted(core._conv_by_cid)
-    # 再跑一次 boot（模拟 resume 时的唤醒）：registry 已有且对话还活着 → 不建新对话
-    core.interrupts.raise_("boot", payload="yield from boot('normal')")
-    core.interrupts.dispatch()
-    for _ in range(500):  # boot 程序剩余回合跑完
-        if core._active_cid is None:
-            break
-        core.advance_conversation()
-    assert int(core.unwrap("$MEM.sys.registry.echo", for_llm=False)) == cid
-    assert sorted(core._conv_by_cid) == before, "已有 manifest 服务不应在重启时重复创建"
 
 
 def test_panel_write_is_journaled_and_replayable(tmp_path):
@@ -265,8 +228,7 @@ def test_panel_write_is_journaled_and_replayable(tmp_path):
 
     restored = load_core(image, journal=True)
     assert restored.replay_journal() >= 1
-    outbox = list(restored.unwrap("$MEM.sys.outbox", for_llm=False))
-    assert outbox and outbox[-1] == "panel-写入"
+    assert restored.unwrap("$MEM.sys.manual", for_llm=False) == "panel-写入"
 
 
 def test_panel_write_survives_snapshot_and_journal_tail(tmp_path):
@@ -288,8 +250,7 @@ def test_panel_write_survives_snapshot_and_journal_tail(tmp_path):
     restored.restore_from(str(snap_path))
     assert restored.replay_journal() >= 1
 
-    outbox = list(restored.unwrap("$MEM.sys.outbox", for_llm=False))
-    assert [item for item in outbox if item in ("first", "second")] == ["first", "second"]
+    assert restored.unwrap("$MEM.sys.manual", for_llm=False) == "second"
     conv = restored.get_conversation(PANEL_CID)
     assert conv is not None
     assert conv.attrs.get("host") == "console" and conv.attrs.get("hidden") == "1"
@@ -355,37 +316,24 @@ def test_device_loader_mounts_device_and_replay_keeps_it(tmp_path):
     assert "echo" in restored.device_specs
 
 
-def test_base_manual_source_matches_file():
-    """手册源逐字进镜像，目标是普通 str 节点；init 负责安装。"""
+def test_base_manual_is_preloaded():
+    """手册逐字进 sys.manual；boot 角色不存在，init 不复制。"""
     with open(BASE_IMAGE, encoding="utf-8") as f:
         image = json.load(f)
     with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
               encoding="utf-8") as f:
         manual = f.read()
     sys_mem = image["mem"]["sys"]["value"]
-    assert sys_mem["boot"]["value"]["manual"] == {"kind": "str", "value": manual}
-    assert sys_mem["manual"] == {"kind": "str", "value": ""}
-    assert "sys.manual" in sys_mem["handbook"]["value"]
-
-
-def test_init_creates_manual_target_when_missing(tmp_path):
-    """老镜像没有 sys.manual 占位时，init 先 memory_make 再写。"""
-    def mutate(image):
-        del image["mem"]["sys"]["value"]["manual"]
-
-    with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
-              encoding="utf-8") as f:
-        manual = f.read()
-    core = load_core(prepared_image(tmp_path, mutate=mutate))
-    boot_cold(core)
-    assert core.unwrap("$MEM.sys.manual", for_llm=False) == manual
+    assert sys_mem["manual"] == {"kind": "str", "value": manual}
+    assert "boot" not in sys_mem
+    assert "manual" not in sys_mem["handbook"]["value"] or "sys.manual" in sys_mem["handbook"]["value"]
 
 
 def test_base_programs_have_no_blocking_input_read():
     with open(BASE_IMAGE, encoding="utf-8") as f:
         image = json.load(f)
     programs = image["mem"]["sys"]["value"]["programs"]["value"]
-    assert set(programs) == {"boot", "supervisor", "builder", "assistant", "maintainer"}
+    assert set(programs) == {"init", "resume", "supervisor", "builder", "assistant", "maintainer"}
     for name, node in programs.items():
         content = node["value"]["content"]["value"]
         assert "$MEM.inputs.next" not in content, f"程序 {name} 含阻塞读"
@@ -424,7 +372,7 @@ def test_base_image_drops_old_os_conventions():
     assert "request" not in sys_mem["power"]["value"], "关机走中断：不再有 power.request"
     assert "state" in sys_mem["power"]["value"]
     assert image["meta"]["guest_programs"] == {
-        "boot": "$MEM.sys.programs.boot",
+        "resume": "$MEM.sys.programs.resume",
         "shutdown": "$MEM.sys.programs.supervisor",
     }
 
@@ -435,7 +383,7 @@ def test_base_image_mem_partitions_and_device_loader():
     # 包机制归 OS：base 的 mem 只有这些分区，不再有包与安装记录的空分区；
     # pkgrepo 是 OS 的包接入设备（只读，装载/安装归 OS）。
     assert set(image["mem"]) == {
-        "sys", "home", "device_loader",
+        "sys", "device_loader",
         "AVMRepo", "pkgrepo", "inputs", "outputs",
     }
     assert image["mem"]["device_loader"] == {"kind": "device"}

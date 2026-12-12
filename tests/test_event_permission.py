@@ -202,7 +202,7 @@ class TestBeforeCoverageAllTools:
             "def handle(event):\n    return {'action': 'replace', 'response': 'no close'}")
         core.events.register(0, "close_conversation", f"cid:{target.cid}", "$MEM.h",
                              phase="before", kernel_mode=True)
-        CloseInstruction("c1", 0, {"cid": target.cid}).execute(core, root)
+        CloseInstruction("c1", 0, {"uid": target.uid}).execute(core, root)
         assert root.user_batch.tool_responses[-1].content == "Interrupted: no close"
         assert target.cid in core._conv_by_cid
 

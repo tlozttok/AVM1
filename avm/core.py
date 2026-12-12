@@ -40,7 +40,7 @@ from .journal import (
     conversation_create_payload, scheduler_delta,
 )
 from .info_devices import (
-    CapsDevice, ConversationsDevice, RootsDevice, SchedulerDevice,
+    CapsDevice, ConversationsDevice, HistoryDevice, RootsDevice, SchedulerDevice,
     ListenersDevice, MemorySummaryDevice, MonitorDevice,
 )
 from .interrupts import InterruptTable
@@ -498,6 +498,9 @@ class Core:
         self._dormant_cids: List[int] = []
         self._active_cid: Optional[int] = None
         self._next_cid: int = 0
+        self._next_uid: int = 1                 # 本代际内的 UID 序号（u<generation>-<n>）
+        self._live_by_uid: Dict[str, Conversation] = {}
+        self._closed_uids: Dict[int, str] = {}  # cid → 已关闭对话的 uid（cid 复用前保留，用于报错）
         self.mem: Memory = Memory()
         self._executors: Dict[int, Executor] = {}  # cid → PLM 执行器（Python 对话；PLM 状态跨轮次保留）
         self._finished: set = set()  # 已关闭（个体结束）的对话 cid；记录供监测/信息设备展示
@@ -617,6 +620,7 @@ class Core:
             "scheduler": lambda: SchedulerDevice(self),
             "memory": lambda: MemorySummaryDevice(self),
             "monitor": lambda: MonitorDevice(self),
+            "history": lambda: HistoryDevice(self),
             "listeners": lambda: ListenersDevice(self),
             "roots": lambda: RootsDevice(self),
             "caps": lambda: CapsDevice(self),
@@ -833,16 +837,72 @@ class Core:
         )
         conv.caps = conv.caps.copy(roots=new_roots)
 
+    def _new_uid(self) -> str:
+        """本代际内的下一个 UID：u<generation>-<n>。"""
+        uid = f"u{int(self.journal_generation)}-{int(self._next_uid)}"
+        self._next_uid += 1
+        return uid
+
+    def _allocate_cid(self) -> int:
+        """分配当前最小的空闲 cid（关闭释放后复用；-1 留给宿主面板）。"""
+        cid = 0
+        while cid in self._conv_by_cid:
+            cid += 1
+        return cid
+
     def register(self, conv: Conversation, cid: Optional[int] = None) -> Conversation:
-        conv.cid = self._next_cid if cid is None else cid
+        if conv.uid is None:
+            conv.uid = f"u{int(self.journal_generation)}-panel" if (cid is not None and cid < 0) else self._new_uid()
+        conv.cid = self._allocate_cid() if cid is None else cid
         assert conv.cid not in self._conv_by_cid, f"cid {conv.cid} 已存在"
+        assert conv.uid not in self._live_by_uid, f"uid {conv.uid} 已存在"
         self._conv_by_cid[conv.cid] = conv
-        if cid is None:
-            self._next_cid += 1
+        self._live_by_uid[conv.uid] = conv
+        if conv.cid >= 0:
+            self._next_cid = max(self._next_cid, conv.cid + 1)
+            # cid 复用：旧的终结标记与关闭 UID 属于上一个槽位，必须清掉。
+            self._finished.discard(conv.cid)
+            self._closed_uids.pop(conv.cid, None)
+        self.note_uid(conv.uid)
         return conv
 
     def get_conversation(self, cid: int) -> Optional[Conversation]:
         return self._conv_by_cid.get(cid)
+
+    def get_conversation_by_uid(self, uid: str) -> Optional[Conversation]:
+        """按历史 UID 查存活对话；已结束的对话不在运行期表里。"""
+        return self._live_by_uid.get(uid) if isinstance(uid, str) else None
+
+    def uid_is_closed(self, uid: str) -> bool:
+        """该 uid 是否在本代际里已经结束（用来区分“不存在”和“已关闭”）。"""
+        return isinstance(uid, str) and uid in self._closed_uids.values()
+
+    def closed_uid(self, cid: int) -> Optional[str]:
+        """某个已关闭 cid 对应的 uid（cid 复用前有效）。"""
+        return self._closed_uids.get(cid)
+
+    def note_closed_uid(self, cid: int, uid: Optional[str]) -> None:
+        if isinstance(uid, str) and uid:
+            self._closed_uids[int(cid)] = uid
+
+    def forget_closed_uid(self, cid: int) -> None:
+        self._closed_uids.pop(int(cid), None)
+
+    def note_uid(self, uid: Optional[str]) -> None:
+        """登记一个已见 UID，把本代际计数器推到它之后（快照/日志恢复用）。"""
+        prefix = f"u{int(self.journal_generation)}-"
+        if not isinstance(uid, str) or not uid.startswith(prefix):
+            return
+        suffix = uid[len(prefix):]
+        if suffix.isdigit():
+            self._next_uid = max(self._next_uid, int(suffix) + 1)
+
+    @property
+    def next_uid(self) -> int:
+        return self._next_uid
+
+    def restore_next_uid(self, value: int) -> None:
+        self._next_uid = max(1, int(value))
 
     @property
     def conversations(self):
@@ -856,11 +916,17 @@ class Core:
 
     def remove_conversation(self, cid: int) -> Optional[Conversation]:
         """从对话表移除并返回该对话（日志重放撤销用）。不存在时返回 None。"""
-        return self._conv_by_cid.pop(cid, None)
+        conv = self._conv_by_cid.pop(cid, None)
+        if conv is not None and conv.uid in self._live_by_uid:
+            del self._live_by_uid[conv.uid]
+        self._journal_batch.pop(cid, None)
+        return conv
 
     def clear_conversations(self) -> None:
         """清空对话表（快照恢复重建时用）。原地清空，保留字典对象本身。"""
         self._conv_by_cid.clear()
+        self._live_by_uid.clear()
+        self._closed_uids.clear()
 
     # ------------------------------------------------------------------
     # 调度状态：就绪队列 / 休眠集合 / 活跃对话
@@ -1131,6 +1197,7 @@ class Core:
         with open(path, encoding="utf-8") as f:
             cp = json.load(f)
         conv = Conversation.from_checkpoint(cp)
+        conv.uid = None  # 检查点恢复出的是一段新对话，历史 UID 不沿用
         if conv.is_python:
             raise ValueError("v1 检查点不支持 Python 对话")
         self.register(conv)
@@ -1264,6 +1331,7 @@ class Core:
             "v": JOURNAL_RECORD_VERSION,
             "generation": int(self.journal_generation),
             "cid": cid,
+            "uid": conv.uid,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "changes": changes,
         }
@@ -1480,9 +1548,13 @@ class Core:
         """
         if cid in self._finished:
             return
-        self.note_effect("conversation_close", cid=cid)
         conv = self._conv_by_cid.get(cid)
-        if conv is not None and conv.is_sub:
+        if conv is None:
+            self._finished.add(cid)
+            return
+        uid = conv.uid
+        self.note_effect("conversation_close", cid=cid, uid=uid)
+        if conv.is_sub:
             # 亚对话用完即删：先给等待中的父补响应，再移除个体
             self._answer_parent_on_sub_close(conv)
             self._delete_conversation(cid)
@@ -1490,12 +1562,17 @@ class Core:
                 self._active_cid = None
             return
         self._finished.add(cid)
+        self._closed_uids[cid] = uid
         if cid in self._ready_cids:
             self._ready_cids.remove(cid)
         if cid in self._dormant_cids:
             self._dormant_cids.remove(cid)
         self.events.cancel_all_for_owner(cid)
         self._executors.pop(cid, None)  # 释放 PLM 状态（命名空间等）
+        # 关闭即释放 cid：个体离开运行期表，历史身份留在 uid；cid 可被新对话复用。
+        self._conv_by_cid.pop(cid, None)
+        self._live_by_uid.pop(uid, None)
+        self._journal_batch.pop(cid, None)
 
     def _delete_conversation(self, cid: int) -> None:
         """亚对话用完即删：移除个体与全部内核引用（调度队列、监听器、执行器、finished 标记）。
@@ -1503,19 +1580,24 @@ class Core:
         级联：以它为父的亚对话一并删除（它们已经没有返回通道）。create_cmd 子对话
         是独立个体（is_sub=False），不在此列。
         """
-        self.note_effect("conversation_delete", cid=cid)
+        conv = self._conv_by_cid.get(cid)
+        uid = conv.uid if conv is not None else None
+        self.note_effect("conversation_delete", cid=cid, uid=uid)
         for child in list(self._conv_by_cid.values()):
             if child.is_sub and child.parent is not None and child.parent.cid == cid:
                 self._delete_conversation(child.cid)
         conv = self._conv_by_cid.pop(cid, None)
         if conv is None:
             return
+        self._live_by_uid.pop(conv.uid, None)
+        self._closed_uids.pop(cid, None)
         for queue in (self._ready_cids, self._dormant_cids):
             while cid in queue:
                 queue.remove(cid)
         self._finished.discard(cid)
         self.events.cancel_all_for_owner(cid)
         self._executors.pop(cid, None)
+        self._journal_batch.pop(cid, None)
 
     def _answer_parent_on_sub_close(self, sub: Conversation,
                                     reason: Optional[str] = None) -> None:
@@ -2481,13 +2563,13 @@ class Core:
         self.monitor.record(self, error=error)
         raise error
 
-    def _wake_resumed_boot(self) -> None:
-        """resume 后让声明的 boot 角色再跑一次，并把 last_exit 放进入口 payload。
+    def _wake_resume(self) -> None:
+        """resume 后让声明的 resume 角色再跑一次，并把 last_exit 放进入口 payload。
 
-        快照恢复不跑 init、也不自动运行 boot（冷启动由就绪队列驱动）。但 OS 的
-        boot-check 需要知道这次是正常恢复还是脏关闭；VM 只提供 `recovery["last_exit"]`
-        数据面，用中断把 boot 唤醒是宿主不代替 guest 发指令的既有规则。payload 的
-        形状由 guest 程序类型决定（python：入口正文；LLM：角色名 + 数据行）。
+        快照恢复不跑 init、也不自动运行 resume（冷启动由就绪队列驱动）。但 resume
+        需要知道这次是正常恢复还是脏关闭；VM 只提供 `recovery["last_exit"]` 数据面，
+        用中断把 resume 唤醒是宿主不代替 guest 发指令的既有规则。payload 的形状由
+        guest 程序类型决定（python：入口正文；LLM：角色名 + 数据行）。
         """
         mode = self.recovery.get("mode")
         resumed = mode == "resume" or (
@@ -2495,16 +2577,16 @@ class Core:
         )
         if not resumed:
             return
-        info = self.guest_roles.get("boot")
+        info = self.guest_roles.get("resume")
         if info is None:
             return
         last_exit = str(self.recovery.get("last_exit") or "unknown")
         entry = info.get("entry") or ""
         if info.get("kind") == "python":
-            payload = "yield from boot(" + repr(last_exit) + ")"
+            payload = "yield from resume(" + repr(last_exit) + ")"
         else:
             payload = entry + "\nlast_exit=" + last_exit
-        self.interrupts.raise_("boot", payload=payload)
+        self.interrupts.raise_("resume", payload=payload)
 
     def run(self):
         if not self._run_started:
@@ -2514,8 +2596,8 @@ class Core:
             self.monitor.record_baseline(self)
             # 启动时的存量断电不是新请求：边沿基线从安全点第一次观察开始。
             self._power_state_seen = self.read_power_state()
-            # resume：boot 角色由中断唤醒，宿主的事实 last_exit 随 payload 进入口。
-            self._wake_resumed_boot()
+            # resume：resume 角色由中断唤醒，宿主的事实 last_exit 随 payload 进入口。
+            self._wake_resume()
         idle_retry = False
         idle_cid = None
 

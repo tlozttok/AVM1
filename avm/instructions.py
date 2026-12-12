@@ -1008,64 +1008,75 @@ class CloseInstruction(Instruction):
         "function": {
             "name": "close_conversation",
             "description": (
-                "内核级关闭对话（可关闭自身）：目标不可再调度/调用，记为 finished；其注册的"
-                "事件监听自动撤销、PLM 状态释放；未执行批次一并丢弃，工具响应说明结果。亚对话"
-                "不能关闭其祖先（只能靠返回通道结束）。关闭产生 close_conversation 事件。"
+                "内核级关闭对话（可关闭自身）：目标不可再调度/调用，记为结束；其注册的"
+                "事件监听自动撤销、PLM 状态释放；未执行批次一并丢弃，工具响应说明结果。"
+                "参数是历史 UID（不是 cid）：关闭代表对话进入历史，是高权限行为；UID 从 "
+                "`$MEM.conversations` 读。关闭后 cid 释放、可被新对话复用，旧 cid 不再是"
+                "历史身份。亚对话不能关闭其祖先（只能靠返回通道结束）。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "cid": {"type": "integer", "description": "要关闭的对话 cid（自身 cid 可从 create_cmd 的工具响应或 $MEM.conversations 获取）"},
+                    "uid": {"type": "string", "description": "要关闭的对话 UID（如 u1-4；从 $MEM.conversations 获取）"},
                 },
-                "required": ["cid"],
+                "required": ["uid"],
             }
         }
     }
-    cid: int
+    uid: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        if conv.is_sub:
+        target = core.get_conversation_by_uid(self.uid)
+        if target is None:
+            if core.uid_is_closed(self.uid):
+                msg = (f"uid {self.uid} 已结束（历史记录见 "
+                       f"$MEM.history.by_uid.{self.uid}）")
+            else:
+                msg = f"uid {self.uid} 不存在"
+            conv.user_batch.add_tool_response(f"Error: {msg}", self.call_id)
+            return
+        if core.is_hidden_cid(target.cid):
+            conv.user_batch.add_tool_response(f"Error: uid {self.uid} 不存在", self.call_id)
+            return
+        if conv.is_sub and target.cid != conv.cid:
             ancestor = conv.parent
             while ancestor is not None:
-                if ancestor.cid == self.cid:
+                if ancestor.cid == target.cid:
                     msg = "close_conversation 失败：亚对话不能关闭主对话，只能通过返回通道结束"
                     _report_tool_error(conv, msg)
                     conv.user_batch.add_tool_response(f"Illegal: {msg}", self.call_id)
                     return
                 ancestor = ancestor.parent
-        target = core.get_conversation(self.cid)
-        if target is None or core.is_hidden_cid(self.cid):
-            conv.user_batch.add_tool_response(f"Error: 对话 {self.cid} 不存在", self.call_id)
-            return
-        if core.is_finished(self.cid):
-            conv.user_batch.add_tool_response(f"Error: 对话 {self.cid} 已关闭", self.call_id)
-            return
         if conv.caps.mode != MODE_KERNEL and target.caps.mode == MODE_KERNEL:
-            msg = f"用户态对话不能关闭内核态对话（目标 cid={self.cid} mode=kernel）"
+            msg = (f"用户态对话不能关闭内核态对话（目标 uid={self.uid} "
+                   f"cid={target.cid} mode=kernel）")
             _report_tool_error(conv, msg)
             conv.user_batch.add_tool_response(f"Illegal: {msg}", self.call_id)
             return
         before = _dispatch_before_event(
-            core, conv, "close_conversation", f"cid:{self.cid}",
-            {"cid": self.cid},
-            target_ref=("cid", self.cid),
+            core, conv, "close_conversation", f"cid:{target.cid}",
+            {"cid": target.cid, "uid": target.uid},
+            target_ref=("cid", target.cid),
         )
         if before["action"] in ("replace", "handler_error"):
             conv.user_batch.add_tool_response(before["response"], self.call_id)
             return
         dropped = bool(target.user_batch.tool_responses or target.user_batch.user_contents)
-        dropped = dropped or core.is_ready(self.cid)
-        core._close_conversation(self.cid)
+        dropped = dropped or core.is_ready(target.cid)
+        cid = target.cid
+        uid = target.uid
+        core._close_conversation(cid)
         _publish_core_after_safely(core,
             "close_conversation",
             conv,
-            f"cid:{self.cid}",
-            {"cid": self.cid, "actor_cid": conv.cid},
+            f"cid:{cid}",
+            {"cid": cid, "uid": uid, "actor_cid": conv.cid},
             source_kind="core",
-            target_ref=("cid", self.cid),
+            target_ref=("cid", cid),
         )
         hint = "，其待执行批次已丢弃" if dropped else ""
-        conv.user_batch.add_tool_response(f"对话 {self.cid} 已关闭（finished）{hint}", self.call_id)
+        conv.user_batch.add_tool_response(
+            f"对话 cid={cid}（uid={uid}）已关闭（finished）{hint}", self.call_id)
 
 
 class ListenEventInstruction(Instruction):

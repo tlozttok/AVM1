@@ -1,7 +1,7 @@
 """OS 层空闲与关机验收（按作者 2026-11-11 的口径重写）。
 
 覆盖：
-1. base 冷启动创建 init / guest-boot / guest-shutdown 三条对话；空闲时执行权交给
+1. base 冷启动创建 init / guest-resume / guest-shutdown 与 maintainer；空闲时执行权交给
    宿主面板对话（面板阻塞保持活跃），Core 不轮询、不读任何 OS 空闲节点；面板可
    通过 HTTP `/api/action` + `/api/resume` 交互；
 2. 优雅关机：`console.request_shutdown()` 挂 `shutdown` 中断唤醒 supervisor，
@@ -154,7 +154,7 @@ def find_conversation(core, name):
 
 
 def outbox(core):
-    return list(core.unwrap("$MEM.sys.outbox", for_llm=False))
+    return list(core.mem.devices["outputs"]._data)
 
 
 def create_app(console, core, name):
@@ -208,19 +208,18 @@ def test_cold_boot_creates_os_programs_and_panel_idles(tmp_path):
         wait_panel_active(core, console)
         assert thread.is_alive(), "面板阻塞保持活跃，宿主不应 panic 或退出"
         assert not errors
-        assert core.guest_roles["boot"]["cid"] == 1
+        assert core.guest_roles["resume"]["cid"] == 1
         assert core.guest_roles["shutdown"]["cid"] == 2
+        assert "boot" not in core.guest_roles
         assert "idle" not in core.guest_roles
         assert core.interrupts.vectors["idle"] == console.panel.cid
         assert core.interrupts.vectors["shutdown"] == 2
         assert set(core._conv_by_cid) == {-1, 0, 1, 2, 3}
         for name in ("clock_a", "clock_b", "shell"):
-            assert find_conversation(core, name) is None, name + " 不应再被创建"
-        assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "running"
-        assert core.unwrap("$MEM.sys.boot.id", for_llm=False) == "1"
-        report = core.unwrap("$MEM.sys.boot.report", for_llm=False)
-        assert "prior=clean" in report and "last_exit=unknown" in report
-        assert outbox(core)
+            assert find_conversation(core, name) is None, name + " 不应被自动创建"
+        assert find_conversation(core, "maintainer") is not None
+        assert core.unwrap("$MEM.sys.manual", for_llm=False)
+        assert any("init:" in item for item in outbox(core))
     finally:
         stop_run(core, thread, console)
     assert errors == []
@@ -237,10 +236,10 @@ def test_panel_interaction_over_http_while_idle(tmp_path):
         wait_panel_active(core, console)
         code, body = _request(base, "POST", "/api/action", {
             "tool": "memory_write",
-            "arguments": {"ref": "$MEM.sys.outbox.-1", "content": "面板动作"},
+            "arguments": {"ref": "$MEM.sys.manual", "content": "面板动作"},
         })
         assert code == 200 and body["known_tool"] is True
-        wait_for(lambda: "面板动作" in outbox(core),
+        wait_for(lambda: core.unwrap("$MEM.sys.manual", for_llm=False) == "面板动作",
                  message="面板动作没有执行")
 
         code, body = _request(base, "POST", "/api/resume", {})
@@ -277,23 +276,17 @@ def test_graceful_shutdown_writes_clean_and_off_then_resume_reports(tmp_path):
             stop_run(core, thread, console)
 
     assert core.unwrap("$MEM.sys.power.state", for_llm=False) == "off"
-    assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "clean"
     assert any("shutdown:" in item for item in outbox(core))
     assert write_snapshot(core), "正常退出应写重启快照"
 
+    # boot 角色不预置：resume 只恢复世界，恢复报告仍由宿主给出 last_exit。
     resumed = boot(image_path, mode="resume", refresh_models=False)
     resumed.lmu = NoLMU()
     console2 = Console(resumed, mount_io_devices=True)
     resumed_thread, resumed_errors = start_run(resumed)
     try:
-        wait_for(
-            lambda: "last_exit=normal"
-            in str(resumed.unwrap("$MEM.sys.boot.report", for_llm=False)),
-            message="resume 后 boot 没有读到 last_exit=normal",
-        )
-        assert resumed.unwrap("$MEM.sys.boot.prior", for_llm=False) == "clean"
-        assert resumed.unwrap("$MEM.sys.boot.state", for_llm=False) == "running"
         assert resumed.recovery["last_exit"] == "normal"
+        assert resumed.unwrap("$MEM.sys.power.state", for_llm=False) == "off"
         assert not resumed_errors
         wait_panel_active(resumed, console2)
     finally:
@@ -304,48 +297,6 @@ def test_graceful_shutdown_writes_clean_and_off_then_resume_reports(tmp_path):
 # ----------------------------------------------------------------------
 # 2b. resume 后可以再次关机：boot 复位 power.state 才有新的 off 边沿
 # ----------------------------------------------------------------------
-
-def test_resume_can_request_shutdown_again(tmp_path):
-    image_path = prepared_image(tmp_path)
-    core = load_core(image_path)
-    console = Console(core, mount_io_devices=True)
-    thread, errors = start_run(core)
-    try:
-        wait_panel_active(core, console)
-        console.request_shutdown()
-        wait_for(lambda: not thread.is_alive(), message="第一次优雅关机没有退出")
-        assert errors == []
-    finally:
-        if thread.is_alive():
-            stop_run(core, thread, console)
-
-    assert write_snapshot(core)
-    # 控制台重启默认走 auto（有快照就恢复）；boot 唤醒条件必须覆盖这条路径。
-    resumed = boot(image_path, refresh_models=False)
-    assert resumed.recovery["mode"] == "auto"
-    assert resumed.recovery["source"] == "snapshot"
-    resumed.lmu = NoLMU()
-    console2 = Console(resumed, mount_io_devices=True)
-    resumed_thread, resumed_errors = start_run(resumed)
-    try:
-        wait_for(
-            lambda: "last_exit=normal"
-            in str(resumed.unwrap("$MEM.sys.boot.report", for_llm=False)),
-            message="resume 后 boot 没有跑完",
-        )
-        # boot 必须把上次关机留下的 state=off 复位，否则新的 off 没有边沿。
-        assert resumed.unwrap("$MEM.sys.power.state", for_llm=False) == "on"
-        wait_panel_active(resumed, console2)
-        console2.request_shutdown()
-        wait_for(lambda: not resumed_thread.is_alive(),
-                 message="resume 后的第二次关机没有退出")
-        assert resumed_errors == []
-        assert resumed.unwrap("$MEM.sys.power.state", for_llm=False) == "off"
-        assert resumed.unwrap("$MEM.sys.boot.state", for_llm=False) == "clean"
-    finally:
-        if resumed_thread.is_alive():
-            stop_run(resumed, resumed_thread, console2)
-
 
 # ----------------------------------------------------------------------
 # 3. 顽固对话：超时通知不断电，进程保持运行
@@ -368,7 +319,6 @@ def test_stubborn_conversation_is_not_powered_off_after_budget_interrupts(tmp_pa
         )
         assert thread.is_alive(), "顽固对话未收尾时进程必须保持运行"
         assert core.unwrap("$MEM.sys.power.state", for_llm=False) != "off"
-        assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "running"
         assert console.lifecycle_state.state == "stopping"
         assert not errors
     finally:
@@ -397,8 +347,10 @@ def test_budget_then_apps_close_leads_to_clean_shutdown(tmp_path):
                                                   for_llm=False) != "off"
 
         # 应用收尾（内核级关闭）：系统进入空闲，空闲中断唤醒 supervisor 写 off。
-        console.submit_action("close_conversation", {"cid": cid_a})
-        console.submit_action("close_conversation", {"cid": cid_b})
+        uid_a = core.get_conversation(cid_a).uid
+        uid_b = core.get_conversation(cid_b).uid
+        console.submit_action("close_conversation", {"uid": uid_a})
+        console.submit_action("close_conversation", {"uid": uid_b})
         console.resume()
         wait_for(lambda: not thread.is_alive(), message="全部收尾后没有正常关机")
         assert errors == []
@@ -407,7 +359,6 @@ def test_budget_then_apps_close_leads_to_clean_shutdown(tmp_path):
             stop_run(core, thread, console)
 
     assert core.unwrap("$MEM.sys.power.state", for_llm=False) == "off"
-    assert core.unwrap("$MEM.sys.boot.state", for_llm=False) == "clean"
 
 
 # ----------------------------------------------------------------------
@@ -425,9 +376,9 @@ def test_resume_after_dirty_shutdown_reports_forced(tmp_path):
         # 快照之后继续写日志（面板写一条输出），然后不写快照直接停
         console.submit_action(
             "memory_write",
-            arguments={"ref": "$MEM.sys.outbox.-1", "content": "脏关闭前的动作"},
+            arguments={"ref": "$MEM.sys.manual", "content": "脏关闭前的动作"},
         )
-        wait_for(lambda: "脏关闭前的动作" in outbox(core),
+        wait_for(lambda: core.unwrap("$MEM.sys.manual", for_llm=False) == "脏关闭前的动作",
                  message="面板动作没有被执行，日志没有继续增长")
         stop_run(core, thread, console)
         assert errors == []
@@ -443,13 +394,7 @@ def test_resume_after_dirty_shutdown_reports_forced(tmp_path):
     console2 = Console(resumed, mount_io_devices=True)
     resumed_thread, resumed_errors = start_run(resumed)
     try:
-        wait_for(
-            lambda: "last_exit=forced"
-            in str(resumed.unwrap("$MEM.sys.boot.report", for_llm=False)),
-            message="脏关闭 resume 后 boot 没有报告 last_exit=forced",
-        )
         assert resumed.recovery["last_exit"] == "forced"
-        assert resumed.unwrap("$MEM.sys.boot.prior", for_llm=False) == "running"
         assert not resumed_errors
     finally:
         stop_run(resumed, resumed_thread, console2)

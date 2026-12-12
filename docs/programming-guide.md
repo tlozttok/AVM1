@@ -58,6 +58,7 @@ base 不再预置统一命令入口 shell：命令台/命令分发由作者在�
 | 创建独立执行单元，之后按需发指令 | `create_cmd` | 父不休眠；子休眠等指令；投递靠 `send_instruction` |
 | 立刻执行一件小事并要结果 | `create_sub` | 父休眠；亚对话完成自动写回唤醒父 |
 | 给已有 cid 的对话发消息 | `send_instruction` | 支持多播；只确认送达，等待方式由对话自决 |
+| 关闭已有对话 | `close_conversation` | 参数是历史 UID（从 `$MEM.conversations` 读），不是 cid；关闭后 cid 释放、可被复用，历史用 `$MEM.history.by_uid.<uid>` 查 |
 
 ## 记住返回通道不是默认的
 

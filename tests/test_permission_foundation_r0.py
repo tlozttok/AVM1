@@ -204,7 +204,7 @@ class TestB9CloseRestriction:
         core, root = _core()
         user = _user_conv(core, root)
         user.user_batch.tool_responses.clear()
-        CloseInstruction("cl", user.cid, {"cid": 0}).execute(core, user)
+        CloseInstruction("cl", user.cid, {"uid": root.uid}).execute(core, user)
         text = user.user_batch.tool_responses[-1].content
         assert text.startswith("Illegal:") and "内核态" in text
         assert 0 not in core._finished
@@ -217,7 +217,7 @@ class TestB9CloseRestriction:
         core._dormant_cids.append(other.cid)
         other.caps = Capability(mode="user", roots={}, tools=list(ALL_TOOL_NAMES))
         user.user_batch.tool_responses.clear()
-        CloseInstruction("cl", user.cid, {"cid": other.cid}).execute(core, user)
+        CloseInstruction("cl", user.cid, {"uid": other.uid}).execute(core, user)
         assert other.cid in core._finished
 
 

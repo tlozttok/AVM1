@@ -23,7 +23,7 @@
 - **休眠（Dormant）**：主动挂起，等待事件或再次被调用。
 - **就绪（Ready）**：等待被调度的队列。
 
-"finished" 是概念态：记录被 `close_conversation` 内核级关闭的对话（个体结束）。Core 的调度状态机只有活跃、休眠、就绪三态。
+"finished" 是概念态：记录被 `close_conversation` 内核级关闭的对话（个体结束）。关闭对话离开运行期表、cid 释放；cid 在复用前仍留在终结集合里用于报错。Core 的调度状态机只有活跃、休眠、就绪三态。
 
 ### 排队调度与核心中断
 
@@ -56,7 +56,9 @@
 "对话结束"有两种含义，必须区分：
 
 - **交互结束**：对话返回不含指令的结果，当前一轮执行完毕。对话个体依然存在，可被再次唤醒（再次被投递、事件回调等）。交互结束进入休眠。
-- **个体结束**：对话被内核级关闭指令 `close_conversation` 关闭（可由对话自身或其他对话调用，不需要对方回应）。关闭后不可再调度、不可再被调用，记录为 finished；其 PLM 状态释放。关闭时目标若还有待执行批次（已投递未执行的指令、未处理的通知），批次一并丢弃，工具响应里会说明。
+- **个体结束**：对话被内核级关闭指令 `close_conversation` 关闭（可由对话自身或其他对话调用，不需要对方回应）。参数是**历史 UID**，不是 cid；关闭后目标离开运行期表、cid 释放并可被新对话复用，PLM 状态释放，其注册的事件监听自动撤销。关闭时目标若还有待执行批次（已投递未执行的指令、未处理的通知），批次一并丢弃，工具响应里会说明（响应带 `cid` 与 `uid`）。
+
+**对话身份**：每个对话创建时得到不可变 UID（`u<generation>-<n>`，本代际内唯一）；cid 是运行期槽位，关闭后复用。历史记录以 UID 为主键，读取入口是根目录只读设备 `$MEM.history`（`.recent`、`.by_uid.<uid>`、`.by_uid.<uid>.messages`），日志是权威存储。`$MEM.conversations` 只列存活对话并显示 uid；关闭的对话不再出现在列表里。
 
 ## 指令集
 
@@ -72,7 +74,7 @@ Core 只执行指令，不做业务决策。全部指令如下：
 | `create_cmd` | 创建子对话（`system_ref` 必须指向 settingup 或 python 程序节点且 `content` 是字符串；只创建，返回 cid；子对话休眠等待指令；本对话保持活跃） | `system_ref`, `para_ref` |
 | `create_sub` | 创建亚对话（立即执行；完成自动写回并立即唤醒父；父子之间不插其他对话；**完成或关闭后立即删除个体**；`system_ref`/`para_ref` 要求同 `create_cmd`，`user_ref` 必须指向 str 节点） | `system_ref`, `user_ref`, `para_ref` |
 | `send_instruction` | 按 cid 投递指令内容（支持多播；只确认投递成功，不保证返回；投递后本对话继续执行，不自动休眠） | `cid`(int/列表), `content` |
-| `close_conversation` | 内核级关闭：关闭指定 cid 的对话（自身或他人，不需要对方回应）；关闭后不可再调度、不可再被调用，其注册的事件监听自动撤销。亚对话不能关闭主对话（`Illegal:`）；亚对话被关闭时个体直接删除，父对话收到 `Error:` 响应 | `cid` |
+| `close_conversation` | 内核级关闭：按历史 UID 关闭对话（自身或他人，不需要对方回应）；关闭后离开运行期表、cid 释放、事件监听撤销，响应返回 `cid` 与 `uid`。亚对话不能关闭主对话（`Illegal:`）；亚对话被关闭时个体直接删除，父对话收到 `Error:` 响应 | `uid` |
 | `listen_event` | 注册/修改/取消事件监听；监听条件是 handler 节点 `condition` 数据叶子里声明的声明式条件；可带 `priority`/`tier` | `action`, `handler_ref`?, `listener_id`?, `priority`?, `tier`? |
 
 **工具面按对话裁剪**：每个对话有一份工具集（指令名集合，见[对话能力与权限](#对话能力与权限)）。模型看到的工具 schema、PLM 注入的工具函数与 Core 实际接受的指令都按它过滤；宿主控制台 `/api/tools` 始终是全量 10 条。旧对话（无能力声明）默认全部 10 条。
@@ -137,7 +139,7 @@ Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不�
 
 运行期装卸设备是纯内存操作（`Memory.mount`/`unmount` 只改设备表与挂载点链接节点，不发事件），所以在指令执行中途调用是安全的。运行期装载的设备，重启复原依赖设备文件留在原路径；文件缺失时恢复失败并明确报错。镜像可以挂一台设备装载入口（base 的 `$MEM.device_loader` 是一例），把"宿主/操作员审批后挂载设备代码"拆成设备地址空间里的三步：写 `$MEM.device_loader.request.<名字>` 登记申请（只算哈希、不挂载），操作员在面板的设备动作里批准（设备记录 `approved_*`，仍不挂载），再写 `$MEM.device_loader.resume.<名字>`，由这条写指令调用 `mount_device_entry` 完成挂载并记 `device_mount`。它只是宿主入口的示例，不是 VM 规则——哪段代码可挂、何时挂、由谁挂是宿主/OS 的决定。base 的 `$MEM.pkgrepo`（`PackageRepoDevice`）是 OS 层包接入示例：只读接入，装载与安装归 OS，VM 不校验包格式。
 
-Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.monitor`（监测帧摘要）、`$MEM.listeners`（事件监听器列表）。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
+Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.monitor`（监测帧摘要）、`$MEM.listeners`（事件监听器列表）、`$MEM.history`（按 UID 的对话历史）。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
 
 ### 挂载与链接节点
 
@@ -471,7 +473,7 @@ PLM 代码运行在受限环境：安全 builtins 白名单 + AST 检查（双�
 | `send_instruction` | core（每个目标一条） | `"cid:<cid>"` | `{"cid", "content"}` |
 | `create_cmd` | core | `system_ref` 程序节点（别名） | `{"system_ref", "para_ref"}` |
 | `create_sub` | core | `system_ref` 程序节点（别名） | `{"system_ref", "user_ref", "para_ref"}` |
-| `close_conversation` | core | `"cid:<目标 cid>"` | `{"cid"}` |
+| `close_conversation` | core | `"cid:<目标 cid>"` | `{"cid", "uid"}` |
 | `listen_event` | core | action=listen：handler 条件的 canonical 目标（无 target 时 `"*"`，预设目标为 `"cid:<自己>"`）；modify/cancel：`"listener:<id>"` | action=listen：`{"action", "handler_ref", "condition", "priority", "tier"}`（`condition` 是**解析后**的条件：events/phases/target/source，target 已 canonical 化；`priority`/`tier` 是请求值，可为 null）；modify/cancel：`{"action", "listener_id", "handler_ref", "priority"}` |
 
 before 语义：操作被请求，不保证到达执行组件；可被 `allow` 放行短路、`replace` 阻断/改写或 `handler_error` 阻断。before 在指令参数校验**之前**分发（例如 `edit_metadata` 的 `type` 非法时也会先经过监听器）：监听器看到的是请求，不是一定会执行的合法操作。这四类生命周期事件的 before 可变 payload 不开放改写，只允许决策动作。
@@ -488,7 +490,7 @@ before 语义：操作被请求，不保证到达执行组件；可被 `allow` �
 | `send_instruction` | core | `"cid:<目标>"` | `{"cid", "content", "actor_cid"}` |
 | `create_cmd` | core | `"cid:<新 cid>"` | `{"cid", "actor_cid"}` |
 | `create_sub` | core | `"cid:<新 cid>"` | `{"cid", "actor_cid"}` |
-| `close_conversation` | core | `"cid:<被关闭 cid>"` | `{"cid", "actor_cid"}` |
+| `close_conversation` | core | `"cid:<被关闭 cid>"` | `{"cid", "uid", "actor_cid"}` |
 | `listen_event` | core | `"listener:<id>"` | `{"listener_id", "action", "actor_cid"}` |
 
 规则：失败、被 replace、handler_error 的操作不产生 after；after 的 action 固定为 `execute`，决策动作被忽略；after 阶段对 payload 的改写会并入事件，但操作已经执行完毕，不改变任何结果。
@@ -565,8 +567,8 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 
 | 路径 | 读 | 写 | 语义 |
 | --- | --- | --- | --- |
-| `$MEM.conversations` | 按状态分组的列表 + mode/groups 摘要 | — | — |
-| `$MEM.conversations.<cid>` | 详情（含 mode/groups/根名/工具数/meta 键） | — | — |
+| `$MEM.conversations` | 按状态分组的列表 + uid/para/python/mode/groups 摘要 | — | — |
+| `$MEM.conversations.<cid>` | 详情（含 uid/mode/groups/根名/工具数/meta 键） | — | — |
 | `...<cid>.groups` | JSON 字符串数组 | 开（v1） | 整体替换组；后续事件载荷立即反映新组 |
 | `...<cid>.roots` | JSON 对象 `{根名: {"target": "$MEM...", "core": bool}}` | 开（v1） | 整体替换非 core 根表；Core 自述根 `caps` 保留并标 `core: true` |
 | `...<cid>.meta` | JSON 对象（字符串→字符串） | 开（v1） | 自由元数据进 `Conversation.attrs`（与内部 `metadata` 分开） |
@@ -574,6 +576,17 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 | `...<cid>.mode` / `.tools` | 字符串 / JSON 数组 | 只读 | 运行期改模式与工具集留后续 |
 | `...<cid>.context` | JSON 对象：`messages` / `chars` / `tool_messages` / `last_error` / `context_limit` | 只读 | 对话上下文摘要；`last_error` 是最近一次 API 失败的分类信息（`category` / `message` / `status_code` / `context_limit` / `at`），成功一轮后清空 |
 | `...<cid>.messages` | JSON 数组 | 只读 | 对话历史 transcript（`role` / `content`；assistant 带 `tool_calls` / `reasoning_content`，tool 带 `tool_call_id`）；供总结/回收软件读取，不含未消费的待发批次 |
+
+**`$MEM.history`**（根目录只读设备，日志为权威存储）
+
+| 路径 | 语义 |
+| --- | --- |
+| `$MEM.history` | 本代际记录数、最近结束的 UID 列表与用法 |
+| `$MEM.history.recent` | 最近结束的 UID（JSON 数组） |
+| `$MEM.history.by_uid.<uid>` | JSON 摘要：cid/结束时 cid、name、parent_uid、para_ref、mode、created_seq/closed_seq、end、message_count |
+| `$MEM.history.by_uid.<uid>.messages` | 完整消息 JSON（含工具调用与结果） |
+
+UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历史不跨代际查询。读 `$MEM.history` 需要根目录访问权限，设备本身不另设 ACL。
 
 `.roots` 校验：根名规则；目标以 `$MEM` 开头且非空；内核态对话写 `.roots` 一律拒绝（用户态 `MEM` 根不存在，无法授予）；`caps` 自述根不可覆盖；新目标不落在内核控制面设备路径（显式授予设备本身允许）、与其他存活对话的根目标及根注册表前缀无关（相同目标允许共享）。成功写入记 `conversation_roots` 日志效果。
 
@@ -640,10 +653,10 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 - `reboot` 只重放世界类效果：`memory_set` / `memory_make` / `memory_delete` / `memory_attach` / `memory_detach` / `edit_metadata` / `device_mount` / `device_unmount`；消息、批次、调度、对话创建/关闭/根授予、投递、监听器效果一律跳过。
 - **恢复报告**：`boot` 把 `recovery` 写到 `core.recovery` 并打印一行——`mode`、`source`（cold / snapshot）、`world_source`（image / snapshot / snapshot+journal）、`snapshot_seq`、`replayed`（重放记录数）、`world_effects`（世界效果数）、`generation`、`next_cid`、`guest_programs`（角色 → cid）、`interrupt_vectors`、`last_exit`（`normal` / `forced` / `unknown`）、`restored`（重建数量，仅展示）与 `warnings`。`last_exit` 只是数据：VM 不替 OS 写 `$MEM.sys.boot.*`。
 
-**guest 程序**（镜像 `meta.guest_programs`，可选）：把角色名映射到程序节点引用，角色限定 `boot` / `idle` / `shutdown`，宿主的中断向量名就是角色名。
+**guest 程序**（镜像 `meta.guest_programs`，可选）：把角色名映射到程序节点引用，角色限定 `resume` / `idle` / `shutdown`，宿主的中断向量名就是角色名。
 
-- 冷启动在 init 之后按固定顺序 `boot` → `idle` → `shutdown` 创建内核态对话，写 `attrs["guest_role"]`（resume 靠它找回），注册同名中断向量；`resume` 不重建对话，只按 `attrs` 重新注册向量。声明的角色在快照里找不到、或角色重复时报错——不允许在 resume 时补建（新 cid 会让后续日志错位），只能 `reboot` / `reset`。
-- 入口：Python 程序定义与角色同名的生成器，payload 是 `yield from <role>()`；`settingup` 程序的 payload 是角色名加数据行。`boot` 角色在 resume 时由宿主用中断唤醒，payload 带 `last_exit`。
+- 冷启动在 init 之后按固定顺序 `resume` → `idle` → `shutdown` 创建内核态对话，写 `attrs["guest_role"]`（resume 靠它找回），注册同名中断向量；`resume` 不重建对话，只按 `attrs` 重新注册向量。声明的角色在快照里找不到、或角色重复时报错——不允许在 resume 时补建（新 cid 会让后续日志错位），只能 `reboot` / `reset`。
+- 入口：Python 程序定义与角色同名的生成器，payload 是 `yield from <role>()`；`settingup` 程序的 payload 是角色名加数据行。`resume` 角色在 resume 模式下由宿主用中断唤醒，payload 带 `last_exit`；冷启动/reboot 时它休眠，由 init 拉起服务。
 - 声明了 `guest_programs` 的镜像启用**严格调度**：活跃为空、就绪为空、无待派发中断即「空闲」。空闲是 guest 活体错误，Core 向 `idle` 中断向量派发：console 宿主把该向量注册为面板对话（面板在操作员通道上阻塞等待，系统即处于空闲态）；镜像也可声明 `idle` guest 作为无面板宿主的 fallback。派发后仍无法离开空闲（无向量/处理程序没让系统离开）都抛 `KernelPanic`。嵌入式宿主未接入生命周期管理（镜像没有声明 guest 程序、也没有注册 idle 中断向量）时，队列空即 `run()` 返回。
 - 没有声明 `guest_programs` 的镜像不启用严格调度：队列空了就是跑完了，`run()` 返回。
 

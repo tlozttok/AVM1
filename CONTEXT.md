@@ -102,8 +102,11 @@ _Avoid_: 解引用、符号、指针
 每个工具调用对应一个瞬时事件，`listen_event` 可注册监听。事件按发布者分工：Core 发布 before 请求事件（source 含 `initiator_cid`），Memory/设备/Core 发布 after 事实事件（payload 含 `actor_cid`）。10 条指令都有 before 请求事件，10 条在成功后各产生一条 after 事实事件。监听器是 `ctrl.type="handler"` 节点：`content` 是处理器代码，`condition` 数据叶子声明条件（事件/相位/目标/来源），每次事件在全新受限命名空间执行、无状态。用户态对话只能用命名条件子集（`inbox` / `self.lifecycle`），内核态可以写完整条件。监听注册的内存目标授权不在内核：Core 不做节点所有者判定，由软件层的 Guard 监听器在 `listen_event` 的 before 事件上按解析后的条件裁决（没有装 Guard 时注册不受限）。事件匹配与所有权判定用 canonical 目标（跟随链接与别名的真实地址），处理器看到的目标仍是请求别名。载荷分 normal/kernel 两级：normal 给来源对话快照与目标的类型/描述/ctrl/祖先链，kernel 级（只有内核态对话可注册）追加目标完整数据与来源对话上下文。监听器按 `priority` 降序、同优先级按注册顺序执行，首个 `allow`/`replace` 短路（`allow` 放行原指令、只有 kernel 级可返回；normal 级返回 `allow` 按处理器错误处理）。处理器可返回 `notify` 由 Core 内部投递并唤醒目标，但禁止自我投递。before 处理器失败会以 `handler_error` 事件结果返回，原指令不执行、已收集 notify 仍投递。事件条件（ECA 的 C）、事件持久化/重放、事件总线、定时器等仍在设计/后续计划中。
 
 **中断 (Interrupt)**:
-外部发起的控制权转移请求。与事件分工不同：**事件通知"发生了什么"，中断夺取"下一个执行谁"**。外部线程可挂起中断；Core 在安全点（一轮推理含该轮产生的全部指令执行完之后，与预算中断用的是同一边界）派发：把执行权交给向量指向的对话，被打断的活跃对话插回就绪队列**队首**，让出后先跑；派发时把中断 payload 作为正文投进目标输入批次。没有注册向量、目标不存在或已关闭 → 丢弃（原因记 stderr）；同类型已有未派发的挂起中断时去重。当前向量名：面板的 `operator`、guest 角色 `boot` / `idle` / `shutdown`。console 宿主把 `idle` 向量注册为面板对话（面板在操作员通道上阻塞等待，系统即空闲态）；`resume` 唤醒 `boot`；操作员的关机请求经 `shutdown` 中断通知镜像声明的处理程序（中断是 VM 通知软件的通道），OS 收尾后写 `$MEM.sys.power.state`，其 `off` 边沿是正常断电边界（VM 唯一读取的 OS 节点）。stopping 期间，VM 的关机预算把非 shutdown 对话共享的一份固定 `instruction_budget` 用尽时补一枚 `shutdown` 中断（处理程序自己的指令不扣），系统先空闲时也把空闲交给该处理程序；关机等待不依赖 guest 钟或宿主墙钟。优先级、屏蔽位，以及它与其他中断源（预算中断、事件 notify）的关系仍未实现。
+外部发起的控制权转移请求。与事件分工不同：**事件通知"发生了什么"，中断夺取"下一个执行谁"**。外部线程可挂起中断；Core 在安全点（一轮推理含该轮产生的全部指令执行完之后，与预算中断用的是同一边界）派发：把执行权交给向量指向的对话，被打断的活跃对话插回就绪队列**队首**，让出后先跑；派发时把中断 payload 作为正文投进目标输入批次。没有注册向量、目标不存在或已关闭 → 丢弃（原因记 stderr）；同类型已有未派发的挂起中断时去重。当前向量名：面板的 `operator`、guest 角色 `resume` / `idle` / `shutdown`。console 宿主把 `idle` 向量注册为面板对话（面板在操作员通道上阻塞等待，系统即空闲态）；resume 模式下宿主用 `resume` 中断唤醒 `guest-resume`；操作员的关机请求经 `shutdown` 中断通知镜像声明的处理程序（中断是 VM 通知软件的通道），OS 收尾后写 `$MEM.sys.power.state`，其 `off` 边沿是正常断电边界（VM 唯一读取的 OS 节点）。stopping 期间，VM 的关机预算把非 shutdown 对话共享的一份固定 `instruction_budget` 用尽时补一枚 `shutdown` 中断（处理程序自己的指令不扣），系统先空闲时也把空闲交给该处理程序；关机等待不依赖 guest 钟或宿主墙钟。优先级、屏蔽位，以及它与其他中断源（预算中断、事件 notify）的关系仍未实现。
 _Avoid_: 事件、信号
+
+**UID（对话）**:
+对话的历史唯一标识符，创建时分配，形状 `u<generation>-<n>`，本代际内唯一。cid 是运行期槽位：关闭后释放、可被新对话复用；UID 跨关闭、resume、reboot 不变，是 `$MEM.history` 的主键。`close_conversation` 的参数是 UID 而不是 cid（关闭代表对话进入历史，属于高权限行为）；关闭响应返回 cid 与 uid。历史以日志为权威存储，`$MEM.history` 提供 `.recent` / `.by_uid.<uid>` / `.by_uid.<uid>.messages`；reset 归档旧代际，不跨代际查询。
 
 **名字 (Name)**:
 对话的身份标识，来自其 settingup 文件（name 是信息不是元信息，不放 meta/ctrl，放节点数据）。名字不唯一，冲突时用文件地址消歧（如 `MEM.math Analysis`）。带名字的对话必然有 settingup 文件（`create_cmd` 创建）；没有 `name` 的对话身份回退为「父身份#cid」（亚对话、无 name 的 python 子对话），根对话无 name 时身份 = cid。名字↔cid 转换是内核职责，不是 VM 职责（简单内核字符串匹配，复杂内核可支持 AI 匹配）；`send_instruction` 只用 cid 寻址，`$MEM.conversations` 与投递确认总是带 cid。
@@ -127,7 +130,7 @@ _Avoid_: 聊天对象、对话伙伴
 _Avoid_: 模型注册表、白名单
 
 **生命周期三段**:
-内核启动的显式三步：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。`avm/boot.py` 是加载区，三段都收在那里，宿主通常只调 `boot(image_path)`。`boot(mode=auto|resume|reboot|reset)`（默认 `auto`：快照可读则等价 `resume`，否则等价 `reset`）选择世界从快照/快照世界段/原始镜像来；日志记录版本 4、快照版本 3，旧版本恢复输入被明确拒绝并提示 `reset`。声明了 `meta.guest_programs` 的镜像在冷启动 init 之后创建 guest 角色对话（`boot` / `idle` / `shutdown`）并注册同名中断向量。
+内核启动的显式三步：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。`avm/boot.py` 是加载区，三段都收在那里，宿主通常只调 `boot(image_path)`。`boot(mode=auto|resume|reboot|reset)`（默认 `auto`：快照可读则等价 `resume`，否则等价 `reset`）选择世界从快照/快照世界段/原始镜像来；日志记录版本 5、快照版本 4，旧版本恢复输入被明确拒绝并提示 `reset`。声明了 `meta.guest_programs` 的镜像在冷启动 init 之后创建 guest 角色对话（`resume` / `idle` / `shutdown`）并注册同名中断向量；`resume` 角色冷启动休眠，只在 resume 模式下由宿主中断唤醒。
 _Avoid_: 引导、初始化
 
 **根 (Root)**:

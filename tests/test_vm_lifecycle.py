@@ -52,14 +52,14 @@ def _py_program(code):
     }
 
 
-def _guest_mem(*, idle_code=None, boot_code=None, shutdown_code=None):
+def _guest_mem(*, idle_code=None, resume_code=None, shutdown_code=None):
     idle_code = idle_code or (
         "def idle():\n"
         "    yield from memory_write('$MEM.markers.idle_ran', '1')\n"
     )
-    boot_code = boot_code or (
-        "def boot():\n"
-        "    yield from memory_write('$MEM.markers.boot_ran', '1')\n"
+    resume_code = resume_code or (
+        "def resume():\n"
+        "    yield from memory_write('$MEM.markers.resume_ran', '1')\n"
     )
     shutdown_code = shutdown_code or (
         "def shutdown():\n"
@@ -76,13 +76,13 @@ def _guest_mem(*, idle_code=None, boot_code=None, shutdown_code=None):
                 "def init():\n"
                 "    yield from memory_write('$MEM.markers.init_ran', '1')\n"
             ),
-            "boot": _py_program(boot_code),
+            "resume": _py_program(resume_code),
             "idle": _py_program(idle_code),
             "shutdown": _py_program(shutdown_code),
         }},
         "markers": {"kind": "dict", "value": {
             "init_ran": {"kind": "str", "value": ""},
-            "boot_ran": {"kind": "str", "value": ""},
+            "resume_ran": {"kind": "str", "value": ""},
             "idle_ran": {"kind": "str", "value": ""},
             "shutdown_ran": {"kind": "str", "value": ""},
         }},
@@ -90,7 +90,7 @@ def _guest_mem(*, idle_code=None, boot_code=None, shutdown_code=None):
     return mem
 
 
-def _guest_image(tmp_path, *, roles=("boot", "idle", "shutdown"), idle_code=None,
+def _guest_image(tmp_path, *, roles=("resume", "idle", "shutdown"), idle_code=None,
                  name="guest.json", **mem_kwargs):
     image = write_image(
         tmp_path, mem=_guest_mem(idle_code=idle_code, **mem_kwargs),
@@ -281,8 +281,8 @@ class TestReboot:
         # 没有被重放：对话只剩 init 重建的一条。
         assert rebooted.mem["src"] == "v1"
         assert rebooted.mem["made"] == "tail"
-        assert set(rebooted._conv_by_cid) == {1}, "init 按快照 next_cid 重建"
-        assert rebooted._next_cid == 2
+        assert set(rebooted._conv_by_cid) == {0}, "reboot 不保留对话，init 从空闲池重建"
+        assert rebooted._next_cid == 1
         assert rebooted.recovery["mode"] == "reboot"
         assert rebooted.recovery["source"] == "snapshot"
         assert rebooted.recovery["world_source"] == "snapshot+journal"
@@ -463,33 +463,33 @@ class TestGuestPrograms:
         core = boot(image, mode="reset", refresh_models=False)
 
         assert core.guest_roles == {
-            "boot": {"cid": 1, "entry": "yield from boot()", "kind": "python"},
+            "resume": {"cid": 1, "entry": "yield from resume()", "kind": "python"},
             "idle": {"cid": 2, "entry": "yield from idle()", "kind": "python"},
             "shutdown": {"cid": 3, "entry": "yield from shutdown()",
                          "kind": "python"},
         }
-        assert core.interrupts.vectors == {"boot": 1, "idle": 2, "shutdown": 3}
-        for role, cid in (("boot", 1), ("idle", 2), ("shutdown", 3)):
+        assert core.interrupts.vectors == {"resume": 1, "idle": 2, "shutdown": 3}
+        for role, cid in (("resume", 1), ("idle", 2), ("shutdown", 3)):
             conv = core.get_conversation(cid)
             assert conv.attrs["guest_role"] == role
             assert conv.is_python
             assert conv.name == f"guest-{role}"
-        assert 1 in core._ready_cids, "boot 角色上电后运行一次"
+        assert 1 in core._dormant_cids, "resume 角色冷启动不主动运行"
         assert 2 in core._dormant_cids and 3 in core._dormant_cids
-        assert core.recovery["guest_programs"] == {"boot": 1, "idle": 2, "shutdown": 3}
+        assert core.recovery["guest_programs"] == {"resume": 1, "idle": 2, "shutdown": 3}
 
     def test_resume_finds_guest_conversations_by_attrs(self, tmp_path):
         image = _guest_image(tmp_path)
         core = load_core(image)
         core.attach_journal(core.journal_path)
-        run_turns(core, 4)  # init 2 回合 + boot 2 回合
+        run_turns(core, 4)  # init 2 回合 + resume 2 回合
         core.snapshot_to(out_path(image, "run.snapshot.json"))
 
         resumed = boot(image, mode="resume", refresh_models=False)
         assert {role: info["cid"] for role, info in resumed.guest_roles.items()} == {
-            "boot": 1, "idle": 2, "shutdown": 3,
+            "resume": 1, "idle": 2, "shutdown": 3,
         }
-        assert resumed.interrupts.vectors == {"boot": 1, "idle": 2, "shutdown": 3}
+        assert resumed.interrupts.vectors == {"resume": 1, "idle": 2, "shutdown": 3}
         assert resumed.get_conversation(2).attrs["guest_role"] == "idle"
 
     def test_resume_missing_guest_role_is_refused(self, tmp_path):
@@ -514,21 +514,15 @@ class TestGuestPrograms:
         core.attach_journal(core.journal_path)
         run_turns(core, 4)
         core.snapshot_to(out_path(image, "run.snapshot.json"))
-        snapshot_next_cid = core._next_cid
-
         rebooted = boot(image, mode="reboot", refresh_models=False)
-        # init 先按快照 next_cid 重建，guest 角色按固定顺序跟在后面。
-        init_cid = snapshot_next_cid
+        # reboot 只保留世界、不保留对话；cid 从空闲池重新分配（init 0，guest 1/2/3）。
         assert rebooted.guest_roles == {
-            "boot": {"cid": init_cid + 1, "entry": "yield from boot()",
-                     "kind": "python"},
-            "idle": {"cid": init_cid + 2, "entry": "yield from idle()",
-                     "kind": "python"},
-            "shutdown": {"cid": init_cid + 3,
-                         "entry": "yield from shutdown()", "kind": "python"},
+            "resume": {"cid": 1, "entry": "yield from resume()", "kind": "python"},
+            "idle": {"cid": 2, "entry": "yield from idle()", "kind": "python"},
+            "shutdown": {"cid": 3, "entry": "yield from shutdown()", "kind": "python"},
         }
-        assert rebooted.get_conversation(init_cid + 1).attrs["guest_role"] == "boot"
-        assert rebooted.get_conversation(init_cid).name == "init"
+        assert rebooted.get_conversation(1).attrs["guest_role"] == "resume"
+        assert rebooted.get_conversation(0).name == "init"
 
     def test_declaration_validation(self, tmp_path):
         image = write_image(tmp_path)
@@ -572,7 +566,7 @@ class TestIdleIsFatal:
         assert core.monitor.frames(), "严重错误要留监测帧"
 
     def test_no_idle_role_panics(self, tmp_path):
-        image = _guest_image(tmp_path, roles=("boot",))
+        image = _guest_image(tmp_path, roles=("resume",))
         core = boot(image, mode="reset", refresh_models=False)
         assert "idle" not in core.interrupts.vectors
 
@@ -600,7 +594,7 @@ class TestShutdownInterrupt:
     """关机走中断：宿主挂 `shutdown`，Core 在安全点把执行权交给声明的角色。"""
 
     def test_shutdown_interrupt_wakes_shutdown_role(self, tmp_path):
-        image = _guest_image(tmp_path, roles=("boot", "shutdown"))
+        image = _guest_image(tmp_path, roles=("resume", "shutdown"))
         core = boot(image, mode="reset", refresh_models=False)
         console = Console(core, mount_io_devices=False)
 
@@ -626,7 +620,7 @@ class TestShutdownInterrupt:
         assert errors == []
 
     def test_no_shutdown_role_warns_and_keeps_running(self, tmp_path):
-        image = _guest_image(tmp_path, roles=("boot",))
+        image = _guest_image(tmp_path, roles=("resume",))
         core = boot(image, mode="reset", refresh_models=False)
         console = Console(core, mount_io_devices=False)
 
@@ -697,7 +691,7 @@ class TestPowerBoundary:
 # ----------------------------------------------------------------------
 
 class TestConsoleShutdownRequest:
-    def _console(self, tmp_path, *, roles=("boot", "shutdown")):
+    def _console(self, tmp_path, *, roles=("resume", "shutdown")):
         image = _guest_image(tmp_path, roles=roles)
         core = load_core(image)
         core.attach_journal(core.journal_path)
@@ -741,7 +735,7 @@ class TestConsoleShutdownRequest:
         assert core.interrupts.pending_types() == ["shutdown"]
 
     def test_shutdown_without_declared_role_warns(self, tmp_path):
-        core, console = self._console(tmp_path, roles=("boot",))
+        core, console = self._console(tmp_path, roles=("resume",))
         response = console.request_shutdown()
 
         assert response["status"] == "stopping"

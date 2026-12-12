@@ -457,12 +457,13 @@ class TestAfterEvents:
         )
         core.events.register(0, "close_conversation", "*", "$MEM.h", phase="after", kernel_mode=True)
 
-        CloseInstruction("tc", 0, {"cid": close_target.cid}).execute(core, root)
+        CloseInstruction("tc", 0, {"uid": close_target.uid}).execute(core, root)
 
         assert notify_target.user_batch.user_contents == ["closed"]
         assert notify_target.cid in core._ready_cids
         assert close_target.cid in core._finished
-        assert root.user_batch.tool_responses[-1].content == f"对话 {close_target.cid} 已关闭（finished）"
+        assert f"cid={close_target.cid}" in root.user_batch.tool_responses[-1].content
+        assert close_target.uid in root.user_batch.tool_responses[-1].content
 
     def test_listen_event_after_notifies(self):
         core, root = self._core()
@@ -1420,7 +1421,7 @@ class TestEventContractFixes20261024:
         core.mem["h"] = _python_node("def handle(e):\n    return {}")
         core.events.register(sub.cid, "close_conversation", f"cid:{sub.cid}", "$MEM.h", phase="after")
         assert any(l["owner_cid"] == sub.cid for l in core.events.listeners)
-        CloseInstruction("cl", parent.cid, {"cid": sub.cid}).execute(core, parent)
+        CloseInstruction("cl", parent.cid, {"uid": sub.uid}).execute(core, parent)
         assert not any(l["owner_cid"] == sub.cid for l in core.events.listeners)
 
     def test_handler_sandbox_has_type_helpers(self):

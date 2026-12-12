@@ -393,7 +393,7 @@ class TestSubClosedBeforeReturn:
 
         core._active_cid = other.cid
         core._process_return_calls(
-            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"cid": sub.cid}}], other
+            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"uid": sub.uid}}], other
         )
         resp = parent.user_batch.tool_responses
         assert len(resp) == 1 and resp[0].tool_call_id == "call_sub"
@@ -414,7 +414,7 @@ class TestSubClosedBeforeReturn:
         sub.metadata["returned"] = True  # 模拟已写回
         core._active_cid = other.cid
         core._process_return_calls(
-            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"cid": sub.cid}}], other
+            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"uid": sub.uid}}], other
         )
         assert parent.user_batch.tool_responses == []
 
@@ -483,12 +483,13 @@ class TestConversationsDisplay:
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
         child = int(_responses(conv)[-1][0].split("cid=")[1])
+        uid = core.get_conversation(child).uid
         out = core.unwrap("$MEM.conversations")
         assert "按状态分组" in out and "dormant:" in out
-        assert "finished:" not in out
-        _call(core, conv, "close_conversation", {"cid": child})
+        assert "finished:" not in out and uid in out
+        _call(core, conv, "close_conversation", {"uid": uid})
         out = core.unwrap("$MEM.conversations")
-        assert "finished:" in out and f"cid={child}" in out
+        assert "finished:" not in out and f"cid={child} " not in out
 
 
 class TestSendAndCloseMessages:
@@ -519,8 +520,9 @@ class TestSendAndCloseMessages:
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         (child,) = self._children(core, conv, 1)
+        uid = core.get_conversation(child).uid
         _call(core, conv, "send_instruction", {"cid": child, "content": "hi"})
-        _call(core, conv, "close_conversation", {"cid": child})
+        _call(core, conv, "close_conversation", {"uid": uid})
         content = _responses(conv)[-1][0]
         assert "已关闭（finished）" in content and "待执行批次已丢弃" in content
 
@@ -528,7 +530,8 @@ class TestSendAndCloseMessages:
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         (child,) = self._children(core, conv, 1)
-        _call(core, conv, "close_conversation", {"cid": child})
+        uid = core.get_conversation(child).uid
+        _call(core, conv, "close_conversation", {"uid": uid})
         content = _responses(conv)[-1][0]
         assert "已关闭（finished）" in content and "丢弃" not in content
 
@@ -536,12 +539,13 @@ class TestSendAndCloseMessages:
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         (child,) = self._children(core, conv, 1)
-        _call(core, conv, "close_conversation", {"cid": child})
-        _call(core, conv, "close_conversation", {"cid": child})
-        assert _responses(conv)[-1][0] == f"Error: 对话 {child} 已关闭"
+        uid = core.get_conversation(child).uid
+        _call(core, conv, "close_conversation", {"uid": uid})
+        _call(core, conv, "close_conversation", {"uid": uid})
+        assert "已结束" in _responses(conv)[-1][0] and uid in _responses(conv)[-1][0]
         _call(core, conv, "send_instruction", {"cid": child, "content": "hi"})
         content = _responses(conv)[-1][0]
-        assert content.startswith("Error:") and "已关闭" in content
+        assert content.startswith("Error:") and "不存在" in content
 
 
 # ----------------------------------------------------------------------
@@ -597,7 +601,7 @@ class TestPanelConversationHidden:
         core, conv, panel = self._core_with_panel()
         _call(core, conv, "send_instruction", {"cid": panel.cid, "content": "hi"})
         assert "不存在" in _responses(conv)[-1][0]
-        _call(core, conv, "close_conversation", {"cid": panel.cid})
+        _call(core, conv, "close_conversation", {"uid": panel.uid})
         assert "不存在" in _responses(conv)[-1][0]
         with pytest.raises(VMMemoryError):
             core.unwrap(f"$conv.{panel.cid}")

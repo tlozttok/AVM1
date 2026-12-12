@@ -593,6 +593,7 @@ class Conversation:
     is_root: bool = False
     metadata: Dict[str, str]
     name: Optional[str] = None
+    uid: Optional[str] = None  # 历史唯一标识符（创建时由 Core 分配，关闭后仍是历史主键）
     para_ref: Optional[str] = None  # 本对话的 para 引用（缺省用 Core.para_ref）
     is_python: bool = False  # 程序类型：True = Python 对话（system_ref 指向 type="python" 节点），False = LLM 对话
     caps: 'Capability' = None  # 对话能力（模式/组/根表/工具集）；None 时用默认内核态全能力
@@ -602,7 +603,7 @@ class Conversation:
     last_api_error: Optional[dict] = None
     api_error_streak: int = 0
 
-    def __init__(self, messages: List[Message] = None, cid: int = 0, is_sub:bool=False, parent: Optional['Conversation'] = None, is_root: bool = False, metadata: Dict[str, str] = None, name: Optional[str] = None, caps: Optional['Capability'] = None, attrs: Dict[str, str] = None):
+    def __init__(self, messages: List[Message] = None, cid: int = 0, is_sub:bool=False, parent: Optional['Conversation'] = None, is_root: bool = False, metadata: Dict[str, str] = None, name: Optional[str] = None, caps: Optional['Capability'] = None, attrs: Dict[str, str] = None, uid: Optional[str] = None):
         self.messages = messages or []
         self.user_batch = UserMessageBatch()
         self.cid = cid
@@ -611,6 +612,7 @@ class Conversation:
         self.is_root = is_root
         self.metadata = metadata or {}
         self.name = name
+        self.uid = uid
         self.caps = caps if caps is not None else default_kernel_caps()
         self.attrs = dict(attrs or {})
         self.last_api_error = None
@@ -721,6 +723,7 @@ class Conversation:
         return {
             "version": CHECKPOINT_VERSION,
             "name": self.name,
+            "uid": self.uid,
             "para_ref": self.para_ref,
             "is_python": self.is_python,
             "is_sub": self.is_sub,
@@ -742,6 +745,7 @@ class Conversation:
         doc = self.to_checkpoint()
         doc["cid"] = self.cid
         doc["parent_cid"] = self.parent.cid if self.parent is not None else None
+        doc["parent_uid"] = self.parent.uid if self.parent is not None else None
         doc["batch"] = batch_to_dict(self.user_batch)
         return doc
 
@@ -759,6 +763,7 @@ class Conversation:
             metadata=cp.get("metadata") or {},
             name=cp.get("name"),
         )
+        conv.uid = cp.get("uid")
         conv.para_ref = cp.get("para_ref")
         conv.is_python = bool(cp.get("is_python", False))
         caps = cp.get("caps")
@@ -777,6 +782,7 @@ class Conversation:
         """
         conv = cls.from_checkpoint(doc)
         conv.cid = doc.get("cid", 0)
+        conv.uid = doc.get("uid")
         batch = doc.get("batch") or {}
         conv.user_batch = batch_from_dict(batch)
         return conv

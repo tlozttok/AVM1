@@ -176,7 +176,7 @@ class TestCommandPLMToolCalls:
             "edit_metadata": ("edit_metadata('$MEM.a', 'set', key='k', value='v')",
                               {"ref": "$MEM.a", "type": "set", "key": "k", "value": "v"}),
             "send_instruction": ("send_instruction(2, 'hi')", {"cid": 2, "content": "hi"}),
-            "close_conversation": ("close_conversation(3)", {"cid": 3}),
+            "close_conversation": ("close_conversation('u1-7')", {"uid": "u1-7"}),
         }
         for name, (call, expected) in cases.items():
             plm = create_plm("plm.command")

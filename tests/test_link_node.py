@@ -84,7 +84,7 @@ class TestMountMaterializesLink:
         core.mem.mount("box", BoxDevice({"a": "1"}))
         summary = core.mem.resolve_path(["MEM", "memory"], for_llm=True)
         # 九个内建设备（含 roots/caps/module_catalog/module_loader） + box
-        assert "'link': 10" in summary
+        assert "'link': 11" in summary
 
     def test_parent_segments_materialized(self):
         core = Core()

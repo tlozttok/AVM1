@@ -275,7 +275,9 @@ class TestThroughCore:
             "    cid = int(str(resp).rsplit('=', 1)[1])\n"
             "    start = yield from memory_read('$MEM.user_text')\n"
             "    yield from send_instruction(cid, str(start))\n"
-            "    yield from close_conversation(0)"
+            "    listing = yield from memory_read('$MEM.conversations')\n"
+            "    match = re.search(r'cid=0\\s+\\S+\\s+uid=(\\S+)', str(listing))\n"
+            "    yield from close_conversation(match.group(1))"
         )
         image = _plm_image(
             program,

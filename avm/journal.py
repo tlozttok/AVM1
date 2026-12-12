@@ -244,7 +244,7 @@ def _space_from_roots(roots: Optional[dict]):
 # 重放
 # ----------------------------------------------------------------------
 
-JOURNAL_RECORD_VERSION = 4
+JOURNAL_RECORD_VERSION = 5
 
 
 def _version_error(seq, version) -> str:
@@ -534,6 +534,7 @@ def _effect_conversation_create(core, effect) -> None:
             raise VMMemoryError(f"conversation_create 的父对话 cid={parent_cid} 不存在")
         conv.parent = parent
     core.register(conv, cid=payload["cid"])
+    core.note_uid(conv.uid)
     # 日志里创建出来的对话在续跑时同样需要 Python 执行器预热
     core.mark_warmup_needed(conv.cid)
 
@@ -562,9 +563,15 @@ def _effect_conversation_close(core, effect) -> None:
     conv = core.get_conversation(cid)
     if conv is None:
         return
+    if conv.is_sub:
+        # 亚对话的 close 后面紧跟 conversation_delete，由删除效果收尾。
+        return
+    uid = effect.get("uid") or conv.uid
     core.add_finished(cid)
     core.drop_from_schedule(cid)
     core.drop_executor(cid)
+    core.remove_conversation(cid)
+    core.note_closed_uid(cid, uid)
 
 
 def _effect_conversation_delete(core, effect) -> None:
@@ -580,6 +587,7 @@ def _effect_conversation_delete(core, effect) -> None:
         core.drop_from_schedule(target_cid)
         core.remove_finished(target_cid)
         core.drop_executor(target_cid)
+        core.forget_closed_uid(target_cid)
 
     _delete(cid)
 

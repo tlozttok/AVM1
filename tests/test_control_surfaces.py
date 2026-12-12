@@ -136,7 +136,8 @@ class TestConversationDeviceWrites:
         core._dormant_cids.append(child.cid)
         core._close_conversation(child.cid)
         assert _write(core, root, f"$MEM.conversations.{child.cid}.groups", "[]").startswith("Error:")
-        assert "state=finished" in _read(core, root, f"$MEM.conversations.{child.cid}")
+        text = _read(core, root, f"$MEM.conversations.{child.cid}")
+        assert "已关闭" in text and child.uid in text
 
 
 class TestRootsControl:

@@ -824,7 +824,7 @@ class TestReasoningContent:
 
 
 class TestCloseInstruction:
-    """内核级关闭指令：个体结束、调度清理、执行器释放、服务注销、ICC 清理"""
+    """内核级关闭指令：按 UID 关闭、释放 cid、调度清理、执行器释放"""
 
     def _root_with_two(self, core):
         root = _new_root(core)
@@ -835,90 +835,93 @@ class TestCloseInstruction:
         return root, c1, c2
 
     def test_close_self_marks_finished_and_picks_next(self):
-        """关闭自身：标记 finished、移出调度队列、监测器显示 finished、选择下一个活跃对话"""
-        core = make_core([
-            (None, [{"call_id": "cl", "cmd_type": "close_conversation", "args": {"cid": 0}}], None),
-        ])
+        """关闭自身：按 uid 关闭、移出运行期表、cid 留在终结集合、选择下一个活跃对话"""
+        core = make_core()
         root, other, _ = self._root_with_two(core)
         core._ready_cids.clear()
         core._ready_cids.append(other.cid)
         core._active_cid = root.cid
-        core.monitor.record_baseline(core)
+        core.lmu = MockLMU([
+            (None, [{"call_id": "cl", "cmd_type": "close_conversation",
+                     "args": {"uid": root.uid}}], None),
+        ])
 
         core.advance_conversation()
 
-        assert 0 in core._finished
+        assert root.cid in core._finished
+        assert core.get_conversation(root.cid) is None
+        assert core.get_conversation_by_uid(root.uid) is None
         assert core._active_cid == other.cid
-        assert 0 not in core._ready_cids and 0 not in core._dormant_cids
-        assert core.monitor.frame(1).conversations[0]["state"] == "finished"
-        content, call_id = _batch(core, 0)[0]
-        assert "已关闭" in content and call_id == "cl"
+        assert root.cid not in core._ready_cids and root.cid not in core._dormant_cids
+        content = root.user_batch.tool_responses[0].content
+        assert "已关闭" in content and root.uid in content
 
     def test_close_child_cleans_executor_and_dormant(self):
         """关闭 Python 子对话：移出休眠、释放执行器（PLM 变量空间）"""
-        core = make_core([
-            (None, [{"call_id": "cl", "cmd_type": "close_conversation", "args": {"cid": 1}}], None),
-        ])
+        core = make_core()
         root = _new_root(core)
         core.mem["prog"] = MetaDict(data={"content": ""}, ctrl={"type": "python"})
         core.mem["p"] = MetaDict(data={"model": "plm.simple"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.prog", "$MEM.p", parent=root, is_sub=False)
-        core._get_executor(child, core._get_para(child))  # 预创建执行器并缓存
+        core._get_executor(child, core._get_para(child))
         assert child.cid in core._executors
         core._dormant_cids.append(child.cid)
         core._active_cid = root.cid
+        core.lmu = MockLMU([
+            (None, [{"call_id": "cl", "cmd_type": "close_conversation",
+                     "args": {"uid": child.uid}}], None),
+        ])
 
         core.advance_conversation()
 
         assert child.cid in core._finished
+        assert child.cid not in core._conv_by_cid
         assert child.cid not in core._dormant_cids
         assert child.cid not in core._executors
 
     def test_close_nonexistent_errors(self):
-        core = make_core([
-            (None, [{"call_id": "cl", "cmd_type": "close_conversation", "args": {"cid": 99}}], None),
+        core = make_core()
+        root = _new_root(core)
+        core._active_cid = root.cid
+        core.lmu = MockLMU([
+            (None, [{"call_id": "cl", "cmd_type": "close_conversation",
+                     "args": {"uid": "u1-999"}}], None),
         ])
-        _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
-
         core.advance_conversation()
-
-        content, _ = _batch(core, 0)[0]
+        content = root.user_batch.tool_responses[0].content
         assert "不存在" in content
-        assert core._active_cid == 0
 
     def test_close_finished_errors(self):
-        core = make_core([
-            (None, [{"call_id": "cl", "cmd_type": "close_conversation", "args": {"cid": 1}}], None),
-        ])
+        core = make_core()
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._close_conversation(child.cid)
         core._active_cid = root.cid
-
-        core.advance_conversation()
-
-        content, _ = _batch(core, 0)[0]
-        assert "已关闭" in content
-
-    def test_send_instruction_to_closed_errors(self, capsys):
-        core = make_core([
-            (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"cid": 1, "content": "x"}}], None),
+        core.lmu = MockLMU([
+            (None, [{"call_id": "cl", "cmd_type": "close_conversation",
+                     "args": {"uid": child.uid}}], None),
         ])
+        core.advance_conversation()
+        content = root.user_batch.tool_responses[0].content
+        assert "已结束" in content and child.uid in content
+
+    def test_send_instruction_to_closed_errors(self):
+        core = make_core()
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._close_conversation(child.cid)
         core._active_cid = root.cid
-
+        core.lmu = MockLMU([
+            (None, [{"call_id": "si", "cmd_type": "send_instruction",
+                     "args": {"cid": child.cid, "content": "x"}}], None),
+        ])
         core.advance_conversation()
-
-        content, _ = _batch(core, 0)[0]
-        assert "已关闭" in content
-        assert "已关闭" in capsys.readouterr().err
+        content = root.user_batch.tool_responses[0].content
+        assert "不存在" in content
         assert core._active_cid == 0
 
 

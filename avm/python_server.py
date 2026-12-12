@@ -449,7 +449,7 @@ PYTHON_TOOL_SPECS = {
     "create_cmd": (("system_ref", "para_ref"), ()),
     "create_sub": (("system_ref", "user_ref", "para_ref"), ()),
     "send_instruction": (("cid", "content"), ()),
-    "close_conversation": (("cid",), ()),
+    "close_conversation": (("uid",), ()),
     "listen_event": (("action",), ("event_type", "target", "handler_ref", "listener_id", "phase",
                                   "priority", "tier")),
 }
@@ -847,8 +847,8 @@ def _tool_send_instruction(cid, content):
     return (yield ("send_instruction", {"cid": cid, "content": content}))
 
 
-def _tool_close_conversation(cid):
-    return (yield ("close_conversation", {"cid": cid}))
+def _tool_close_conversation(uid):
+    return (yield ("close_conversation", {"uid": uid}))
 
 
 def _tool_create_cmd(system_ref, para_ref):

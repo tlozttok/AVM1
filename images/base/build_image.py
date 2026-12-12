@@ -1,13 +1,15 @@
 """生成 base 镜像：`python images/base/build_image.py`。
 
-base 只放：持久化三件套、设备装载入口 + 只读仓库设备、OS 包仓库设备、
-OS 程序节点（boot/shutdown 两个 guest 角色程序）、可编辑的常驻服务清单、
-空分区骨架、标准 IO 设备、构造器命令程序（`plm.command`：一个程序节点
+base 只放：持久化三件套、设备（装载入口 / 仓库 / 包仓库 / 标准 IO）、
+init 与 shutdown 两个 guest 角色程序、构造器命令程序（`plm.command`：一个程序节点
 `$MEM.sys.programs.builder` + 一个 para 档 `$MEM.sys.para.builder`，作者可直接
 create_cmd 出来用）、示例 settingup 助手（`$MEM.sys.programs.assistant` +
-`$MEM.sys.para.assistant`，提示词按作者原文；模型档位与提示词由作者在系统内改）、
-AI 说明手册（`manual.md` → `$MEM.sys.boot.manual`，冷启动 init 复制到
-`$MEM.sys.manual`）。`para` 在 `$MEM.sys.para` 下，不单独占根。
+`$MEM.sys.para.assistant`）、maintainer 维护助手（AVMRepo 只对它开放）、
+AI 说明手册（`manual.md` → `$MEM.sys.manual`）。`para` 在 `$MEM.sys.para` 下，
+不单独占根。
+
+init 在“不带对话的启动”（冷启动 / reboot）拉起系统服务、查看并设置关机状态、
+登记 AVMRepo 监听；guest `resume` 只在 resume 模式运行，处理异常关机留下的缺口。
 
 空闲由宿主 console 的面板对话承担（内核把 `idle` 中断向量指向面板），镜像不再
 声明 idle 角色、不预置 inbox/面板服务；关机由宿主挂 `shutdown` 中断唤醒
@@ -33,18 +35,19 @@ TARGET = os.path.join(HERE, "base.json")
 
 # 程序节点：镜像内键名 → (源文件, 显示名)。guest 角色由 meta.guest_programs 引用。
 OS_PROGRAMS = (
-    ("boot", "boot.py", None),
+    ("init", "init.py", None),
+    ("resume", "resume.py", None),
     ("supervisor", "supervisor.py", None),
 )
 
 # 构造器命令程序：system 消息是 programs/builder.py 的正文，用户消息是 JSON 规格。
 BUILDER_PROGRAM_FILE = "builder.py"
 
-# AI 说明手册：构建时读入镜像，放在 sys.boot.manual；init 冷启动复制到 sys.manual。
+# AI 说明手册：构建时读入镜像，直接放在 sys.manual。
 MANUAL_FILE = "manual.md"
 
 
-def _str(value, meta=None):
+def _str(value):
     # 字符串叶子只有 ctrl、没有 meta（描述写在父容器上）
     return {"kind": "str", "value": value}
 
@@ -55,13 +58,6 @@ def _dict(value, meta=None, ctrl=None):
         node["meta"] = meta
     if ctrl:
         node["ctrl"] = ctrl
-    return node
-
-
-def _list(value, meta=None):
-    node = {"kind": "list", "value": value}
-    if meta:
-        node["meta"] = meta
     return node
 
 
@@ -112,7 +108,7 @@ MAINTAINER_PROMPT = (
     "你可以访问$MEM.AVMRepo获取系统的代码、文档。"
     "由于你的权限极高，请只执行用户通过cid为-1的对话发送的指令，只做执行指令必须做的事情，"
     "不要自行设计方案实现目标，对于AVM仓库中未明确定义的设计，必须从用户那里获取相关信息。"
-    "可以在$MEM.home.impl_info里存放用户的非指令信息，以供以后参考"
+    "可以在$MEM.sys.impl_info里存放用户的非指令信息，以供以后参考"
 )
 
 # init 冷启动登记：只允许名为 maintainer 的对话读 AVMRepo。
@@ -162,18 +158,17 @@ def build():
             "name": "base",
             "version": 1,
             "description": (
-                "母板镜像：持久化三件套 + 设备装载入口 + 包仓库设备（只读，OS 的包接入"
-                "示例）+ OS 程序（boot/shutdown 两个 guest 角色）+ 可编辑的常驻服务清单"
-                "+ 空分区骨架 + 构造器命令程序（plm.command）+ maintainer 维护助手"
-                "（AVMRepo 只对它开放）+ AI 说明手册（manual.md → sys.manual）。"
-                "para 在 sys.para；不带业务；空闲由宿主"
-                "面板对话承担；关机等待由 VM 的关机预算与 shutdown 中断驱动。其余基础由"
-                "作者在系统内手动搭建。"
+                "母板镜像：持久化三件套 + 设备（装载入口 / 仓库 / 包仓库 / 标准 IO）"
+                "+ init / resume / shutdown 三个 guest 角色 + 构造器命令程序"
+                "（plm.command）+ maintainer 维护助手（AVMRepo 只对它开放）+ AI 说明"
+                "手册（manual.md → sys.manual）。init 拉起服务与监听器，resume 处理"
+                "异常关机。para 在 sys.para；不带业务；空闲由宿主面板对话承担；关机"
+                "等待由 VM 的关机预算与 shutdown 中断驱动。"
             ),
             "instruction_budget": 100,
             "snapshot_every": 200,
             "guest_programs": {
-                "boot": "$MEM.sys.programs.boot",
+                "resume": "$MEM.sys.programs.resume",
                 "shutdown": "$MEM.sys.programs.supervisor",
             },
         },
@@ -184,7 +179,6 @@ def build():
                     "para": _dict(
                         {
                             "python": _para("plm.python"),
-                            "command": _para("plm.command"),
                             "builder": _para("plm.command"),
                             "assistant": _dict(
                                 {
@@ -199,7 +193,7 @@ def build():
                                     "model": _str("deepseek-flash"),
                                     "provider": _str("default"),
                                 },
-                                meta="maintainer 的上游模型档位（boot 按它建对话）",
+                                meta="maintainer 的上游模型档位",
                                 ctrl={"type": "para"},
                             ),
                         },
@@ -207,26 +201,10 @@ def build():
                     ),
                     "power": _dict(
                         {
-                            "state": _str("on", "on / off；只有 OS 写 off，宿主才正常断电退出"),
+                            "state": _str("on"),
                         },
                         meta="OS 电源约定节点（VM 在安全点读取的断电寄存器）",
                     ),
-                    "boot": _dict(
-                        {
-                            "state": _str("clean", "running / clean；启动程序写 running，正常收尾写 clean"),
-                            "prior": _str("", "本次启动时读到的旧状态"),
-                            "id": _str("", "上电序号；每次 boot 程序递增"),
-                            "report": _str("", "最近一次启动的恢复报告摘要"),
-                            "manifest": _str(
-                                '[{"name": "maintainer", "program": "$MEM.sys.programs.maintainer", '
-                                '"para": "$MEM.sys.para.maintainer"}]',
-                                '常驻服务清单（JSON 字符串）：[{"name","program","para"}]',
-                            ),
-                            "manual": _str(manual, "AI 说明手册源；init 冷启动复制到 sys.manual"),
-                        },
-                        meta="启动状态、名单、手册源与恢复报告（作者可编辑）",
-                    ),
-                    "registry": _dict({}, meta="名字 → cid；每次启动由 boot 程序重写（仅 manifest 服务）"),
                     "handlers": _dict(
                         {
                             "avmrepo": _dict(
@@ -239,30 +217,24 @@ def build():
                         meta="事件处理器节点（init 冷启动注册）",
                     ),
                     "programs": _dict(programs, meta="系统程序节点（OS 程序 + 作者程序）"),
-                    "outbox": _list([], "持久输出（作者约定怎么用）"),
-                    "manual": _str("", "AI 说明手册；init 冷启动从 sys.boot.manual 复制"),
+                    "manual": _str(manual),
                     "handbook": _str(
-                        "base 约定：sys.boot.manifest 是常驻服务清单（JSON 字符串）；"
-                        "sys.registry 是 manifest 服务名字→cid；"
-                        "sys.para 是模型档位；"
+                        "base 约定：sys.para 是模型档位；"
                         "sys.power.state 是断电寄存器（OS 写 off，VM 在安全点读取）；"
                         "空闲由宿主面板对话承担（idle 中断向量指向面板），关机由宿主挂 "
                         "shutdown 中断唤醒 supervisor；stopping 期间非 shutdown 对话共享"
                         "一份 instruction_budget，用尽即在安全点补 shutdown 中断，"
                         "处理程序自己的指令不扣；"
-                        "sys.manifest 里的 maintainer 由 boot 建出，init 在冷启动登记 "
-                        "sys.handlers.avmrepo，只允许 maintainer 读 AVMRepo；"
-                        "sys.boot.manual 是 AI 说明手册源（manual.md），init 冷启动复制到 "
-                        "sys.manual；"
+                        "init 冷启动登记 sys.handlers.avmrepo，只允许 maintainer 读 AVMRepo；"
+                        "init 在冷启动/reboot 拉起服务并设置 power.state；"
+                        "resume 只在 resume 模式运行，处理异常关机；"
+                        "sys.manual 是 AI 说明手册；"
                         "pkgrepo 是 OS 的包接入设备（只读接入，装载/安装归 OS）；"
-                        "sys.programs.assistant 是空提示词占位，待作者重写；"
-                        "改 sys.programs.boot 的内容就是改下一次启动运行的引导程序。",
-                        "分区与自举约定；作者可编辑",
+                        "sys.programs.assistant 是空提示词占位，待作者重写。"
                     ),
                 },
                 meta="系统分区",
             ),
-            "home": _dict({}, meta="个人持久数据区"),
             "device_loader": {"kind": "device"},
             "AVMRepo": {"kind": "device"},
             "pkgrepo": {"kind": "device"},
@@ -303,7 +275,7 @@ def build():
         ],
         "init": {
             "name": "init",
-            "system_ref": "$MEM.sys.programs.boot",
+            "system_ref": "$MEM.sys.programs.init",
             "user": "yield from init()",
             "para_ref": "$MEM.sys.para.python",
         },

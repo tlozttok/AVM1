@@ -143,7 +143,7 @@ class TestSubLifecycle:
         core, parent, other, sub = _parent_with_sub()
         core._active_cid = sub.cid
         core._process_return_calls(
-            [{"cmd_type": "close_conversation", "call_id": "c4", "args": {"cid": parent.cid}}], sub)
+            [{"cmd_type": "close_conversation", "call_id": "c4", "args": {"uid": parent.uid}}], sub)
         resp = sub.user_batch.tool_responses[-1]
         assert resp.content.startswith("Illegal:")
         assert parent.cid in core._conv_by_cid, "父对话不能被亚对话关闭"
@@ -159,11 +159,11 @@ class TestSubLifecycle:
             [{"cmd_type": "create_sub", "call_id": "call_sub2",
               "args": {"system_ref": "$MEM.prog2", "user_ref": "$MEM.u", "para_ref": "$MEM.para2"}}], sub)
         sub2 = [c for c in core._conv_by_cid.values() if c.is_sub and c.parent is sub][0]
-        sub_cid, sub2_cid = sub.cid, sub2.cid
+        sub_cid, sub2_cid, sub_uid = sub.cid, sub2.cid, sub.uid
 
         core._active_cid = other.cid
         core._process_return_calls(
-            [{"cmd_type": "close_conversation", "call_id": "c5", "args": {"cid": sub_cid}}], other)
+            [{"cmd_type": "close_conversation", "call_id": "c5", "args": {"uid": sub_uid}}], other)
 
         assert sub_cid not in core._conv_by_cid
         assert sub2_cid not in core._conv_by_cid, "子亚对话应随父亚对话级联删除"

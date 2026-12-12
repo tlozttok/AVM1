@@ -254,15 +254,17 @@ class TestSubConversationLifecycle:
                    "args": {"system_ref": "$MEM.programs.main",
                             "para_ref": "$MEM.model_params"}}]),
             ("", [{"call_id": "c2", "cmd_type": "close_conversation",
-                   "args": {"cid": 1}}]),
+                   "args": {"uid": "u1-2"}}]),
             ("done", []),
         ]
         image = write_image(tmp_path)
         mine = _run(image, responses)
-        assert mine._conv_by_cid[1].cid in mine._finished
+        assert mine.get_conversation(1) is None
+        assert 1 in mine._finished
         replayed, applied = _replay(image)
         assert applied == 3
         assert 1 in replayed._finished
+        assert replayed.get_conversation(1) is None
         assert_same_state(mine, replayed)
 
 
@@ -452,7 +454,7 @@ class TestRecordShape:
             "activation_instructions", "next_cid",
         }
         for record in records:
-            assert record["v"] == 4
+            assert record["v"] == 5
             for legacy in ("history", "call", "batch", "scheduler", "effects"):
                 assert legacy not in record
             assert isinstance(record["changes"], list)
@@ -487,7 +489,7 @@ class TestDeviceMountReplay:
         core = load_core(image)
         core.start("sys", "user", para_ref="$MEM.model_params")
         record = {
-            "v": 4, "generation": 1, "seq": 1, "cid": 0,
+            "v": 5, "generation": 1, "seq": 1, "cid": 0,
             "changes": [{"kind": "effect", "effect": {
                 "kind": "device_mount", "mount": "echo",
                 "spec": {"path": "echo.py", "class": "EchoDevice", "args": {}},

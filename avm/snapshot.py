@@ -35,7 +35,7 @@ from .memory import Memory
 from .types import MetaDict
 
 SNAPSHOT_FORMAT = "avm.snapshot"
-SNAPSHOT_VERSION = 3
+SNAPSHOT_VERSION = 4
 
 
 class SnapshotError(ValueError):
@@ -74,6 +74,7 @@ def snapshot(core) -> dict:
         "note": "重启快照（加速缓存）；memory 段与 persist_to 同格式",
         "scheduler": scheduler,
         "next_cid": core.next_cid,
+        "next_uid": core.next_uid,
         "memory": core.mem.to_image_dict(),
         "security": {
             "roots": {name: list(target) for name, target in core.root_registry.items()},
@@ -395,3 +396,6 @@ def _restore_security_and_pointer(core, doc: dict) -> None:
     if not isinstance(next_cid, int):
         next_cid = (max(core.conversations) + 1) if core.conversations else 0
     core.restore_next_cid(next_cid)
+    next_uid = doc.get("next_uid")
+    if isinstance(next_uid, int) and next_uid >= 1:
+        core.restore_next_uid(next_uid)

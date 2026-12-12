@@ -35,6 +35,8 @@ AVM1是一个旨在构建以LLM对话为核心的通用计算模型架构的项�
 ---
 ## 设计思路
 
+本节是设计判断的摘要，不是 wiki 正文。术语以 [CONTEXT.md](CONTEXT.md) 为准；机制细节见 [docs/runtime.md](docs/runtime.md)；哲学论证见 [docs/philosophy.md](docs/philosophy.md)；写程序见 [docs/programming-guide.md](docs/programming-guide.md)；权限见 [docs/capabilities.md](docs/capabilities.md)；镜像格式见 [docs/system-image.md](docs/system-image.md)。
+
 ### 核心命题：控制论与管理学取代软件工程
 
 AVM 的根本洞见不是"把控制流从 Python 移到提示词"——那是表象。本质是：**在 AVM 中，控制论和管理学代替了软件工程，成为构建系统的元学科。**
@@ -48,29 +50,41 @@ AVM 的根本洞见不是"把控制流从 Python 移到提示词"——那是表
 
 AVM 运行时不管"你是谁"——LLM 可以发指令，Python 也可以发指令，双方是对等的执行单元。统一性来自**协议**（内存地址空间 + 指令集 + 设备总线），不来自 AI。这与"Python 调 LLM"的框架范式根本不同。
 
-### 对话调用分类法：主对话-子对话 / 亚对话 / 已存在对话
+### 对话调用分类法：子对话 / 亚对话 / 投递 / 关闭
 
 对话间的调用关系有两个关键维度：
 
 | 维度 | 选项 | 对应指令 |
 |------|------|---------|
 | 目标是否已存在？ | 否（新建对话） | `create_cmd` / `create_sub` |
-| 目标是否已存在？ | 是（已有 cid） | `send_instruction` |
+| 目标是否已存在？ | 是（已有 cid） | `send_instruction` / `close_conversation` |
 | 调用者是否等待结果？ | 是（紧耦合） | `create_sub` |
 | 调用者是否等待结果？ | 否（投递后继续） | `create_cmd` / `send_instruction` |
 | 是否需要等待异步事实 | 是 | `listen_event` + Python 处理器 + `notify` |
 
 具体分类：
 
-- **子对话**（`create_cmd`）：类似 Linux 父子进程。父创建子后**继续执行（不休眠）**，子对话创建后休眠、等待 `send_instruction`；子对话**只对 AVM 整体记忆的目的负责，不对父对话负责**。父的角色应退化为"按图索骥的入口点"——分发信息、启动流程，而非创造和生成。
+- **子对话**（`create_cmd`）：类似 Linux 父子进程，父子松耦合。父创建子后**继续执行（不休眠）**，子对话创建后休眠、等待 `send_instruction`；子对话**只对 AVM 整体内存的目的负责，不对父对话负责**，交互结束（只输出内容、无工具调用）不会唤醒父。创建关系不构成默认返回通道：投递只确认送达，要结果就得在内容里说明回投，或注册事件监听。子对话结束时的纯文本没有落点，要留痕由程序自己 `memory_write`。
 
-- **亚对话**（`create_sub`）：这才是常见的 sub-agent 模式。父创建亚对话后休眠，亚对话立刻激活执行，执行完毕输出写入父的 user_batch，父恢复。亚对话**被父对话决定和控制**，属于父子紧耦合。
+- **亚对话**（`create_sub`）：父子紧耦合。父创建亚对话后休眠，亚对话立刻执行，完成写回父的输入批次并唤醒父；同一轮可声明多个，父等全部返回才恢复，父子之间不插入其他对话。亚对话**被父对话决定和控制**：父是 AI 时，亚对话在功能上不可信（父可注入提示词，导致过度附合或过度批判），只能用于为父节省 token；父是确定性工作流（Python 程序）、亚对话用完即抛时，才可以正常执行任务。亚对话**用完即删**（完成或关闭后个体立即移除，子亚对话级联删除），不能向主对话（含祖先）投递或关闭主对话。
 
-- **简单投递**（`send_instruction`）：向已有 cid 投递消息，内容原样进入目标 user_batch 并唤醒目标；调用者继续执行，不自动等待返回。支持多播，单个目标被事件拦截/处理失败不阻断其他目标；不允许自我投递。
+- **简单投递**（`send_instruction`）：向已有 cid 投递消息，内容原样进入目标输入批次并唤醒目标；调用者继续执行，不自动等待返回。多播在投递前整体校验所有目标的存在性与开启状态，单个目标被事件拦截/处理失败不阻断其他目标；禁止自我投递。
 
-- **事件监听**（`listen_event`）：注册/修改/取消事件监听。处理器是 `ctrl.type="handler"` 节点中的普通 Python 代码；10 条指令都有 before 请求事件，监听器按 priority 排序、返回 allow/replace 做首个决定并短路；载荷分 normal/kernel 两级（kernel 级由内核态对话注册，含目标完整数据与来源上下文）；处理器可返回 `notify` 让 Core 内部投递并唤醒目标。禁止自我投递。
+- **关闭**（`close_conversation`）：内核级关闭（个体结束），参数是历史 UID 而不是 cid；可由自身或他人调用，不需要被关闭对话的回应；关闭后 cid 释放、事件监听撤销，未执行的输入批次一并丢弃。
+
+- **事件等待**（`listen_event`）：注册/修改/取消事件监听，是对话等待异步事实的通道；细节见下节。
 
 核心原则不变：主对话"长就是好"的偏见会通过控制子对话而放大，必须通过提示词限制主对话的地位。亚对话反而需要主对话更主动的控制。
+
+### 事件是中断通知，中断是控制权夺取
+
+AVM 的事件以硬件中断为原型，只保留"中断通知"这一半，不承担事件溯源：事件瞬时、不落盘、不重放。
+
+- **事件**：每个工具调用对应一个瞬时事件。10 条指令都有 before 请求事件（source 含 `initiator_cid`），成功后各产生一条 after 事实事件（payload 含 `actor_cid`）。监听器是 `ctrl.type="handler"` 节点：`content` 是处理器代码，`condition` 数据叶子声明条件（事件/相位/目标/来源）；事件触发时按 `priority` 降序、同优先级按注册顺序以 waterfall 管道处理，首个 `allow`/`replace` 短路。载荷分 normal/kernel 两级：normal 给来源对话快照与目标的类型/描述/ctrl/祖先链，kernel 级（只有内核态对话可注册）追加目标完整数据与来源上下文。处理器可返回 `notify` 让 Core 内部投递并唤醒目标；禁止自我投递。事件匹配与所有权判定用 canonical 目标（跟随链接与别名），处理器看到的目标仍是请求别名。Core 不做节点所有权判定：监听注册的授权由软件层 Guard 监听器在 `listen_event` 的 before 事件上按解析后的条件裁决（没有装 Guard 时注册不受限）。
+
+- **中断**：外部发起的控制权转移请求。事件通知"发生了什么"，中断夺取"下一个执行谁"：外部线程挂起中断，Core 在安全点（一轮推理含该轮全部指令执行完之后，与预算中断同一边界）派发，把执行权交给向量指向的对话，被打断的活跃对话插回就绪队列**队首**。当前向量名：面板的 `operator`、guest 角色 `resume` / `idle` / `shutdown`。没有注册向量、目标不存在或已关闭则丢弃（原因记 stderr）；同类型已有未派发的挂起中断时去重。
+
+- **v1 边界**：事件条件（ECA 的 C）、事件持久化/重放、事件总线、定时器仍未实现；中断优先级、屏蔽位，以及它与其他中断源（预算中断、事件 notify）的关系未实现。
 
 ### 每个对话只做一件小事：上下文污染与自大偏见
 
@@ -88,13 +102,23 @@ AI 自己生成处理流程（子对话提示词）不是作者初衷——人�
 
 AI 阅读包含 AI 生成文本的文档时，会抛弃人类写的内容，不断复述和解释 AI 的文字。对策是"随机集成增强"：打乱提示词顺序、减少句子、使用不同上下文、将输出分割成独立部分分发到不同对话——利用多样性对抗概率模型的吸引子效应。
 
-### 架构方向：进程树、异步调度、事件驱动
+### 当前架构：三态调度、10 条指令、能力模型、持久运行
 
-- **上下文管理**：从栈模型迁移到树模型，参考 Linux 进程树。父子对话隔离，父只看子结论。
-- **调度状态机**：Active → Dormant（触发子对话）、Dormant → Active（回调/被调用）、Active → Ready（任务完成）、Ready → Active（轮询）、Ready → 终止/归档
-- **优先级**：主对话 > 子对话调用队列 > 回调队列
-- **未来方向**：回调函数、钩子对话、乱序执行、流水线、并发。这些都是 OS 概念在 AI 运行时的映射。
-- **文件安全**：AI 可以为自己的文件设定密码、阻止其他 AI 访问、在其他 AI 访问时获得回调通知
+- **上下文隔离**：父子对话各有独立的消息上下文，父只看子结论；上下文是进程树，不是栈，深度增加不增加回溯成本。
+
+- **调度**：对话只有活跃、休眠、就绪三种调度状态；finished 是概念态（被 `close_conversation` 关闭的记录），不在 Core 的调度状态机里。同一时刻只有一个活跃对话。就绪队列基本是 FIFO：`send_instruction` 唤醒、事件 `notify` 唤醒都排到队尾；例外是 `create_sub`（亚对话前插、立即执行）、亚对话结束唤醒父（插队首）与中断抢占（被打断者插回队首）。等待亚对话返回的父对话不参与调度。每轮有指令预算（默认 50，镜像 `meta.instruction_budget` 可配），用尽即在安全点中断、排到队尾；同一调用链共享预算，`create_cmd` 子对话独立。
+
+- **指令集固定 10 条**：`memory_read` / `memory_write` / `memory_make` / `memory_delete` / `edit_metadata` / `create_cmd` / `create_sub` / `send_instruction` / `close_conversation` / `listen_event`。加能力 = 开进程，不 = 加指令。工具集按 `caps.tools` 裁剪，模型看到的 schema、PLM 注入与 Core 实际接受三处一致。
+
+- **内存与地址空间**：全局键值树，节点是 MetaDict / MetaList / StrNode / LinkNode，设备挂在路径上。`meta` 是给 LLM 的描述，`ctrl` 是给 Core 的控制数据。根表把根名映射到 `$MEM` 子树；链接是 capability 边界的实现（只由内核侧创建），对话看不到真实路径，也没有遍历根目录的操作。
+
+- **能力（caps）**：模式（内核态/用户态）、组、根表、工具集、模块导入白名单。创建子对话时按程序节点 `value.caps` 计算，不可提权：用户态只能建用户态，工具集与导入白名单只能收窄。根注册表由镜像 `security.roots` 声明，运行期可经控制面动态授予根。
+
+- **持久运行**：回合日志（journal）是权威存储，重启快照（snapshot）是缓存；`boot` 模式为 `auto` / `resume` / `reboot` / `reset`（默认 `auto`：快照可读则 resume，否则 reset）。Python 程序的跨轮状态必须落在 `$MEM`，PLM 命名空间不序列化。
+
+- **系统镜像与宿主**：一个 JSON 加若干设备 Python 文件就是一个系统镜像（母板：`images/base/base.json`）。`main.py` 是终端宿主（调试用）；`avm.console` 是 HTTP 控制台 + web 面板，`cid=-1` 是操作员对话。LLM 供应方配置在宿主侧 `llm_providers.json`（`--llm-config` / `AVM_LLM_CONFIG`），不进镜像、不进 `$MEM`。
+
+- **未实现**：节点级内存访问权限（密码、访问回调）、整棵子树删除、事件条件与持久化、中断优先级、并发/乱序执行。未来方向（编译器、顺序 ISA / 乱序微架构）见 [docs/philosophy.md](docs/philosophy.md)。
 
 ### 底层学科基础：操作系统 > 控制论 > 管理学 > 软件工程
 
@@ -114,20 +138,44 @@ AI 阅读包含 AI 生成文本的文档时，会抛弃人类写的内容，不�
 ### 依赖
 
 ```bash
-pip install openai python-dotenv pytest
+python -m pip install openai python-dotenv pytest httpx
 ```
 
-需要 `.env` 文件设置 `OPENAI_API_KEY`。
+`.env` 至少提供一个供应方的 API key：变量名由 `llm_providers.json` 的 `api_key_env` 决定（示例见 `llm_providers.example.json`）；没有供应方配置时走旧的单 provider `"default"`，读 `OPENAI_API_KEY`。
+
+### LLM 供应方配置（可选）
+
+`llm_providers.json` 是宿主事实：只定义 provider（端点、凭据环境变量、可选静态模型清单），不进镜像、不进 `$MEM`、不写 journal/snapshot。路径优先级：`--llm-config PATH` > `AVM_LLM_CONFIG` > 当前目录 `llm_providers.json` > 无配置。
 
 ### 运行
 
 ```bash
-python main.py                       # 启动入口
-python -m avm.image <image.json>     # 加载并运行系统镜像
+# 终端宿主（调试镜像；镜像声明了 guest_programs 但没有 idle 处理程序时空闲会 KernelPanic）
+python main.py <image.json> [--mode auto|resume|reboot|reset] [--frames] [--transcript api.txt]
+
+# 控制台宿主（长期运行镜像；浏览器打开 http://127.0.0.1:8700，token 打印在终端）
+cd web && npm install && npm run build   # 首次构建面板；改前端后重新构建
+cd ..
+python scripts/run_console.py images/base/base.json
+
+# 等价入口（不清洗 NO_PROXY；直接进 avm.console）
+python -m avm.console images/base/base.json
+
+# 只装载并运行镜像（终端启动器，不合并 debug.json）
+python -m avm.image <image.json>
 ```
+
+母板镜像是 `images/base/base.json`（说明见 `images/base/README.md`），它声明了 guest 程序，应该用控制台宿主运行；终端宿主不注册 idle 中断向量，空闲时会按 guest 活体错误触发 `KernelPanic`。重新生成母板镜像：`python images/base/build_image.py`。
 
 ### 测试
 
 ```bash
-pytest tests/                        # 全部（MockLMU，不调真实 API）
+python -m pytest tests/ -q      # 全部用例走 MockLMU，不调真实 API，不需要 key
+```
+
+CI 覆盖 ubuntu / windows × Python 3.12 / 3.13 四个组合。面板另有：
+
+```bash
+cd web && npm run test:unit     # 纯逻辑用例
+cd web && npm run e2e           # 浏览器端到端（脚本化 MockLMU）
 ```

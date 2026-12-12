@@ -31,7 +31,7 @@ IMAGE_VERSION = 1
 KINDS = ("str", "dict", "list", "device", "link")
 # 镜像 meta.guest_programs 允许的角色：内核按这个固定顺序在冷启动时创建对话。
 # 宿主用中断唤醒这些对话（向量名 = 角色名），不代替它们直接 send_instruction。
-GUEST_ROLES = ("boot", "idle", "shutdown")
+GUEST_ROLES = ("resume", "idle", "shutdown")
 
 
 def _parse_node(value, path, markers):
@@ -572,7 +572,7 @@ def start_guest_programs(core: Core, decl: Optional[dict] = None) -> dict:
     """冷启动：按 meta.guest_programs 为每个角色创建内核态对话并注册中断向量。
 
     - 按 GUEST_ROLES 的固定顺序创建（cid 按创建顺序分配）；
-    - `boot` 立刻进就绪队列并预置入口正文（上电后运行一次）；
+    - `resume` 立刻进就绪队列并预置入口正文（resume 后运行一次）；
       `idle`/`shutdown` 进休眠队列，只由宿主中断唤醒；
     - 对话 attrs["guest_role"] 记录角色，resume 靠它找回（镜像层权限策略不写内存树）。
     返回角色 → {"cid", "entry", "kind"}，同时写入 `core.guest_roles`。
@@ -595,9 +595,9 @@ def start_guest_programs(core: Core, decl: Optional[dict] = None) -> dict:
         conv.is_root = True
         conv.attrs["guest_role"] = role
         entry = _guest_entry(role, node_type)
-        if role == "boot":
-            conv.append_user_message(entry)
-            core.wake(conv.cid)  # boot 角色开局即排入就绪
+        if role == "resume":
+            # resume 只在 resume 模式下由宿主中断唤醒；冷启动/reboot 不主动运行。
+            core.sleep(conv.cid)
         else:
             core.sleep(conv.cid)
         core.interrupts.register(role, conv.cid)
