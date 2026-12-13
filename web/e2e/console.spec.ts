@@ -10,6 +10,7 @@ const CONSOLE_URL = process.env.AVM_CONSOLE_URL ?? 'http://127.0.0.1:8791'
 
 interface ConversationRow {
   cid: number
+  uid: string
   name: string | null
   identity: string
 }
@@ -241,7 +242,7 @@ test('状态语义：空闲时暂停不可用；运行中暂停 → 操作员接
   await expect(page.getByTestId('topbar-status')).toContainText(/运行中|空闲/)
 
   await page.request.post('/api/action', {
-    data: { tool: 'close_conversation', arguments: { cid: worker!.cid } },
+    data: { tool: 'close_conversation', arguments: { uid: worker!.uid } },
   })
   await page.request.post('/api/resume', { data: {} })
   await expect(page.getByTestId('topbar-status')).toContainText('空闲（等待操作员）')

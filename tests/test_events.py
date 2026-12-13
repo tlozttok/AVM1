@@ -1360,8 +1360,10 @@ class TestEventContractFixes20261024:
         assert f"listener_id={lid}" in text and "error_count=1" in text and "boom" in text
         assert "last_error" in core.unwrap(f"$MEM.listeners.{lid}")
 
-    def test_frame_detail_includes_event_summaries(self):
-        """B1：frames.<seq> 能看到本帧事件与 handler_errors。"""
+    def test_last_turn_events_include_handler_errors(self):
+        """last_turn.events 能看到本回合事件与 handler_errors。"""
+        from avm.core import _summarize_turn_events
+
         core = Core()
         root = _new_root(core)
         core.mem.make("$MEM", "box", "dict")
@@ -1369,9 +1371,8 @@ class TestEventContractFixes20261024:
         core.mem["h"] = _python_node("def handle(e):\n    raise RuntimeError('frame-boom')")
         core.events.register(0, "memory_write", "$MEM.box.x", "$MEM.h", phase="after")
         MemoryWriteInstruction("w", 0, {"ref": "$MEM.box.x", "content": "z"}).execute(core, root)
-        core.monitor.record(core, last_call={"events": list(core._turn_events)})
-        seq = core.monitor.frames()[-1].seq
-        detail = core.unwrap(f"$MEM.monitor.frames.{seq}")
+        root.last_turn_events = _summarize_turn_events(core._turn_events)
+        detail = core.unwrap("$MEM.conversations.0.last_turn.events")
         assert "handler_errors" in detail and "frame-boom" in detail
 
     def test_non_owner_modify_and_cancel_are_rejected(self):

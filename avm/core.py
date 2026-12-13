@@ -97,6 +97,25 @@ _OPERATOR_SYSTEM_PROMPT = (
 MODEL_CATALOG_KEY = "model_catalog"
 _CATALOG_META = "模型目录：可用的 LLM 模型与本地 PLM；两侧都写明各自接受的参数（基本数据一次读 summary 节点）"
 
+# 最近一次已提交回合的事件摘要：只保留条数与字段长度的截图，运行期缓存，不落盘。
+_LAST_TURN_EVENT_LIMIT = 50
+_LAST_TURN_FIELD_LIMIT = 200
+
+
+def _summarize_turn_events(events) -> List[dict]:
+    """把本轮事件摘要裁到设备可读的大小；调用方保证 events 是 _turn_events。"""
+    out = []
+    for event in list(events)[-_LAST_TURN_EVENT_LIMIT:]:
+        item = dict(event)
+        target = item.get("target")
+        if isinstance(target, str) and len(target) > _LAST_TURN_FIELD_LIMIT:
+            item["target"] = target[:_LAST_TURN_FIELD_LIMIT] + "..."
+        source = item.get("source")
+        if isinstance(source, str) and len(source) > _LAST_TURN_FIELD_LIMIT:
+            item["source"] = source[:_LAST_TURN_FIELD_LIMIT] + "..."
+        out.append(item)
+    return out
+
 
 def _publish_memory_after(
     core: 'Core',
@@ -1733,6 +1752,7 @@ class Core:
             else:
                 self.monitor.record(self, last_call=self._last_call_for(executor))
                 self._commit_journal_record(conv, history_delta)
+                conv.last_turn_events = _summarize_turn_events(self._turn_events)
                 self._maybe_periodic_snapshot()
                 return
 

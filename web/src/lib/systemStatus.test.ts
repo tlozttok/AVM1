@@ -28,6 +28,7 @@ function state(overrides: Partial<State> = {}): State {
 function conv(cid: number, name: string): ConversationBrief {
   return {
     cid,
+    uid: `u1-${cid}`,
     identity: name,
     name,
     status: 'dormant',

@@ -602,6 +602,9 @@ class Conversation:
     # 由 Core 维护，$MEM.conversations.<cid>.context 从这里生成；成功后清空。
     last_api_error: Optional[dict] = None
     api_error_streak: int = 0
+    # 最近一次已提交回合的事件摘要（运行期缓存，不进检查点/快照/日志）。
+    # 由 Core.advance_conversation 在提交后写入；$MEM.conversations.<cid>.last_turn.events 读它。
+    last_turn_events: List[dict] = None
 
     def __init__(self, messages: List[Message] = None, cid: int = 0, is_sub:bool=False, parent: Optional['Conversation'] = None, is_root: bool = False, metadata: Dict[str, str] = None, name: Optional[str] = None, caps: Optional['Capability'] = None, attrs: Dict[str, str] = None, uid: Optional[str] = None):
         self.messages = messages or []
@@ -617,6 +620,7 @@ class Conversation:
         self.attrs = dict(attrs or {})
         self.last_api_error = None
         self.api_error_streak = 0
+        self.last_turn_events = []
         self.validate(require_last_assistant=False)
 
     @property

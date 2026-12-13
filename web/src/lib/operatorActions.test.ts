@@ -35,7 +35,7 @@ describe('operatorActions', () => {
   })
 
   it('对话与监听动作', () => {
-    expect(closeConversation(7).arguments).toEqual({ cid: 7 })
+    expect(closeConversation('u1-7').arguments).toEqual({ uid: 'u1-7' })
     expect(createCmd('$MEM.p', '$MEM.para').arguments).toEqual({
       system_ref: '$MEM.p', para_ref: '$MEM.para',
     })

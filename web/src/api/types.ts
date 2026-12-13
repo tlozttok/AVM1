@@ -17,6 +17,7 @@ export interface Schedule {
 
 export interface ConversationBrief {
   cid: number
+  uid: string
   identity: string
   name: string | null
   status: ConvStatus

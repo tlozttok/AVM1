@@ -110,11 +110,20 @@ export default function CommandDeck({
     if (closeId === null) return
     const trace = traces[closeId]
     if (!trace) return
-    if (trace.phase === 'responded' || trace.phase === 'no_response') {
+    if (trace.phase === 'responded') {
       setCloseId(null)
       setConfirmClose(false)
       onRefreshState()
-      onClosed(cid)
+      if ((trace.content ?? '').includes('已关闭')) {
+        onClosed(cid)
+      } else {
+        setError(trace.content ?? '关闭失败')
+      }
+    } else if (trace.phase === 'no_response') {
+      setCloseId(null)
+      setConfirmClose(false)
+      setNote('已提交：Core 没有回工具响应（未知工具或缺响应）')
+      onRefreshState()
     }
   }, [closeId, traces, onRefreshState, onClosed, cid])
 
@@ -139,10 +148,15 @@ export default function CommandDeck({
   }
 
   const close = async () => {
+    if (!conv?.uid) {
+      setError('对话没有 UID，无法关闭')
+      return
+    }
     setBusy(true)
     setError(null)
+    setNote(null)
     try {
-      const receipt = await submit(closeConversation(cid))
+      const receipt = await submit(closeConversation(conv.uid))
       setCloseId(receipt.id)
     } catch (err) {
       setError(describeError(err))
@@ -167,8 +181,17 @@ export default function CommandDeck({
         <span className="workbench-note">操作员以 <code>cid -1</code> 身份发 <code>send_instruction</code></span>
         {confirmClose ? (
           <span className="workbench-confirm">
-            <span>关闭 cid {cid}？关闭后不可再调度。</span>
-            <button type="button" className="danger" data-testid="command-close-confirm" onClick={() => void close()} disabled={busy}>
+            <span>
+              关闭 {conv?.name ?? conv?.identity ?? `cid ${cid}`}（uid {conv?.uid ?? '—'}）？
+              关闭后不可再调度。
+            </span>
+            <button
+              type="button"
+              className="danger"
+              data-testid="command-close-confirm"
+              onClick={() => void close()}
+              disabled={busy || !conv?.uid}
+            >
               确认关闭
             </button>
             <button type="button" className="link" onClick={() => setConfirmClose(false)}>取消</button>
@@ -177,7 +200,7 @@ export default function CommandDeck({
           <button
             type="button"
             data-testid="command-close"
-            disabled={busy || !status.canOperate || finished}
+            disabled={busy || !status.canOperate || finished || !conv?.uid}
             onClick={() => setConfirmClose(true)}
           >
             关闭对话

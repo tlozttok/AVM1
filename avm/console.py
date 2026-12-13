@@ -450,6 +450,7 @@ class ConsoleView:
             status = "unknown"
         return {
             "cid": cid,
+            "uid": conv.uid or "",
             "identity": conv.identity,
             "name": conv.name,
             "status": status,

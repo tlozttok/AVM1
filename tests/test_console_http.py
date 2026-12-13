@@ -146,12 +146,14 @@ class TestReadEndpoints:
         assert state["mask"] == {"memory": [], "devices": []}
         assert [c["cid"] for c in state["conversations"]] == [console.panel.cid]
         assert state["conversations"][0]["status"] == "dormant"
+        assert state["conversations"][0]["uid"] == console.panel.uid
 
     def test_conversation_detail(self, env):
         core, console, base, _ = env
         code, conv = request(base, "GET", f"/api/conversations/{console.panel.cid}")
         assert code == 200
         assert conv["is_python"] is True
+        assert conv["uid"] == console.panel.uid
         assert conv["history"][0]["role"] == "system"
         assert "user_batch" in conv
 

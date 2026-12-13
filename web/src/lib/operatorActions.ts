@@ -22,8 +22,8 @@ export function sendInstruction(cid: number, content: string): OperatorAction {
   return action('send_instruction', { cid, content })
 }
 
-export function closeConversation(cid: number): OperatorAction {
-  return action('close_conversation', { cid })
+export function closeConversation(uid: string): OperatorAction {
+  return action('close_conversation', { uid })
 }
 
 export function memoryWrite(ref: string, content: string): OperatorAction {

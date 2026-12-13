@@ -76,7 +76,7 @@ class ConversationsDevice(MemoryDevice):
     """$MEM.conversations：读对话列表/详情；写 groups/roots/meta（批次三控制面）。"""
 
     WRITABLE_FIELDS = ("groups", "roots", "meta")
-    READABLE_FIELDS = ("uid", "groups", "roots", "meta", "mode", "tools", "context", "messages")
+    READABLE_FIELDS = ("uid", "groups", "roots", "meta", "mode", "tools", "context", "messages", "batch", "last_turn")
 
     def __init__(self, core):
         self._core = core
@@ -94,7 +94,8 @@ class ConversationsDevice(MemoryDevice):
         lines = [
             "对话列表（按状态分组；cid 空洞表示已关闭或已回收的个体，不保留记录）：",
             "字段：identity=名字（没有 name 时为父身份#cid）、para=参数档、python=是否 PLM "
-            "程序、mode=kernel/user、groups=组标签；隐藏的宿主对话不在列表里。",
+            "程序、mode=kernel/user、groups=组标签；隐藏的宿主对话不在列表里。"
+            "单对话可读 .context / .messages / .batch / .last_turn.events。",
         ]
         for state in ("active", "ready", "dormant", "finished"):
             entries = groups.get(state)
@@ -165,6 +166,13 @@ class ConversationsDevice(MemoryDevice):
             return self._read_context_json(conv)
         if field == "messages":
             return self._read_messages_json(conv)
+        if field == "batch":
+            return self._read_batch_json(conv)
+        if field == "last_turn":
+            return json.dumps(
+                {"events": list(getattr(conv, "last_turn_events", []))},
+                ensure_ascii=False,
+            )
         raise VMMemoryError(
             f"$MEM.conversations.<cid> 字段只支持 {list(self.READABLE_FIELDS)}，得到 {field!r}"
         )
@@ -204,6 +212,16 @@ class ConversationsDevice(MemoryDevice):
             [message_to_api_dict(m) for m in conv.messages],
             ensure_ascii=False,
         )
+
+    def _read_batch_json(self, conv) -> str:
+        """未消费批次全文（只读）：投递内容 + 工具响应；不截断。"""
+        return json.dumps({
+            "user_contents": list(conv.user_batch.user_contents),
+            "tool_responses": [
+                {"content": r.content, "tool_call_id": r.tool_call_id}
+                for r in conv.user_batch.tool_responses
+            ],
+        }, ensure_ascii=False)
 
     def _read_meta_key(self, cid: int, key: str) -> str:
         conv = self._conv_read(cid)
@@ -299,9 +317,14 @@ class ConversationsDevice(MemoryDevice):
             return self._read_field(cid, path[1])
         if len(path) == 3 and path[1] == "meta":
             return self._read_meta_key(cid, path[2])
+        if len(path) == 3 and path[1] == "last_turn" and path[2] == "events":
+            return json.dumps(
+                list(getattr(self._conv_read(cid), "last_turn_events", [])),
+                ensure_ascii=False,
+            )
         raise VMMemoryError(
-            "$MEM.conversations 支持 <cid>、<cid>.groups/roots/meta/mode/tools/context、"
-            "<cid>.meta.<key>"
+            "$MEM.conversations 支持 <cid>、<cid>.groups/roots/meta/mode/tools/context/"
+            "batch、<cid>.meta.<key>、<cid>.last_turn.events"
         )
 
     def authorize_listener(self, event_type, remainder, owner_cid):
@@ -336,8 +359,10 @@ class SchedulerDevice(MemoryDevice):
     def to_llm_string(self):
         return (
             f"active={self._visible(self._core.active_conversation_id())}\n"
-            f"ready={self._visible_list(self._core.ready_ids())}\n"
-            f"dormant={self._visible_list(self._core.dormant_ids())}\n"
+            f"ready={sorted(self._visible_list(self._core.ready_ids()))} "
+            f"(集合，顺序无意义)\n"
+            f"dormant={sorted(self._visible_list(self._core.dormant_ids()))} "
+            f"(集合，顺序无意义)\n"
             f"instruction_budget={self._core.instruction_budget} "
             f"(当前链计数={self._core.activation_instructions})\n"
             f"shutdown_budget={self._core.shutdown_budget} "
@@ -349,8 +374,8 @@ class SchedulerDevice(MemoryDevice):
             raise VMMemoryError("$MEM.scheduler 支持 active/ready/dormant/budget/shutdown_budget")
         return {
             "active": self._visible(self._core.active_conversation_id()),
-            "ready": self._visible_list(self._core.ready_ids()),
-            "dormant": self._visible_list(self._core.dormant_ids()),
+            "ready": sorted(self._visible_list(self._core.ready_ids())),
+            "dormant": sorted(self._visible_list(self._core.dormant_ids())),
             "budget": f"{self._core.activation_instructions}/{self._core.instruction_budget}",
             "shutdown_budget": self._core.shutdown_budget,
         }[path[0]]
