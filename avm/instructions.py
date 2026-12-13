@@ -4,8 +4,10 @@
 （LLM/PLM）与 Core 共用这里的工具定义，但不反向依赖 Core。
 """
 
+import copy
 import json
 import sys
+from pathlib import Path
 from typing import Dict, Optional, Type
 
 from .capabilities import MODE_KERNEL
@@ -1248,9 +1250,49 @@ def _instruction_registry() -> Dict[str, Type[Instruction]]:
     }
 
 
+# 内核层的工具描述配置：只覆盖 function.description，不碰 name/parameters。
+# 代码里的 tool_def 保留结构与默认文本；配置文件存在时按工具名覆盖描述。
+_TOOL_SCHEMA_PATH = Path(__file__).with_name("tool_schema.json")
+
+
+def _load_tool_descriptions(path=None) -> Dict[str, str]:
+    """读内核工具描述配置；文件不存在时返回空表（用代码默认文本）。
+
+    配置是 JSON 对象：工具名 → 描述字符串。未知工具名、非字符串、空串都拒绝。
+    """
+    target = Path(path) if path is not None else _TOOL_SCHEMA_PATH
+    if not target.is_file():
+        return {}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"工具描述配置读取失败 {target}: {e}") from e
+    if not isinstance(data, dict):
+        raise ValueError(f"工具描述配置必须是 JSON 对象：{target}")
+    known = set(_instruction_registry())
+    for name, text in data.items():
+        if name not in known:
+            raise ValueError(f"工具描述配置里有未知工具名 {name!r}：{target}")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"工具 {name!r} 的描述必须是非空字符串：{target}")
+    return data
+
+
+_TOOL_DESCRIPTIONS = _load_tool_descriptions()
+
+
+def _tool_def_for(cls) -> dict:
+    """复制一份工具定义，按配置覆盖描述；绝不改类属性。"""
+    tool = copy.deepcopy(cls.tool_def)
+    text = _TOOL_DESCRIPTIONS.get(cls.tool_name)
+    if text:
+        tool.setdefault("function", {})["description"] = text
+    return tool
+
+
 def _build_tools(conv: Optional[Conversation] = None) -> list:
     """全部工具定义；给了对话时只返回该对话工具集里的工具（宿主/控制台传 None 拿全量）。"""
-    tools = [cls.tool_def for cls in _instruction_registry().values()]
+    tools = [_tool_def_for(cls) for cls in _instruction_registry().values()]
     if conv is None:
         return tools
     return [t for t in tools if conv.caps.tool_allowed((t.get("function") or {}).get("name"))]
