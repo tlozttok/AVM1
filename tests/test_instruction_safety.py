@@ -608,16 +608,10 @@ class TestPanelConversationHidden:
         with pytest.raises(VMMemoryError):
             core.unwrap(f"$batch.{panel.cid}")
 
-    def test_monitor_detail_filters_panel_and_does_not_advertise(self):
+    def test_monitor_device_is_gone(self):
         core, _conv, panel = self._core_with_panel()
-        core.monitor.record(core)
-        seq = core.monitor.frames()[-1].seq
-        summary = core.unwrap("$MEM.monitor")
-        assert "frames." not in summary, "设备自述不宣传单帧读取路径"
-        detail = core.unwrap(f"$MEM.monitor.frames.{seq}")
-        assert "[-1" not in detail and " -1," not in detail and "=-1" not in detail
         with pytest.raises(VMMemoryError):
-            core.unwrap(f"$MEM.monitor.{seq}")
+            core.unwrap("$MEM.monitor")
 
 
 # ----------------------------------------------------------------------

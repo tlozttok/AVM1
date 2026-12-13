@@ -22,9 +22,12 @@ from .exceptions import IllegalOperationError, VMMemoryError
 from .modules import grantable_module_names
 
 MODE_KERNEL = "kernel"
-# 内核控制面设备（挂载在 $MEM 下）：它们的路径是保留区，不能被镜像根注册表
-# 或运行期授予根指向（设备本身也不可作为普通根授予）。
-CONTROL_DEVICE_ROOTS = frozenset({"conversations", "listeners", "roots", "caps"})
+# 内核保留设备（挂载在 $MEM 下）：它们的路径是保留区，不能被镜像根注册表
+# 或运行期授予根指向（设备本身也不可作为普通根授予）。control 是唯一写入口；
+# module_loader 是单一用途命令设备，也不交给 guest 根。
+CONTROL_DEVICE_ROOTS = frozenset(
+    {"conversations", "listeners", "roots", "caps", "control", "module_loader"}
+)
 MODE_USER = "user"
 MODES = (MODE_KERNEL, MODE_USER)
 

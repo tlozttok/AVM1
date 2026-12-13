@@ -558,6 +558,46 @@ def _effect_conversation_roots(core, effect) -> None:
     conv.caps = conv.caps.copy(roots=new_roots)
 
 
+def _effect_conversation_groups(core, effect) -> None:
+    """还原一次对话组替换（控制面 $MEM.control）。"""
+    cid = effect.get("cid")
+    conv = core.get_conversation(cid)
+    if conv is None:
+        print(
+            f"[AVM] 日志 conversation_groups 效果：对话 {cid} 不存在（可能已关闭），跳过",
+            file=sys.stderr,
+        )
+        return
+    groups = effect.get("groups")
+    if not isinstance(groups, list):
+        raise VMMemoryError("conversation_groups 缺少 groups 数组")
+    conv.caps = conv.caps.copy(groups=tuple(groups))
+
+
+def _effect_conversation_attrs(core, effect) -> None:
+    """还原一次对话自由元数据替换（控制面 $MEM.control）。"""
+    cid = effect.get("cid")
+    conv = core.get_conversation(cid)
+    if conv is None:
+        print(
+            f"[AVM] 日志 conversation_attrs 效果：对话 {cid} 不存在（可能已关闭），跳过",
+            file=sys.stderr,
+        )
+        return
+    attrs = effect.get("attrs")
+    if not isinstance(attrs, dict):
+        raise VMMemoryError("conversation_attrs 缺少 attrs 对象")
+    conv.attrs = dict(attrs)
+
+
+def _effect_root_registry(core, effect) -> None:
+    """还原一次根注册表替换（世界类效果，reboot 也要应用）。"""
+    roots = effect.get("roots")
+    if not isinstance(roots, dict):
+        raise VMMemoryError("root_registry 缺少 roots 映射")
+    core.install_security_config({name: tuple(segments) for name, segments in roots.items()})
+
+
 def _effect_conversation_close(core, effect) -> None:
     cid = effect["cid"]
     conv = core.get_conversation(cid)
@@ -708,6 +748,9 @@ _EFFECTS = {
     "device_write": _effect_device_write,
     "conversation_create": _effect_conversation_create,
     "conversation_roots": _effect_conversation_roots,
+    "conversation_groups": _effect_conversation_groups,
+    "conversation_attrs": _effect_conversation_attrs,
+    "root_registry": _effect_root_registry,
     "conversation_close": _effect_conversation_close,
     "conversation_delete": _effect_conversation_delete,
     "delivery": _effect_delivery,
@@ -725,12 +768,13 @@ _EFFECTS = {
 WORLD_EFFECTS = frozenset({
     "memory_set", "memory_make", "memory_delete", "memory_attach",
     "memory_detach", "edit_metadata", "device_mount", "device_unmount",
-    "module_register",
+    "module_register", "root_registry",
 })
 CONVERSATION_EFFECTS = frozenset({
     "device_write",           # 设备写审计：只记录，重放不访问设备
-    "conversation_create", "conversation_roots", "conversation_close",
-    "conversation_delete", "delivery",
+    "conversation_create", "conversation_roots", "conversation_groups",
+    "conversation_attrs", "conversation_close", "conversation_delete",
+    "delivery",
     "listener_register", "listener_modify", "listener_cancel",
     "listener_cancel_all",
 })

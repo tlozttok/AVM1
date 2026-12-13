@@ -75,7 +75,7 @@ class TestMountMaterializesLink:
 
         text = core.mem.resolve_path(["MEM"], for_llm=True)
         assert "box" in text
-        for name in ("conversations", "scheduler", "memory", "monitor", "listeners"):
+        for name in ("conversations", "control", "scheduler", "memory", "listeners"):
             assert name in text
             assert isinstance(core.mem._data[name], LinkNode)
 
@@ -83,7 +83,7 @@ class TestMountMaterializesLink:
         core = Core()
         core.mem.mount("box", BoxDevice({"a": "1"}))
         summary = core.mem.resolve_path(["MEM", "memory"], for_llm=True)
-        # 九个内建设备（含 roots/caps/module_catalog/module_loader） + box
+        # 十个内建设备（含 control/roots/caps/module_catalog/module_loader） + box
         assert "'link': 11" in summary
 
     def test_parent_segments_materialized(self):

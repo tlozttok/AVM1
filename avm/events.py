@@ -484,6 +484,27 @@ class EventSystem:
             self._note("listener_modify", listener_id=listener_id,
                        listener=listener_to_snapshot(listener))
 
+    def admin_update(self, listener_id: int, *, priority=None, enabled=None) -> None:
+        """控制面管理员更新：不检查 owner，可改 priority / enabled。
+
+        `listen_event action=modify` 的 owner 检查不变；这条是内核管理写，
+        由 `$MEM.control` 调用。日志效果复用 listener_modify（完整快照）。
+        """
+        listener = self._get_listener(listener_id)
+        if priority is None and enabled is None:
+            raise IllegalOperationError("admin_update 至少要改一个字段")
+        if priority is not None:
+            if isinstance(priority, bool) or not isinstance(priority, int) or priority < 0:
+                raise IllegalOperationError(f"priority 必须是非负整数，得到 {priority!r}")
+            listener["priority"] = priority
+        if enabled is not None:
+            if not isinstance(enabled, bool):
+                raise IllegalOperationError(f"enabled 必须是布尔值，得到 {enabled!r}")
+            listener["enabled"] = enabled
+        if self.is_journaling():
+            self._note("listener_modify", listener_id=listener_id,
+                       listener=listener_to_snapshot(listener))
+
     def cancel(self, listener_id: int, owner_cid: int) -> None:
         listener = self._get_listener(listener_id)
         self._check_owner(listener, owner_cid)

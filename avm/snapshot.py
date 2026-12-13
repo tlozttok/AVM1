@@ -5,7 +5,7 @@
 seq 之后的日志。快照缺失或损坏时没有可恢复的对话状态：启动模式必须选 `reset`
 （`auto` 在快照不可读时自动等价 `reset`）。
 
-快照格式由 `format` + `version` 显式版本化（当前 `version=2`）；`generation`
+快照格式由 `format` + `version` 显式版本化（当前 `version=5`）；`generation`
 必须存在且为正整数。旧版本快照不读取也不迁移，`SnapshotError` 提示用 `reset`
 重建世界。
 
@@ -35,7 +35,7 @@ from .memory import Memory
 from .types import MetaDict
 
 SNAPSHOT_FORMAT = "avm.snapshot"
-SNAPSHOT_VERSION = 4
+SNAPSHOT_VERSION = 5
 
 
 class SnapshotError(ValueError):

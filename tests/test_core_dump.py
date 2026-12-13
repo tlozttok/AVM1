@@ -39,7 +39,7 @@ class TestDumpCore:
         assert "不是恢复输入" in doc["note"]
         assert doc["scheduler"]["active"] == conv.cid
         assert "x" in doc["memory"]["value"]
-        assert [d["mount"] for d in doc["devices"] if d["mount"] == "monitor"]
+        assert [d["mount"] for d in doc["devices"] if d["mount"] == "control"]
         brief = doc["conversations"][0]
         assert brief["cid"] == conv.cid and brief["state"] == "active"
         assert brief["messages"][0]["role"] == "system"

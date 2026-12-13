@@ -1,8 +1,10 @@
-"""内核信息与控制设备：观测面只读，控制面可写（批次三）。
+"""内核信息与控制设备。
 
-观测面：$MEM.scheduler、$MEM.memory、$MEM.monitor（只读）。
-控制面：$MEM.conversations、$MEM.listeners（读实时状态；写固定字段直接改
-Core 运行时对象，不写内存树）。设备只做结构校验，授权由镜像层事件监听器承担。
+观测面：$MEM.conversations / scheduler / memory / monitor / history / listeners /
+roots / caps / module_catalog（只读）。
+控制面：$MEM.control 是唯一写入口（命令设备：一条 JSON 命令、一个动作、默认拒绝）；
+conversations / listeners / roots 的旧字段写路径已关闭，写入返回 Error。
+设备只做结构校验，授权由镜像层事件监听器承担。
 """
 
 import json
@@ -42,22 +44,37 @@ def _state_of(core, cid):
     return "finished"
 
 
+def _raise_read_only(name: str) -> None:
+    raise VMMemoryError(f"{name} 是只读设备；写走 $MEM.control")
+
+
+def _get_conversation_for_device(core, cid):
+    """设备侧取存活对话：不存在/已关闭/隐藏都按不可见处理。"""
+    conv = core.get_conversation(cid)
+    if conv is None or core.is_hidden_cid(cid):
+        uid = core.closed_uid(cid)
+        if uid:
+            raise VMMemoryError(f"对话 {cid} 已关闭（uid={uid}）")
+        raise VMMemoryError(f"对话 {cid} 不存在")
+    return conv
+
+
 class _MetaProxy:
-    """$MEM.conversations.<cid>.meta 的单键写代理。"""
+    """$MEM.conversations.<cid>.meta 的只读单键代理。"""
 
     def __init__(self, device, cid):
         self._device = device
         self._cid = cid
 
     def __setitem__(self, key, value):
-        self._device._write_meta_key(self._cid, key, value)
+        _raise_read_only("$MEM.conversations")
 
     def __getitem__(self, key):
         return self._device._read_meta_key(self._cid, key)
 
 
 class _ConversationProxy:
-    """$MEM.conversations.<cid> 的字段写代理（set_by_path 的设备入口）。"""
+    """$MEM.conversations.<cid> 的只读字段代理（set_by_path 的设备入口）。"""
 
     def __init__(self, device, cid):
         self._device = device
@@ -69,13 +86,12 @@ class _ConversationProxy:
         return self._device._read_field(self._cid, field)
 
     def __setitem__(self, field, value):
-        self._device._write_field(self._cid, field, value)
+        _raise_read_only("$MEM.conversations")
 
 
 class ConversationsDevice(MemoryDevice):
-    """$MEM.conversations：读对话列表/详情；写 groups/roots/meta（批次三控制面）。"""
+    """$MEM.conversations：只读对话列表/详情；写走 $MEM.control。"""
 
-    WRITABLE_FIELDS = ("groups", "roots", "meta")
     READABLE_FIELDS = ("uid", "groups", "roots", "meta", "mode", "tools", "context", "messages", "batch", "last_turn")
 
     def __init__(self, core):
@@ -110,19 +126,7 @@ class ConversationsDevice(MemoryDevice):
         return "\n".join(lines)
 
     def _conv_read(self, cid: int):
-        conv = self._core.get_conversation(cid)
-        if conv is None or self._core.is_hidden_cid(cid):
-            uid = self._core.closed_uid(cid)
-            if uid:
-                raise VMMemoryError(f"对话 {cid} 已关闭（uid={uid}）")
-            raise VMMemoryError(f"对话 {cid} 不存在")
-        return conv
-
-    def _conv_write(self, cid: int):
-        conv = self._conv_read(cid)
-        if self._core.is_finished(cid):
-            raise VMMemoryError(f"对话 {cid} 已关闭")
-        return conv
+        return _get_conversation_for_device(self._core, cid)
 
     @staticmethod
     def _parse_cid(raw):
@@ -230,67 +234,7 @@ class ConversationsDevice(MemoryDevice):
             raise VMMemoryError(f"meta 中没有键 {key!r}")
         return str(attrs[key])
 
-    # ------------------------------------------------------------------
-    # 写入
-    # ------------------------------------------------------------------
-
-    def _write_field(self, cid: int, field: str, value) -> None:
-        conv = self._conv_write(cid)
-        if field == "groups":
-            data = _parse_json_field(value, "groups")
-            if not isinstance(data, list):
-                raise IllegalOperationError("groups 必须是 JSON 字符串数组")
-            groups = []
-            for item in data:
-                if not isinstance(item, str) or not item.strip():
-                    raise IllegalOperationError(f"组名必须是非空字符串，得到 {item!r}")
-                if item not in groups:
-                    groups.append(item.strip())
-            conv.caps = conv.caps.copy(groups=tuple(groups))
-            return
-        if field == "roots":
-            self._write_roots(conv, value)
-            return
-        if field == "meta":
-            data = _parse_json_field(value, "meta")
-            if not isinstance(data, dict):
-                raise IllegalOperationError("meta 必须是 JSON 对象（字符串 -> 字符串）")
-            attrs = {}
-            for key, val in data.items():
-                if not isinstance(key, str) or not isinstance(val, str):
-                    raise IllegalOperationError("meta 的键和值都必须是字符串")
-                attrs[key] = val
-            conv.attrs = attrs
-            return
-        if field in ("mode", "tools"):
-            raise IllegalOperationError(f"{field} 是只读字段：运行期改写留到后续批次")
-        raise IllegalOperationError(
-            f"$MEM.conversations.<cid> 可写字段只有 {list(self.WRITABLE_FIELDS)}，得到 {field!r}"
-        )
-
-    def _write_meta_key(self, cid: int, key: str, value) -> None:
-        conv = self._conv_write(cid)
-        if not isinstance(key, str) or not key:
-            raise IllegalOperationError("meta 键必须是非空字符串")
-        if not isinstance(value, str):
-            raise IllegalOperationError("meta 值必须是字符串")
-        attrs = dict(conv.attrs or {})
-        attrs[key] = value
-        conv.attrs = attrs
-
-    def _write_roots(self, conv, value) -> None:
-        data = _parse_json_field(value, "roots")
-        if not isinstance(data, dict):
-            raise IllegalOperationError("roots 必须是 JSON 对象（根名 -> $MEM 路径）")
-        roots_map = {}
-        for name, ref in data.items():
-            if not isinstance(name, str) or not name:
-                raise IllegalOperationError(f"根名必须是非空字符串，得到 {name!r}")
-            if not isinstance(ref, str):
-                raise IllegalOperationError(f"根 {name!r} 的目标必须是 $MEM 引用字符串")
-            roots_map[name] = grant_target_segments(ref)
-        # 校验与提交都由 Core 完成（含 conversation_roots 日志效果）
-        self._core.set_conversation_roots(conv.cid, roots_map)
+    # 写入已关闭：控制面统一走 $MEM.control（2026-12-12 定夺）。
 
     # ------------------------------------------------------------------
     # 设备接口
@@ -327,18 +271,11 @@ class ConversationsDevice(MemoryDevice):
             "batch、<cid>.meta.<key>、<cid>.last_turn.events"
         )
 
+    def set_value(self, value):
+        _raise_read_only("$MEM.conversations")
+
     def authorize_listener(self, event_type, remainder, owner_cid):
         return _caller_is_kernel(self._core, owner_cid)
-
-    def after_event(self, event_type, remainder, result):
-        if event_type != "memory_write" or len(remainder) < 2:
-            return None
-        try:
-            cid = int(remainder[0])
-        except (TypeError, ValueError):
-            return None
-        field = ".".join(str(x) for x in remainder[1:])
-        return {"cid": cid, "field": field, "value": (result or {}).get("content")}
 
 
 class SchedulerDevice(MemoryDevice):
@@ -429,13 +366,12 @@ class _ListenerProxy:
         return self._device._read_field(self._listener_id, field)
 
     def __setitem__(self, field, value):
-        self._device._write_field(self._listener_id, field, value)
+        _raise_read_only("$MEM.listeners")
 
 
 class ListenersDevice(MemoryDevice):
-    """$MEM.listeners：读监听器列表/详情；写 priority/enabled（批次三控制面）。"""
+    """$MEM.listeners：只读监听器列表/详情；写走 $MEM.control。"""
 
-    WRITABLE_FIELDS = ("priority", "enabled")
     READABLE_FIELDS = ("priority", "enabled", "event_type", "target", "phase", "tier", "handler_ref")
 
     def __init__(self, core):
@@ -486,27 +422,6 @@ class ListenersDevice(MemoryDevice):
             f"$MEM.listeners.<id> 字段只支持 {list(self.READABLE_FIELDS)}，得到 {field!r}"
         )
 
-    def _write_field(self, listener_id: int, field: str, value) -> None:
-        record = self._record(listener_id)
-        if field == "priority":
-            if not isinstance(value, str) or not value.isdigit():
-                raise IllegalOperationError(f"priority 必须是非负整数，得到 {value!r}")
-            priority = int(value)
-            if priority > MAX_LISTENER_PRIORITY:
-                raise IllegalOperationError(
-                    f"priority 不能超过 {MAX_LISTENER_PRIORITY}，得到 {priority}"
-                )
-            record["priority"] = priority
-            return
-        if field == "enabled":
-            if value not in ("true", "false"):
-                raise IllegalOperationError(f"enabled 必须是 true/false，得到 {value!r}")
-            record["enabled"] = (value == "true")
-            return
-        raise IllegalOperationError(
-            f"$MEM.listeners.<id> 可写字段只有 {list(self.WRITABLE_FIELDS)}，得到 {field!r}"
-        )
-
     # ------------------------------------------------------------------
     # 设备接口
     # ------------------------------------------------------------------
@@ -524,22 +439,15 @@ class ListenersDevice(MemoryDevice):
             return self._read_field(listener_id, path[1])
         raise VMMemoryError("$MEM.listeners 支持 <id> 与 <id>.<字段>")
 
+    def set_value(self, value):
+        _raise_read_only("$MEM.listeners")
+
     def authorize_listener(self, event_type, remainder, owner_cid):
         return _caller_is_kernel(self._core, owner_cid)
 
-    def after_event(self, event_type, remainder, result):
-        if event_type != "memory_write" or len(remainder) < 2:
-            return None
-        try:
-            listener_id = int(remainder[0])
-        except (TypeError, ValueError):
-            return None
-        return {"listener_id": listener_id, "field": remainder[1],
-                "value": (result or {}).get("content")}
-
 
 class RootsDevice(MemoryDevice):
-    """$MEM.roots：运行期根注册表控制面（读 JSON；写整体替换或按根名写入）。"""
+    """$MEM.roots：只读根注册表；写走 $MEM.control。"""
 
     def __init__(self, core):
         self._core = core
@@ -573,40 +481,233 @@ class RootsDevice(MemoryDevice):
         return self.resolve_path([name])
 
     def __setitem__(self, name, value):
-        if not isinstance(name, str) or not name:
-            raise IllegalOperationError("根名必须是非空字符串")
-        if not isinstance(value, str):
-            raise IllegalOperationError("根目标必须是 $MEM 引用字符串")
-        new = dict(self._core.root_registry)
-        new[name] = grant_target_segments(value)
-        try:
-            self._core.replace_root_registry(new)
-        except VMMemoryError as e:
-            raise IllegalOperationError(str(e))
+        _raise_read_only("$MEM.roots")
 
     def set_value(self, value):
-        data = _parse_json_field(value, "roots")
-        if not isinstance(data, dict):
-            raise IllegalOperationError("roots 必须是 JSON 对象（根名 -> $MEM 路径）")
-        spec = {}
-        for name, ref in data.items():
-            if not isinstance(name, str) or not isinstance(ref, str):
-                raise IllegalOperationError("roots 的键和值都必须是字符串")
-            spec[name] = grant_target_segments(ref)
-        try:
-            self._core.replace_root_registry(spec)
-        except VMMemoryError as e:
-            raise IllegalOperationError(str(e))
+        _raise_read_only("$MEM.roots")
 
     def authorize_listener(self, event_type, remainder, owner_cid):
         return _caller_is_kernel(self._core, owner_cid)
 
+
+def _control_int(data, key):
+    value = data.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise IllegalOperationError(f"{key} 必须是整数，得到 {value!r}")
+    return value
+
+
+def _control_str(data, key):
+    value = data.get(key)
+    if not isinstance(value, str) or not value:
+        raise IllegalOperationError(f"{key} 必须是非空字符串，得到 {value!r}")
+    return value
+
+
+def _control_groups(raw):
+    if not isinstance(raw, list):
+        raise IllegalOperationError("groups 必须是 JSON 字符串数组")
+    groups = []
+    for item in raw:
+        if not isinstance(item, str) or not item.strip():
+            raise IllegalOperationError(f"组名必须是非空字符串，得到 {item!r}")
+        name = item.strip()
+        if name not in groups:
+            groups.append(name)
+    return groups
+
+
+def _control_roots(raw):
+    if not isinstance(raw, dict):
+        raise IllegalOperationError("roots 必须是 JSON 对象（根名 -> $MEM 路径）")
+    spec = {}
+    for name, ref in raw.items():
+        if not isinstance(name, str) or not name:
+            raise IllegalOperationError(f"根名必须是非空字符串，得到 {name!r}")
+        if not isinstance(ref, str):
+            raise IllegalOperationError(f"根 {name!r} 的目标必须是 $MEM 引用字符串")
+        spec[name] = grant_target_segments(ref)
+    return spec
+
+
+def _control_meta(raw):
+    if not isinstance(raw, dict):
+        raise IllegalOperationError("meta 必须是 JSON 对象（字符串 -> 字符串）")
+    attrs = {}
+    for key, value in raw.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise IllegalOperationError("meta 的键和值都必须是字符串")
+        attrs[key] = value
+    return attrs
+
+
+class ControlDevice(MemoryDevice):
+    """$MEM.control：内核唯一控制写入口（命令设备，默认拒绝）。
+
+    一次写入一个 JSON 动作；未知动作/未知字段/类型错误返回 Illegal:，
+    目标不存在/已关闭返回 Error:。旧字段写路径已关闭。
+    """
+
+    ACTIONS = {
+        "set_conversation_groups": ("cid", "groups"),
+        "set_conversation_roots": ("cid", "roots"),
+        "set_conversation_meta": ("cid", "meta"),
+        "set_conversation_meta_key": ("cid", "key", "value"),
+        "set_listener_priority": ("listener_id", "priority"),
+        "set_listener_enabled": ("listener_id", "enabled"),
+        "replace_root_registry": ("roots",),
+        "set_root": ("name", "target"),
+    }
+
+    def __init__(self, core):
+        self._core = core
+
+    def pretend_as_type(self):
+        return "str"
+
+    def to_llm_string(self):
+        return (
+            "$MEM.control：内核唯一控制写入口（命令设备）。\n"
+            "写入一个 JSON 对象，一次一个动作：{\"action\": \"...\", ...}\n"
+            "动作：\n"
+            "  set_conversation_groups {cid, groups}         # groups 是字符串数组\n"
+            "  set_conversation_roots {cid, roots}           # roots 是 {根名: \"$MEM...\"}\n"
+            "  set_conversation_meta {cid, meta}             # meta 是 {字符串: 字符串}\n"
+            "  set_conversation_meta_key {cid, key, value}\n"
+            "  set_listener_priority {listener_id, priority} # 0..10000\n"
+            "  set_listener_enabled {listener_id, enabled}   # true/false\n"
+            "  replace_root_registry {roots}                 # 整体替换根注册表\n"
+            "  set_root {name, target}                       # 单条根注册表\n"
+            "conversations / listeners / roots 的字段写已关闭；未知动作默认拒绝。"
+        )
+
+    def resolve_path(self, path):
+        raise VMMemoryError("$MEM.control 只接受根路径写入，没有子路径")
+
+    def set_value(self, value):
+        data = _parse_json_field(value, "control")
+        if not isinstance(data, dict):
+            raise IllegalOperationError("control 命令必须是 JSON 对象")
+        action = data.get("action")
+        if not isinstance(action, str) or action not in self.ACTIONS:
+            raise IllegalOperationError(
+                f"未知控制动作 {action!r}（允许：{sorted(self.ACTIONS)}）"
+            )
+        allowed = set(self.ACTIONS[action])
+        extra = set(data) - {"action"} - allowed
+        if extra:
+            raise IllegalOperationError(
+                f"控制动作 {action} 不接受字段 {sorted(extra)}"
+            )
+        missing = allowed - set(data)
+        if missing:
+            raise IllegalOperationError(
+                f"控制动作 {action} 缺少字段 {sorted(missing)}"
+            )
+        getattr(self, f"_do_{action}")(data)
+
     def after_event(self, event_type, remainder, result):
-        if event_type != "memory_write":
+        if event_type != "memory_write" or remainder:
             return None
-        if remainder:
-            return {"name": remainder[0], "value": (result or {}).get("content")}
-        return {"action": "replace"}
+        content = (result or {}).get("content")
+        try:
+            data = json.loads(content)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        action = data.get("action")
+        payload = {"action": action}
+        if action in ("set_conversation_groups", "set_conversation_roots",
+                      "set_conversation_meta", "set_conversation_meta_key"):
+            payload["cid"] = data.get("cid")
+        elif action in ("set_listener_priority", "set_listener_enabled"):
+            payload["listener_id"] = data.get("listener_id")
+        elif action == "set_root":
+            payload["name"] = data.get("name")
+        return payload
+
+    def authorize_listener(self, event_type, remainder, owner_cid):
+        return _caller_is_kernel(self._core, owner_cid)
+
+    # ------------------------------------------------------------------
+    # 动作
+    # ------------------------------------------------------------------
+
+    def _do_set_conversation_groups(self, data):
+        cid = _control_int(data, "cid")
+        conv = _get_conversation_for_device(self._core, cid)
+        groups = _control_groups(data.get("groups"))
+        conv.caps = conv.caps.copy(groups=tuple(groups))
+        self._core.note_effect("conversation_groups", cid=cid, groups=list(groups))
+
+    def _do_set_conversation_roots(self, data):
+        cid = _control_int(data, "cid")
+        conv = _get_conversation_for_device(self._core, cid)
+        roots = _control_roots(data.get("roots"))
+        self._core.set_conversation_roots(conv.cid, roots)
+
+    def _do_set_conversation_meta(self, data):
+        cid = _control_int(data, "cid")
+        conv = _get_conversation_for_device(self._core, cid)
+        attrs = _control_meta(data.get("meta"))
+        conv.attrs = attrs
+        self._core.note_effect("conversation_attrs", cid=cid, attrs=dict(attrs))
+
+    def _do_set_conversation_meta_key(self, data):
+        cid = _control_int(data, "cid")
+        conv = _get_conversation_for_device(self._core, cid)
+        key = _control_str(data, "key")
+        value = data.get("value")
+        if not isinstance(value, str):
+            raise IllegalOperationError("value 必须是字符串")
+        attrs = dict(conv.attrs or {})
+        attrs[key] = value
+        conv.attrs = attrs
+        self._core.note_effect("conversation_attrs", cid=cid, attrs=dict(attrs))
+
+    def _do_set_listener_priority(self, data):
+        listener_id = _control_int(data, "listener_id")
+        priority = data.get("priority")
+        if isinstance(priority, bool) or not isinstance(priority, int):
+            raise IllegalOperationError(f"priority 必须是非负整数，得到 {priority!r}")
+        if priority < 0 or priority > MAX_LISTENER_PRIORITY:
+            raise IllegalOperationError(
+                f"priority 必须在 0..{MAX_LISTENER_PRIORITY}，得到 {priority}"
+            )
+        self._core.events.admin_update(listener_id, priority=priority)
+
+    def _do_set_listener_enabled(self, data):
+        listener_id = _control_int(data, "listener_id")
+        enabled = data.get("enabled")
+        if not isinstance(enabled, bool):
+            raise IllegalOperationError(f"enabled 必须是布尔值，得到 {enabled!r}")
+        self._core.events.admin_update(listener_id, enabled=enabled)
+
+    def _do_replace_root_registry(self, data):
+        spec = _control_roots(data.get("roots"))
+        try:
+            self._core.replace_root_registry(spec)
+        except VMMemoryError as e:
+            raise IllegalOperationError(str(e))
+        self._note_root_registry()
+
+    def _do_set_root(self, data):
+        name = _control_str(data, "name")
+        target = grant_target_segments(_control_str(data, "target"))
+        new = dict(self._core.root_registry)
+        new[name] = target
+        try:
+            self._core.replace_root_registry(new)
+        except VMMemoryError as e:
+            raise IllegalOperationError(str(e))
+        self._note_root_registry()
+
+    def _note_root_registry(self):
+        self._core.note_effect(
+            "root_registry",
+            roots={name: list(target) for name, target in self._core.root_registry.items()},
+        )
 
 
 class CapsDevice(MemoryDevice):
@@ -678,53 +779,6 @@ class CapsDevice(MemoryDevice):
 
     def authorize_listener(self, event_type, remainder, owner_cid):
         return _caller_is_kernel(self._core, owner_cid)
-
-
-class MonitorDevice(MemoryDevice):
-    """$MEM.monitor：监测帧摘要。单帧细节在 frames.<seq>（不写进设备自述）。"""
-
-    def __init__(self, core):
-        self._core = core
-
-    def pretend_as_type(self):
-        return "str"
-
-    def to_llm_string(self):
-        frames = self._core.monitor.frames()
-        if not frames:
-            return "监测器无帧"
-        last = frames[-1]
-        return (
-            f"监测帧: {len(frames)} 帧（基线+{len(frames) - 1}轮）\n"
-            f"最近 seq={last.seq} active={last.sched['active_cid']} "
-            f"tools={[t.get('cmd_type') for t in (last.lmu.get('tool_calls') or [])]} "
-            f"events={len(last.lmu.get('events') or [])}"
-        )
-
-    def resolve_path(self, path):
-        """单帧细节：frames.<seq>。
-
-        不在设备自述/to_llm_string 里宣传这个路径：先保证功能全面，读取方式的
-        宣传面留给后续安全批次决定。
-        """
-        if len(path) != 2 or path[0] != "frames":
-            raise VMMemoryError("$MEM.monitor 只提供汇总读取")
-        try:
-            seq = int(path[1])
-        except ValueError:
-            raise VMMemoryError(f"帧号必须是数字: {path[1]}")
-        f = self._core.monitor.frame(seq)
-        if f is None:
-            raise VMMemoryError(f"帧 {seq} 不存在")
-        return (
-            f"seq={f.seq} active={self._core.is_hidden_cid(f.sched['active_cid']) and None or f.sched['active_cid']} "
-            f"ready={[c for c in f.sched['ready_cids'] if not self._core.is_hidden_cid(c)]} "
-            f"dormant={[c for c in f.sched['dormant_cids'] if not self._core.is_hidden_cid(c)]} "
-            f"result={f.lmu.get('result')!r} error={f.lmu.get('error')} "
-            f"events={json.dumps(f.lmu.get('events') or [], ensure_ascii=False)}"
-        )
-
-
 
 
 class HistoryDevice(MemoryDevice):

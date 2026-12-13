@@ -565,8 +565,11 @@ CREATE_AND_GRANT = [
         {"call_id": "c3", "cmd_type": "memory_make",
          "args": {"ref": "$MEM.workdirs", "key": "w0", "mem_type": "dict"}},
         {"call_id": "c4", "cmd_type": "memory_write",
-         "args": {"ref": "$MEM.conversations.1.roots",
-                  "content": '{"work": "$MEM.workdirs.w0"}'}},
+         "args": {"ref": "$MEM.control",
+                  "content": json.dumps({
+                      "action": "set_conversation_roots", "cid": 1,
+                      "roots": {"work": "$MEM.workdirs.w0"},
+                  })}},
     ]),
     ("done", []),
 ]
@@ -574,7 +577,34 @@ CREATE_AND_GRANT = [
 REMOVE_GRANT = [
     CREATE_AND_GRANT[0],
     ("", [{"call_id": "c5", "cmd_type": "memory_write",
-           "args": {"ref": "$MEM.conversations.1.roots", "content": "{}"}}]),
+           "args": {"ref": "$MEM.control",
+                    "content": json.dumps({
+                        "action": "set_conversation_roots", "cid": 1, "roots": {},
+                    })}}]),
+    ("done", []),
+]
+
+
+CONTROL_ACTIONS = [
+    ("", [
+        {"call_id": "c1", "cmd_type": "create_cmd",
+         "args": {"system_ref": "$MEM.programs.worker",
+                  "para_ref": "$MEM.model_params"}},
+        {"call_id": "c2", "cmd_type": "memory_write",
+         "args": {"ref": "$MEM.control", "content": json.dumps({
+             "action": "set_conversation_groups", "cid": 1,
+             "groups": ["worker"],
+         })}},
+        {"call_id": "c3", "cmd_type": "memory_write",
+         "args": {"ref": "$MEM.control", "content": json.dumps({
+             "action": "set_conversation_meta", "cid": 1,
+             "meta": {"role": "admin"},
+         })}},
+        {"call_id": "c4", "cmd_type": "memory_write",
+         "args": {"ref": "$MEM.control", "content": json.dumps({
+             "action": "replace_root_registry", "roots": {"lib": "$MEM.src"},
+         })}},
+    ]),
     ("done", []),
 ]
 
@@ -586,6 +616,28 @@ def _effects(image_path):
             if change.get("kind") == "effect":
                 out.append(change["effect"])
     return out
+
+
+class TestControlActionsReplay:
+    def test_groups_attrs_and_root_registry_replay(self, tmp_path):
+        image = _user_image(tmp_path)
+        mine = _run(image, CONTROL_ACTIONS)
+        child = mine._conv_by_cid[1]
+        assert child.caps.groups == ("worker",)
+        assert child.attrs == {"role": "admin"}
+        assert mine.root_registry == {"lib": ("src",)}
+
+        kinds = [e["kind"] for e in _effects(image)]
+        assert "conversation_groups" in kinds
+        assert "conversation_attrs" in kinds
+        assert "root_registry" in kinds
+
+        replayed, applied = _replay(image)
+        assert applied == 2
+        assert replayed._conv_by_cid[1].caps.groups == ("worker",)
+        assert replayed._conv_by_cid[1].attrs == {"role": "admin"}
+        assert replayed.root_registry == {"lib": ("src",)}
+        assert_same_state(mine, replayed)
 
 
 class TestConversationRootsReplay:

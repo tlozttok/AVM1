@@ -40,6 +40,10 @@ def _write(core, conv, ref, content, call_id="w1"):
     return conv.user_batch.tool_responses[-1].content
 
 
+def _control(core, conv, payload, call_id="c1"):
+    return _write(core, conv, "$MEM.control", json.dumps(payload), call_id)
+
+
 def _read(core, conv, ref, call_id="r1"):
     conv.user_batch.tool_responses.clear()
     MemoryReadInstruction(call_id, conv.cid, {"ref": ref}).execute(core, conv)
@@ -61,28 +65,32 @@ class TestRuntimeRootRegistry:
     def test_whole_replace_add_and_remove(self):
         core, root = _core()
         assert json.loads(_read(core, root, "$MEM.roots")) == {}
-        assert _write(core, root, "$MEM.roots",
-                      '{"lib": "$MEM.lib", "repo": "$MEM.repo"}') == \
-            "Success set: $MEM.roots"
+        assert _control(core, root, {
+            "action": "replace_root_registry",
+            "roots": {"lib": "$MEM.lib", "repo": "$MEM.repo"},
+        }) == "Success set: $MEM.control"
         assert core.root_registry == {"lib": ("lib",), "repo": ("repo",)}
         assert json.loads(_read(core, root, "$MEM.roots")) == {
             "lib": "$MEM.lib", "repo": "$MEM.repo"}
         assert _read(core, root, "$MEM.roots.lib") == "$MEM.lib"
         # 整个替换：缺省的 repo 被删除
-        _write(core, root, "$MEM.roots", '{"lib": "$MEM.lib"}')
+        _control(core, root, {
+            "action": "replace_root_registry", "roots": {"lib": "$MEM.lib"},
+        })
         assert core.root_registry == {"lib": ("lib",)}
 
     def test_per_name_write(self):
         core, root = _core()
-        assert _write(core, root, "$MEM.roots.data", "$MEM.data") == \
-            "Success set: $MEM.roots.data"
+        assert _control(core, root, {
+            "action": "set_root", "name": "data", "target": "$MEM.data",
+        }) == "Success set: $MEM.control"
         assert core.root_registry == {"data": ("data",)}
         assert _read(core, root, "$MEM.roots.data") == "$MEM.data"
 
     def test_runtime_root_usable_by_program_caps(self):
         core, root = _core()
         core.mem["lib"] = MetaDict(data={"greeting": "hi"})
-        _write(core, root, "$MEM.roots.lib", "$MEM.lib")
+        _control(core, root, {"action": "set_root", "name": "lib", "target": "$MEM.lib"})
         user = _user_conv(core, root, {
             "mode": "user", "roots": ["lib"],
             "tools": list(ALL_TOOL_NAMES),
@@ -92,18 +100,21 @@ class TestRuntimeRootRegistry:
 
     def test_validation(self):
         core, root = _core()
-        _write(core, root, "$MEM.roots", '{"lib": "$MEM.lib"}')
+        _control(core, root, {
+            "action": "replace_root_registry", "roots": {"lib": "$MEM.lib"},
+        })
         bad = [
-            ("$MEM.roots", '{"wat": "lib"}'),                     # 目标不是 $MEM
-            ("$MEM.roots", '{"MEM": "$MEM.x"}'),                  # 保留名
-            ("$MEM.roots", '{"x": "$MEM"}'),                      # 根本身
-            ("$MEM.roots", '{"x": "$MEM.conversations"}'),        # 控制面设备
-            ("$MEM.roots", '{"lib": "$MEM.lib", "x": "$MEM.lib.sub"}'),  # 与已有根前缀冲突
-            ("$MEM.roots.wat", "lib"),                            # 目标不是 $MEM
+            {"action": "replace_root_registry", "roots": {"wat": "lib"}},       # 目标不是 $MEM
+            {"action": "replace_root_registry", "roots": {"MEM": "$MEM.x"}},    # 保留名
+            {"action": "replace_root_registry", "roots": {"x": "$MEM"}},        # 根本身
+            {"action": "replace_root_registry", "roots": {"x": "$MEM.conversations"}},  # 保留设备
+            {"action": "replace_root_registry",
+             "roots": {"lib": "$MEM.lib", "x": "$MEM.lib.sub"}},                # 前缀冲突
+            {"action": "set_root", "name": "wat", "target": "lib"},             # 目标不是 $MEM
         ]
-        for ref, content in bad:
-            text = _write(core, root, ref, content)
-            assert text.startswith(("Illegal:", "Error:")), (ref, content, text)
+        for payload in bad:
+            text = _control(core, root, payload)
+            assert text.startswith(("Illegal:", "Error:")), (payload, text)
         assert core.root_registry == {"lib": ("lib",)}
 
     def test_validation_against_live_conversation_roots(self):
@@ -111,7 +122,9 @@ class TestRuntimeRootRegistry:
         user = _user_conv(core, root)
         core.mem.make("$MEM", "ws", "dict")
         core.set_conversation_roots(user.cid, {"work": ["ws"]})
-        text = _write(core, root, "$MEM.roots", '{"w": "$MEM.ws.sub"}')
+        text = _control(core, root, {
+            "action": "replace_root_registry", "roots": {"w": "$MEM.ws.sub"},
+        })
         assert text.startswith("Illegal:"), text
 
     def test_user_conversation_cannot_name_roots_device(self):
@@ -126,9 +139,11 @@ class TestRuntimeRootRegistry:
             data={"content": "def handle(event):\n    return {'action': 'replace', 'response': 'no'}\n"},
             ctrl={"type": "handler"},
         )
-        core.events.register(0, "memory_write", "$MEM.roots", "$MEM.h",
+        core.events.register(0, "memory_write", "$MEM.control", "$MEM.h",
                              phase="before", tier="kernel", kernel_mode=True)
-        text = _write(core, root, "$MEM.roots", '{"lib": "$MEM.lib"}')
+        text = _control(core, root, {
+            "action": "replace_root_registry", "roots": {"lib": "$MEM.lib"},
+        })
         assert text == "Interrupted: no"
         assert core.root_registry == {}
 
@@ -138,11 +153,15 @@ class TestRuntimeRootRegistry:
         core.events.add_observer(seen.append)
         core.mem["h"] = MetaDict(data={"content": "def handle(event):\n    return {}\n"},
                                  ctrl={"type": "handler"})
-        core.events.register(0, "memory_write", "$MEM.roots", "$MEM.h",
+        core.events.register(0, "memory_write", "$MEM.control", "$MEM.h",
                              phase="after", kernel_mode=True)
-        _write(core, root, "$MEM.roots", '{"lib": "$MEM.lib"}')
+        _control(core, root, {
+            "action": "replace_root_registry", "roots": {"lib": "$MEM.lib"},
+        })
         after = [e for e in seen if e["event_type"] == "memory_write" and e["phase"] == "after"]
         assert after
+        assert after[-1]["target"] == "$MEM.control"
+        assert after[-1]["payload"]["action"] == "replace_root_registry"
         assert "root_registry" not in after[-1]["payload"]
 
 
@@ -175,7 +194,9 @@ class TestCapsSelfDescription:
     def test_groups_change_visible_immediately(self):
         core, root = _core()
         user = _user_conv(core, root)
-        _write(core, root, f"$MEM.conversations.{user.cid}.groups", '["auditor"]')
+        _control(core, root, {
+            "action": "set_conversation_groups", "cid": user.cid, "groups": ["auditor"],
+        })
         data = json.loads(_read(core, user, "$caps"))
         assert data["groups"] == ["auditor"]
 
@@ -194,7 +215,9 @@ class TestCapsSelfDescription:
     def test_control_roots_cannot_overwrite_caps_root(self):
         core, root = _core()
         user = _user_conv(core, root)
-        text = _write(core, root, f"$MEM.conversations.{user.cid}.roots",
-                      '{"caps": "$MEM.lib"}')
+        text = _control(core, root, {
+            "action": "set_conversation_roots", "cid": user.cid,
+            "roots": {"caps": "$MEM.lib"},
+        })
         assert text.startswith("Illegal:"), text
         assert user.caps.roots["caps"][0] == "caps"

@@ -6,7 +6,7 @@ import pytest
 
 from avm.api_errors import classify_api_error
 from avm.core import Core
-from avm.exceptions import APIError, IllegalOperationError
+from avm.exceptions import APIError, VMMemoryError
 
 
 def _error(message="", status_code=None):
@@ -202,7 +202,7 @@ class TestConversationsContextField:
     def test_context_is_read_only(self):
         core = Core()
         core.start("system", "hello")
-        with pytest.raises(IllegalOperationError):
+        with pytest.raises(VMMemoryError):
             core.mem.set("$MEM.conversations.0.context", "{}")
 
 
@@ -237,5 +237,5 @@ class TestConversationsMessagesField:
     def test_transcript_is_read_only(self):
         core = Core()
         core.start("system", "hello")
-        with pytest.raises(IllegalOperationError):
+        with pytest.raises(VMMemoryError):
             core.mem.set("$MEM.conversations.0.messages", "[]")

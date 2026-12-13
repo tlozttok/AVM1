@@ -49,6 +49,10 @@ def _write(core, conv, ref, content, call_id="w1"):
     return conv.user_batch.tool_responses[-1].content
 
 
+def _control(core, conv, payload, call_id="c1"):
+    return _write(core, conv, "$MEM.control", json.dumps(payload), call_id)
+
+
 def _make(core, conv, ref, key, mem_type="dict", call_id="m1"):
     conv.user_batch.tool_responses.clear()
     MemoryMakeInstruction(call_id, conv.cid, {
@@ -225,6 +229,7 @@ class TestC1C2ReservedAreas:
     def test_image_registry_rejects_control_devices(self):
         core = Core()
         for target in (("conversations",), ("listeners",), ("roots",), ("caps",),
+                       ("control",), ("module_loader",),
                        ("conversations", "0", "roots")):
             with pytest.raises(VMMemoryError):
                 core.install_security_config({"admin": target})
@@ -233,14 +238,19 @@ class TestC1C2ReservedAreas:
         core, root = _core()
         user = _user_conv(core, root)
         for target in ("$MEM.conversations", "$MEM.listeners", "$MEM.roots",
-                       "$MEM.caps", "$MEM.conversations.0.roots"):
-            text = _write(core, root, f"$MEM.conversations.{user.cid}.roots",
-                          json.dumps({"admin": target}))
+                       "$MEM.caps", "$MEM.control", "$MEM.module_loader",
+                       "$MEM.conversations.0.roots"):
+            text = _control(core, root, {
+                "action": "set_conversation_roots", "cid": user.cid,
+                "roots": {"admin": target},
+            })
             assert text.startswith("Illegal:"), (target, text)
 
     def test_observation_device_still_grantable(self):
         core, root = _core()
         user = _user_conv(core, root)
-        text = _write(core, root, f"$MEM.conversations.{user.cid}.roots",
-                      json.dumps({"sched": "$MEM.scheduler"}))
+        text = _control(core, root, {
+            "action": "set_conversation_roots", "cid": user.cid,
+            "roots": {"sched": "$MEM.scheduler"},
+        })
         assert text.startswith("Success"), text

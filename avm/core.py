@@ -40,8 +40,8 @@ from .journal import (
     conversation_create_payload, scheduler_delta,
 )
 from .info_devices import (
-    CapsDevice, ConversationsDevice, HistoryDevice, RootsDevice, SchedulerDevice,
-    ListenersDevice, MemorySummaryDevice, MonitorDevice,
+    CapsDevice, ControlDevice, ConversationsDevice, HistoryDevice, RootsDevice,
+    SchedulerDevice, ListenersDevice, MemorySummaryDevice,
 )
 from .interrupts import InterruptTable
 
@@ -636,9 +636,9 @@ class Core:
         """
         factories = {
             "conversations": lambda: ConversationsDevice(self),
+            "control": lambda: ControlDevice(self),
             "scheduler": lambda: SchedulerDevice(self),
             "memory": lambda: MemorySummaryDevice(self),
-            "monitor": lambda: MonitorDevice(self),
             "history": lambda: HistoryDevice(self),
             "listeners": lambda: ListenersDevice(self),
             "roots": lambda: RootsDevice(self),

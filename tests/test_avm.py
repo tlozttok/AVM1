@@ -751,7 +751,7 @@ class TestInfoDevices:
         assert core.unwrap("$MEM.scheduler.budget") == "0/50"
 
         assert "顶层键" in core.unwrap("$MEM.memory")
-        assert "监测" in core.unwrap("$MEM.monitor")
+        assert "唯一控制写入口" in core.unwrap("$MEM.control")
 
     def test_info_devices_readonly(self):
         core = make_core()

@@ -570,7 +570,7 @@ class TestBuiltinDeviceRestore:
 
         restored = load_core(image)
         restored.restore_from(snap)
-        for mount in ("conversations", "scheduler", "memory", "monitor",
+        for mount in ("conversations", "control", "scheduler", "memory",
                       "listeners", "roots", "caps"):
             assert restored.device_specs[mount]["builtin"] is True
             assert mount in restored.mem._devices
