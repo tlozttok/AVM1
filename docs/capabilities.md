@@ -102,12 +102,12 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 
 - `roots` 是可授予根的注册表；装载时校验名字规则、目标两两前缀无关、不落在内核控制面设备路径。
 - `workspace_region` 已移除：出现即报 `ImageError`，内核不再分配工作空间。
-- 该段在设备挂载之后安装；`roots` 目标不要求已存在（先授根后建节点合法，访问时报"根无效"）。运行期根注册表可经 `$MEM.roots` 整体替换或按根名单条写入。
+- 该段在设备挂载之后安装；`roots` 目标不要求已存在（先授根后建节点合法，访问时报"根无效"）。运行期根注册表经 `$MEM.control` 的 `replace_root_registry` / `set_root` 修改。
 
-### 3.3 动态授予根（控制面 `$MEM.conversations.<cid>.roots`）
+### 3.3 动态授予根（`$MEM.control` 的 `set_conversation_roots`）
 
 - 用户态对话创建时只有 `caps.roots` 声明的根与只读 `caps` 自述根，没有默认目录。目录由软件用 `memory_make` 建。
-- 授予/撤销走控制面写入：`{"<根名>": "$MEM.<路径>", ...}`，**整体替换该对话的非 core 根表**——省略某个根即撤销，不是合并。
+- 授予/撤销走 `$MEM.control` 的 `set_conversation_roots`：`roots` 是 `{"<根名>": "$MEM.<路径>", ...}`，**整体替换该对话的非 core 根表**——省略某个根即撤销，不是合并。
 - Core 自述根 `caps` 保留、不可覆盖；内核态对话的 `MEM` 根表不能通过控制面改写。
 - 校验：根名规则、目标非空且不是 `$MEM` 根本身、不落在内核控制面设备路径（显式授予设备本身允许）、与其他存活对话根及根注册表两两前缀无关（相同目标允许共享）。
 - 成功写入记日志效果 `conversation_roots`（cid + 完整非 core 根表），随日志重放；`reboot` 丢弃对话态效果，由 init 里的软件重新授予。
@@ -121,7 +121,7 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 2. PLM 注入的工具函数（`plm.python`/`plm.command`/`plm.machine` 的命名空间与校验）；
 3. Core 实际调度（`_process_return_calls` 对未授权指令返回 `Error: 工具 <名> 未授权给本对话`）。
 
-宿主控制台 `/api/tools` 始终是全量。旧对话（无 caps）默认全部 10 条。
+宿主控制台 `/api/tools` 始终是全量。旧对话（无 caps）默认全部 10 条。工具描述文本由内核配置 `avm/tool_schema.json` 提供（工具名 → 描述字符串）；代码里的 `tool_def` 保留参数结构与默认描述，配置覆盖 `function.description`，不改 `name`/`parameters`。镜像不能附加工具描述。
 
 ## 5. 事件机制：策略的抓手
 
@@ -177,37 +177,41 @@ def handle(event):
 
 | 类 | 设备 | 语义 |
 | --- | --- | --- |
-| 观测面（只读） | `$MEM.scheduler`、`$MEM.memory`、`$MEM.monitor` | 读运行时状态；写入拒绝 |
-| 控制面（可写） | `$MEM.conversations`、`$MEM.listeners`、`$MEM.roots` | 读实时状态；写固定字段直接改 Core 对象 |
+| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots` | 读运行时状态；写入返回 `Error:` |
+| 控制 | `$MEM.control` | 唯一控制写入口；一条 JSON 命令、一个动作、默认拒绝 |
 | 能力自述（只读） | `$MEM.caps` | 用户态经保留根 `caps` 读自己的能力摘要（含 `imports` 的基线与授予面） |
 | 目录（只读） | `$MEM.module_catalog` | 宿主挂载的模块目录：基线/可授予模块、导出名；内核态直接读，用户态要授根 |
-| 注册入口（命令） | `$MEM.module_loader` | 写 JSON 命令注册新模块（运行期加库；信任边界见 2.2；审批后补） |
-| 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核控制面分开 |
+| 注册入口（命令） | `$MEM.module_loader` | 写 JSON 命令注册新模块；单一用途，不并入 `control` |
+| 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核设备分开 |
 
-### 6.1 控制面
+`conversations` / `listeners` / `roots` / `caps` / `control` / `module_loader` 是内核保留设备，不能作为普通根授予；镜像 `security.roots`、运行期 `set_conversation_roots` 与 `replace_root_registry` 都校验这一点。
 
-`$MEM.conversations`：
+### 6.1 `$MEM.control`
 
-| 路径 | 写 | 语义 |
+写入一个 JSON 对象，一次一个动作：
+
+| action | 字段 | 语义 |
 | --- | --- | --- |
-| `<cid>.groups` | 开 | 整体替换组（JSON 字符串数组） |
-| `<cid>.roots` | 开 | 整体替换非 core 根表（JSON 对象 `根名 -> "$MEM..."`）；Core 自述根 `caps` 保留并标 `core: true`；记 `conversation_roots` 效果 |
-| `<cid>.meta` / `.meta.<key>` | 开 | 自由元数据进 `Conversation.attrs` |
-| `<cid>.mode` / `.tools` | 只读 | 运行期改模式/工具集留在后续 |
+| `set_conversation_groups` | `cid`, `groups` | 整体替换组（JSON 字符串数组） |
+| `set_conversation_roots` | `cid`, `roots` | 整体替换非 core 根表；Core 自述根 `caps` 保留并标 `core: true`；记 `conversation_roots` |
+| `set_conversation_meta` | `cid`, `meta` | 整体替换自由元数据进 `Conversation.attrs`；记 `conversation_attrs` |
+| `set_conversation_meta_key` | `cid`, `key`, `value` | 单键写入自由元数据；记 `conversation_attrs` |
+| `set_listener_priority` | `listener_id`, `priority` | 非负整数，上限 10000；记 `listener_modify` |
+| `set_listener_enabled` | `listener_id`, `enabled` | `true` / `false`；记 `listener_modify` |
+| `replace_root_registry` | `roots` | 整体替换根注册表；记世界类 `root_registry` |
+| `set_root` | `name`, `target` | 单条新增/替换根注册表；记世界类 `root_registry` |
 
-控制面设备（`$MEM.conversations`、`$MEM.listeners`、`$MEM.roots`）与保留路径（`$MEM.caps` 等）不可作为普通根授予，镜像 `security.roots` 与运行期 `.roots` 写入都校验这一点；设备本身可以被显式授予。运行期根注册表可通过 `$MEM.roots` 修改（整体替换 JSON 或按根名单条写入），新根可被后续创建对话的 `caps.roots` 引用。用户态对话根表自动带只读保留根 `caps -> $MEM.caps.<cid>`，可读自己的 mode/groups/roots 名字/tools。
+规则：
 
-`.roots` 校验：根名规则、目标非空 `$MEM` 引用、内核态对话禁止改写根表、`caps` 自述根不可覆盖、不能落在内核控制面设备路径（显式授予设备本身允许）、与其他存活对话根目标和根注册表前缀无关（相同目标允许共享）。写入是整体替换，省略即撤销；成功写入记 `conversation_roots`。
+- 未知 action、未知字段、缺字段、类型/范围错误 → `Illegal:`；目标不存在/已关闭 → `Error:`；被安全监听器 replace → `Interrupted:`。没有批量命令。
+- 写入是普通 `memory_write`，before target 是 `$MEM.control`，payload 的 `content` 是命令 JSON；镜像层 Guard 解析 `action` 做 allow/replace。设备自己做动作白名单与结构校验。
+- 真相同上：改 Core 运行时对象，不写内存树；控制字段不进 `persist_to`，由日志效果/快照/内核转储保存。
+- 对话动作用 `cid`，监听器动作用 `listener_id`；控制动作不接受 UID。
+- 只有根表含 `MEM` 的内核态对话能命名；`control` 不可授予。
 
-`$MEM.listeners`：
+旧写路径（`$MEM.conversations.<cid>.groups/roots/meta`、`$MEM.listeners.<id>.priority/enabled`、`$MEM.roots`）已关闭，写入返回 `Error: ... 是只读设备；写走 $MEM.control`。
 
-| 路径 | 写 | 语义 |
-| --- | --- | --- |
-| `<id>.priority` | 开 | 非负整数，上限 10000；下一次派发按新顺序 |
-| `<id>.enabled` | 开 | `true`/`false` 启停 |
-| 其他字段 | 只读 | 改 handler_ref 用 `listen_event action=modify` |
-
-控制面写入是普通 `memory_write`：before 事件 target 是设备路径，镜像层安全监听器可以 allow/replace；设备只做结构校验，授权由策略层做。控制面字段不进 `persist_to`，检查点/内核转储单独保存。
+`$MEM.conversations` / `$MEM.listeners` / `$MEM.roots` 的读形态不变（见运行时文档的字段表）；它们现在是只读观测设备。
 
 ## 7. 写一个镜像层安全程序
 

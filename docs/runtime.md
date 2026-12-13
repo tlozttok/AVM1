@@ -79,6 +79,8 @@ Core 只执行指令，不做业务决策。全部指令如下：
 
 **工具面按对话裁剪**：每个对话有一份工具集（指令名集合，见[对话能力与权限](#对话能力与权限)）。模型看到的工具 schema、PLM 注入的工具函数与 Core 实际接受的指令都按它过滤；宿主控制台 `/api/tools` 始终是全量 10 条。旧对话（无能力声明）默认全部 10 条。
 
+**工具描述文本的内核配置**：模型看到的工具描述来自 `avm/tool_schema.json`（工具名 → 描述字符串，启动时读一次）。代码里的 `Instruction.tool_def` 保留参数结构与默认描述；配置文件存在时覆盖 `function.description`，不改变 `name` / `parameters`。镜像不能附加工具描述；`caps.tools` 只决定哪些工具出现。
+
 ### 地址与键的语法（指令边界校验）
 
 指令在落笔前先校验引用与键的语法；不合法输入得到 `Illegal: ...` 工具响应，内存与事件都不动：
@@ -137,9 +139,9 @@ Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不�
 
 **哈希校验只有一个落点**：`avm/image.py` 的 `mount_device_entry`。文件型设备在 import 之前重算 sha256：请求带 `approved_sha256` 时必须与它相等，否则必须与来源表记录的 `sha256` 相等（镜像首次冷装载两者都没有时，计算并记录实际哈希）；不相等抛 `ImageError`，不 import、不挂载。镜像装载、运行期装载、日志重放、快照恢复共用这一条路径。
 
-运行期装卸设备是纯内存操作（`Memory.mount`/`unmount` 只改设备表与挂载点链接节点，不发事件），所以在指令执行中途调用是安全的。运行期装载的设备，重启复原依赖设备文件留在原路径；文件缺失时恢复失败并明确报错。镜像可以挂一台设备装载入口（base 的 `$MEM.device_loader` 是一例），把"宿主/操作员审批后挂载设备代码"拆成设备地址空间里的三步：写 `$MEM.device_loader.request.<名字>` 登记申请（只算哈希、不挂载），操作员在面板的设备动作里批准（设备记录 `approved_*`，仍不挂载），再写 `$MEM.device_loader.resume.<名字>`，由这条写指令调用 `mount_device_entry` 完成挂载并记 `device_mount`。它只是宿主入口的示例，不是 VM 规则——哪段代码可挂、何时挂、由谁挂是宿主/OS 的决定。base 的 `$MEM.pkgrepo`（`PackageRepoDevice`）是 OS 层包接入示例：只读接入，装载与安装归 OS，VM 不校验包格式。
+运行期装卸设备是纯内存操作（`Memory.mount`/`unmount` 只改设备表与挂载点链接节点，不发事件），所以在指令执行中途调用是安全的。运行期装载的设备，重启复原依赖设备文件留在原路径；文件缺失时恢复失败并明确报错。镜像可以挂一台设备装载入口（base 的 `$MEM.device_loader` 是一例），把"宿主/操作员审批后挂载设备代码"拆成设备地址空间里的三步：写 `$MEM.device_loader.request.<名字>` 登记申请（只算哈希、不挂载），操作员在面板的设备动作里批准（设备记录 `approved_*`，仍不挂载），再写 `$MEM.device_loader.resume.<名字>`，由这条写指令调用 `mount_device_entry` 完成挂载并记 `device_mount`。它只是宿主入口的示例，不是 VM 规则——哪段代码可挂、何时挂、由谁挂是宿主/OS 的决定。base 的 `$MEM.pkgrepo`（`PackageRepoDevice`）是 OS 层包接入示例：只读接入，装载与安装归 OS，VM 不校验包格式。base 还挂了一台只读手册设备 `$MEM.manual`（索引/章节/搜索），内容在 `images/devices/manual/`。
 
-Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.monitor`（监测帧摘要）、`$MEM.listeners`（事件监听器列表）、`$MEM.history`（按 UID 的对话历史）。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
+Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.listeners`（事件监听器列表）、`$MEM.history`（按 UID 的对话历史）等；`$MEM.control` 是唯一控制写入口。监测器是宿主诊断设施，不是 `$MEM` 设备。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`、`$manual`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
 
 ### 挂载与链接节点
 
@@ -273,7 +275,7 @@ Core 提供权限机制的构件：每个对话的能力（`caps`）、地址空
 - `imports` 缺省继承父白名单；显式声明时必须 ⊆ 父白名单；名字必须在宿主模块目录的可授予集合里（目录外名字在创建对话时失败；基线模块名声明即报错）。
 - `groups` 缺省继承；用户态父对话只能给子对话父已有的组。
 - `roots` 是**根注册表里的名字列表**（见下），只能由内核态父对话授予；同域创建（亚对话、用户态父对话建子对话）只能沿用父根表。
-- `workspace` 已移除：程序声明它会得到「`value.caps.workspace` 已移除」错误。内核不再分配工作目录——目录由软件用 `memory_make` 建，根在创建之后写 `$MEM.conversations.<cid>.roots` 动态加（见下）。
+- `workspace` 已移除：程序声明它会得到「`value.caps.workspace` 已移除」错误。内核不再分配工作目录——目录由软件用 `memory_make` 建，根在创建之后用 `$MEM.control` 的 `set_conversation_roots` 动态加（见下）。
 - 没有 `caps` 的程序：继承父能力。
 
 ### 根注册表与动态授予根（镜像 `security` 段）
@@ -288,7 +290,7 @@ Core 提供权限机制的构件：每个对话的能力（`caps`）、地址空
 
 - `roots` 是可授予根的注册表（名字 → `$MEM` 路径），装载时校验名字规则与目标**两两前缀无关**，并拒绝落在内核控制面设备路径的目标。`workspace_region` 已移除，出现即报 `ImageError`。
 - 用户态对话创建时，`caps.roots` 只能引用注册表里的名字；创建不产生任何目录或子树。
-- **运行期授予/撤销**走控制面 `$MEM.conversations.<cid>.roots`：写入是「根名 → `$MEM` 路径」的 JSON 对象，**整体替换该对话的非 core 根表**（省略即撤销，不是合并）。Core 自述根 `caps` 保留、不可覆盖；内核态对话的 `MEM` 根表不能通过控制面改写。
+- **运行期授予/撤销**走 `$MEM.control` 的 `set_conversation_roots`：`roots` 是「根名 → `$MEM` 路径」的 JSON 对象，**整体替换该对话的非 core 根表**（省略即撤销，不是合并）。Core 自述根 `caps` 保留、不可覆盖；内核态对话的 `MEM` 根表不能通过控制面改写。
 - 写入校验：根名规则、目标非空且不是 `$MEM` 根本身、不落在内核控制面设备路径、与其他存活对话根及根注册表两两前缀无关（相同目标允许共享）、显式授予设备本身允许。
 - 每次成功写入记日志效果 `conversation_roots`（含 cid 与完整非 core 根表），随日志重放；`reboot` 丢弃对话态效果，由 init 里的软件重新授予。
 - 目录与回收都是软件责任：软件用 `memory_make` 建子树、加根；整棵子树的删除仍未实现。
@@ -549,33 +551,60 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 
 | 类 | 设备 | 语义 |
 | --- | --- | --- |
-| 观测面（只读） | `$MEM.scheduler`、`$MEM.memory`、`$MEM.monitor` | 读运行时状态；写入拒绝 |
-| 控制面（可写） | `$MEM.conversations`、`$MEM.listeners`、`$MEM.roots` | 读实时状态；写固定字段直接改 Core 运行时对象，不在内存树生成节点 |
-| 能力自述（只读） | `$MEM.caps` | 按 cid 读对话能力摘要；用户态经保留根 `caps` 读自己 |
-| 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核控制面分开 |
+| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots`、`$MEM.caps`、`$MEM.module_catalog` | 读运行时状态；写入返回 `Error:` |
+| 控制 | `$MEM.control` | 唯一控制写入口；一条 JSON 命令、一个动作、默认拒绝 |
+| 单一用途命令 | `$MEM.module_loader` | 模块注册；不并入 `control` |
+| 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核设备分开 |
 
-控制面共同规则：
+`conversations` / `listeners` / `roots` / `caps` / `control` / `module_loader` 是内核保留设备：镜像 `security.roots` 与运行期授予根都不能指向它们（设备本身也不可作为普通根授予）。
 
-- **真相在 Core 运行时对象**：写 `$MEM.conversations.<cid>.groups` 改的是 `Conversation.caps`，不写内存树；读同一路径返回实时值。这些字段不进 `persist_to`，由检查点/内核转储单独保存。
-- **写是整体替换**；字段名固定，未知字段与只读字段拒绝；结构校验在设备内完成：对话存在且未关闭、类型正确、根名/目标合法、根目标前缀无关、不占保留区。
-- **授权由镜像层策略做**：设备接口拿不到调用者身份，所以设备不判断"谁可以改"；写入在 Core 里是普通 `memory_write`，before 事件 target 是设备路径，镜像层的安全监听器可以 `allow`/`replace`（引导顺序：先注册保护监听器，再开放写入）。
-- **只有根表含 `MEM` 的内核态对话能命名这些设备**；用户态对话看不到控制面。
-- **写入不改变内存树的值域**：调用者得到普通 `Success set` 响应；after 事件最小化发布（`cid`/`listener_id`、字段、新值），不给完整对象。
-- 控制面设备的 `authorize_listener` 允许内核态对话注册监听，观测设备继续拒绝。
+**`$MEM.control`**（唯一控制写入口）
 
-**`$MEM.conversations`**
+写入一个 JSON 对象，一次一个动作：
 
-| 路径 | 读 | 写 | 语义 |
-| --- | --- | --- | --- |
-| `$MEM.conversations` | 按状态分组的列表 + uid/para/python/mode/groups 摘要 | — | — |
-| `$MEM.conversations.<cid>` | 详情（含 uid/mode/groups/根名/工具数/meta 键） | — | — |
-| `...<cid>.groups` | JSON 字符串数组 | 开（v1） | 整体替换组；后续事件载荷立即反映新组 |
-| `...<cid>.roots` | JSON 对象 `{根名: {"target": "$MEM...", "core": bool}}` | 开（v1） | 整体替换非 core 根表；Core 自述根 `caps` 保留并标 `core: true` |
-| `...<cid>.meta` | JSON 对象（字符串→字符串） | 开（v1） | 自由元数据进 `Conversation.attrs`（与内部 `metadata` 分开） |
-| `...<cid>.meta.<key>` | 字符串 | 开（v1） | 单键写入；删除用整体替换 `.meta` |
-| `...<cid>.mode` / `.tools` | 字符串 / JSON 数组 | 只读 | 运行期改模式与工具集留后续 |
-| `...<cid>.context` | JSON 对象：`messages` / `chars` / `tool_messages` / `last_error` / `context_limit` | 只读 | 对话上下文摘要；`last_error` 是最近一次 API 失败的分类信息（`category` / `message` / `status_code` / `context_limit` / `at`），成功一轮后清空 |
-| `...<cid>.messages` | JSON 数组 | 只读 | 对话历史 transcript（`role` / `content`；assistant 带 `tool_calls` / `reasoning_content`，tool 带 `tool_call_id`）；供总结/回收软件读取，不含未消费的待发批次 |
+```json
+{"action": "set_conversation_roots", "cid": 3, "roots": {"lib": "$MEM.lib"}}
+{"action": "set_listener_priority", "listener_id": 7, "priority": 20}
+```
+
+| action | 字段 | 语义 |
+| --- | --- | --- |
+| `set_conversation_groups` | `cid`, `groups` | 整体替换组（JSON 字符串数组，去重） |
+| `set_conversation_roots` | `cid`, `roots` | 整体替换非 core 根表（JSON 对象 `根名 -> "$MEM..."`） |
+| `set_conversation_meta` | `cid`, `meta` | 整体替换自由元数据（字符串→字符串） |
+| `set_conversation_meta_key` | `cid`, `key`, `value` | 单键写入自由元数据 |
+| `set_listener_priority` | `listener_id`, `priority` | 非负整数，上限 10000 |
+| `set_listener_enabled` | `listener_id`, `enabled` | `true` / `false` |
+| `replace_root_registry` | `roots` | 整体替换根注册表 |
+| `set_root` | `name`, `target` | 单条新增/替换根注册表 |
+
+规则：
+
+- **默认拒绝**：未知 action、未知字段、缺字段、类型/范围错误 → `Illegal:`；目标对话/监听器不存在或已关闭 → `Error:`；被安全监听器 replace → `Interrupted:`。一次写入只允许一个动作，没有批量命令。
+- **真相在 Core 运行时对象**：动作改 `Conversation.caps` / `Conversation.attrs` / 监听器记录 / 根注册表，不写内存树；读对应只读设备返回实时值。
+- **日志效果**：`set_conversation_roots` → `conversation_roots`；groups → `conversation_groups`；meta/meta_key → `conversation_attrs`；listener priority/enabled → `listener_modify`（完整快照）；根注册表 → `root_registry`（世界类效果，`reboot` 也重放）。
+- **授权由镜像层策略做**：写入是普通 `memory_write`，before target 是 `$MEM.control`，payload 的 `content` 是命令 JSON；镜像层 Guard 解析 `action` 做 allow/replace。设备自己先做动作白名单与结构校验。设备拿不到调用者身份，写入在 Core 里由普通事件管道处理。
+- **寻址**：对话动作使用运行期 `cid`，监听器动作使用 `listener_id`；控制动作不接受 UID（UID 只用于已关闭对话的历史身份）。cid 会复用、listener_id 跨代际会重发，控制动作不提供持久引用保证；调用者应先读 `$MEM.conversations` / `$MEM.listeners`。
+- **只有根表含 `MEM` 的内核态对话能命名 `$MEM.control`**；它不可授予给用户态对话。
+- **after 事件最小化**：只带 `action` 与目标 id，不重复完整值。
+
+**`$MEM.conversations`**（只读）
+
+| 路径 | 语义 |
+| --- | --- |
+| `$MEM.conversations` | 按状态分组的列表 + uid/para/python/mode/groups 摘要 |
+| `$MEM.conversations.<cid>` | 详情（含 uid/mode/groups/根名/工具数/meta 键） |
+| `...<cid>.groups` | JSON 字符串数组 |
+| `...<cid>.roots` | JSON 对象 `{根名: {"target": "$MEM...", "core": bool}}` |
+| `...<cid>.meta` | JSON 对象（字符串→字符串） |
+| `...<cid>.meta.<key>` | 字符串 |
+| `...<cid>.mode` / `.tools` | 字符串 / JSON 数组 |
+| `...<cid>.context` | JSON 对象：`messages` / `chars` / `tool_messages` / `last_error` / `context_limit`；`last_error` 是最近一次 API 失败的分类信息，成功一轮后清空 |
+| `...<cid>.messages` | 对话历史 transcript（`role` / `content`；assistant 带 `tool_calls` / `reasoning_content`，tool 带 `tool_call_id`）；供总结/回收软件读取，不含未消费的待发批次 |
+| `...<cid>.batch` | JSON 对象 `{user_contents, tool_responses}`：未消费批次全文（投递内容 + 工具响应），不截断 |
+| `...<cid>.last_turn.events` | JSON 数组：最近一次已提交回合的事件摘要（`event_id` / `event_type` / `phase` / `target` / `source` / `action`，可选 `error` / `handler_errors`）；保留最近 50 条、字段截到 200 字符，运行期缓存，不进快照/日志 |
+
+**`$MEM.scheduler`**（只读）：`active` / `ready` / `dormant` / `budget` / `shutdown_budget`。`ready` 与 `dormant` 是集合（JSON 数组按 cid 排序），顺序不代表执行顺序；不提供"下一个"提示。
 
 **`$MEM.history`**（根目录只读设备，日志为权威存储）
 
@@ -588,29 +617,27 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 
 UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历史不跨代际查询。读 `$MEM.history` 需要根目录访问权限，设备本身不另设 ACL。
 
-`.roots` 校验：根名规则；目标以 `$MEM` 开头且非空；内核态对话写 `.roots` 一律拒绝（用户态 `MEM` 根不存在，无法授予）；`caps` 自述根不可覆盖；新目标不落在内核控制面设备路径（显式授予设备本身允许）、与其他存活对话的根目标及根注册表前缀无关（相同目标允许共享）。成功写入记 `conversation_roots` 日志效果。
+**`$MEM.listeners`**（只读）
 
-**`$MEM.listeners`**
+| 路径 | 语义 |
+| --- | --- |
+| `$MEM.listeners` / `.<id>` | 列表与详情（含 priority/tier/enabled、错误计数） |
+| `...<id>.priority` | 十进制字符串 |
+| `...<id>.enabled` | `true` / `false` |
+| `...<id>.<其他字段>` | 事件类型/目标/phase/tier/handler_ref |
 
-| 路径 | 读 | 写 | 语义 |
-| --- | --- | --- | --- |
-| `$MEM.listeners` / `.<id>` | 列表与详情（含 priority/tier） | — | — |
-| `...<id>.priority` | 十进制字符串 | 开（v1） | 非负整数，上限 10000；下一次派发按新优先级排序 |
-| `...<id>.enabled` | `true` / `false` | 开（v1） | 启停监听器 |
-| `...<id>.<其他字段>` | 事件类型/目标/phase/tier/handler_ref | 只读 | 改 handler_ref 要重解析代码副本，仍用 `listen_event action=modify` |
+**`$MEM.roots`**（只读）
 
-**`$MEM.roots`**
+| 路径 | 语义 |
+| --- | --- |
+| `$MEM.roots` | 根注册表 JSON |
+| `$MEM.roots.<name>` | 该根目标别名 |
 
-| 路径 | 读 | 写 | 语义 |
-| --- | --- | --- | --- |
-| `$MEM.roots` | 根注册表 JSON | 开（v1） | 整体替换 JSON 对象 `根名 -> "$MEM..."` |
-| `$MEM.roots.<name>` | 该根目标别名 | 开（v1） | 单条新增/替换；删除用整体替换 |
-
-运行期注册的根在后续创建对话的 `caps.roots` 中可按名字引用；校验与镜像 `security.roots` 共用：根名、目标前缀无关、保留区（内核控制面设备路径）、与其他存活对话根表前缀无关。只有根表含 `MEM` 的内核态对话能命名。
+运行期注册的根在后续创建对话的 `caps.roots` 中可按名字引用；校验与镜像 `security.roots` 共用：根名、目标前缀无关、保留区（内核保留设备路径）、与其他存活对话根表前缀无关。只有根表含 `MEM` 的内核态对话能命名。
 
 **`$MEM.caps`**（只读）：`<cid>` 给能力摘要（mode/groups/tools/roots 名字与 core 标记）；用户态对话根表自动带保留根 `caps -> $MEM.caps.<cid>`，可读自己的 mode/groups/roots 名字/tools；写入拒绝。
 
-控制面失败行为：对话/监听器不存在或已关闭 → `Error:`；字段未知或只读、JSON 形状不对、组名/根名/目标非法、priority 不是非负整数或超上限、enabled 不是 true/false → `Illegal:`；被安全监听器 replace → `Interrupted:`，值不变。
+旧写路径失败行为：写 `$MEM.conversations.<cid>.groups/roots/meta`、`$MEM.listeners.<id>.priority/enabled`、`$MEM.roots` 一律返回 `Error: ... 是只读设备；写走 $MEM.control`，状态不变。`$MEM.control` 的失败行为见上。
 
 ### 设备自改
 
@@ -706,7 +733,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 ### 重启快照（snapshot，缓存）
 
-`avm/snapshot.py`；`format="avm.snapshot"`、`version=3`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、监听器、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 cid/parent_cid/待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
+`avm/snapshot.py`；`format="avm.snapshot"`、`version=5`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、监听器、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 cid/parent_cid/待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
 
 `Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）。`Core.restore_from(path)` 顺序：清空调度/对话/监听器 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 cid 重建对话与父子引用 → 恢复监听器 → 安全配置/para_ref/下一个 cid → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
 
@@ -732,6 +759,8 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 - `lmu`：最近一次执行的结果（`result`）、思维链内容（`reasoning`，与 result 同截断策略）、工具调用摘要（`tool_calls`）、事件摘要（`events`，每条含 event_id/event_type/phase/target/source/action，失败时含 error/handler_errors）、耗时、错误；
 - `sched`：活跃 cid、就绪队列、休眠队列、下一个 cid；
 - `conversations`：每个对话的状态、消息条数、输入批次内容。
+
+监测器是宿主诊断设施，不是 `$MEM` 设备：guest 读不到它，帧格式可以随监测器演化。最近一次已提交回合的事件摘要由 `$MEM.conversations.<cid>.last_turn.events` 给出（保留 50 条、字段截到 200 字符，运行期缓存）。
 
 提供 `trail()`（单变量跨帧轨迹）、`diff()`（两帧间变化）、`find()`（按谓词找帧）等查询；`--frames` 在运行结束后打印帧摘要（stderr），`--transcript` 把每次 API 调用全文写入文件（写完一帧就落盘；全文序列化失败时该帧降级为占位并在 stderr 报一行，观测面不会因为不可序列化的值终止内核）。
 

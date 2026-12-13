@@ -118,7 +118,7 @@ _Avoid_: 事件、信号
 _Avoid_: Device、设备、挂载点
 
 **授予根 (Granted root)**:
-用户态对话根表里由软件授予的根。目录不由内核分配：软件用 `memory_make` 建子树，再把「根名 → `$MEM` 路径」全量写进 `$MEM.conversations.<cid>.roots`（控制面，整体替换非 core 根表）。写入记 `conversation_roots` 日志效果、随日志重放；省略某个根就是撤销。根目标必须与其他存活根、根注册表两两前缀无关，且不落在内核控制面设备路径；Core 自述根 `caps` 不可覆盖。
+用户态对话根表里由软件授予的根。目录不由内核分配：软件用 `memory_make` 建子树，再把「根名 → `$MEM` 路径」全量写进 `$MEM.control` 的 `set_conversation_roots` 动作（整体替换非 core 根表）。写入记 `conversation_roots` 日志效果、随日志重放；省略某个根就是撤销。根目标必须与其他存活根、根注册表两两前缀无关，且不落在内核控制面设备路径；Core 自述根 `caps` 不可覆盖。
 _Avoid_: 工作空间、workdir
 
 **用户 (User)**:
@@ -130,11 +130,11 @@ _Avoid_: 聊天对象、对话伙伴
 _Avoid_: 模型注册表、白名单
 
 **生命周期三段**:
-内核启动的显式三步：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。`avm/boot.py` 是加载区，三段都收在那里，宿主通常只调 `boot(image_path)`。`boot(mode=auto|resume|reboot|reset)`（默认 `auto`：快照可读则等价 `resume`，否则等价 `reset`）选择世界从快照/快照世界段/原始镜像来；日志记录版本 5、快照版本 4，旧版本恢复输入被明确拒绝并提示 `reset`。声明了 `meta.guest_programs` 的镜像在冷启动 init 之后创建 guest 角色对话（`resume` / `idle` / `shutdown`）并注册同名中断向量；`resume` 角色冷启动休眠，只在 resume 模式下由宿主中断唤醒。
+内核启动的显式三步：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。`avm/boot.py` 是加载区，三段都收在那里，宿主通常只调 `boot(image_path)`。`boot(mode=auto|resume|reboot|reset)`（默认 `auto`：快照可读则等价 `resume`，否则等价 `reset`）选择世界从快照/快照世界段/原始镜像来；日志记录版本 5、快照版本 5，旧版本恢复输入被明确拒绝并提示 `reset`。声明了 `meta.guest_programs` 的镜像在冷启动 init 之后创建 guest 角色对话（`resume` / `idle` / `shutdown`）并注册同名中断向量；`resume` 角色冷启动休眠，只在 resume 模式下由宿主中断唤醒。
 _Avoid_: 引导、初始化
 
 **根 (Root)**:
-引用第一段的名字，如 `MEM`、`lib`、`repo`。根不是内存树节点；每个对话有一张**根表**（根名 → `$MEM` 之后的真实段序列），解析引用时第一段按该表匹配，未命中的根得到统一错误。内核态根表含 `MEM`；用户态根表由软件授予（见 **授予根**），另有只读 `caps` 自述根。镜像 `security.roots` 声明可授予的**根注册表**；运行期根注册表可经 `$MEM.roots` 修改。
+引用第一段的名字，如 `MEM`、`lib`、`repo`。根不是内存树节点；每个对话有一张**根表**（根名 → `$MEM` 之后的真实段序列），解析引用时第一段按该表匹配，未命中的根得到统一错误。内核态根表含 `MEM`；用户态根表由软件授予（见 **授予根**），另有只读 `caps` 自述根。镜像 `security.roots` 声明可授予的**根注册表**；运行期根注册表可经 `$MEM.control` 的 `replace_root_registry` / `set_root` 修改。
 
 **对话能力 (Capability)**:
 每个对话的模式、组、根表、工具集与模块导入白名单的合称（`avm/capabilities.py` 的 `Capability`）。创建子对话时按程序节点的 `value.caps` 数据计算：模式不可提权、子工具集 ⊆ 父工具集、子导入白名单 ⊆ 父白名单、同域子对话沿用父根表；内核态父对话可按根注册表给用户态子对话授予根。目录由软件建设；创建之后的新根走控制面动态授予。宿主侧（`Core.start`、操作员对话）默认内核态全能力。
@@ -151,7 +151,7 @@ _Avoid_: 引导、初始化
 AVM 的安全基础。对话不知道内存地址就无法访问——不存在遍历根目录的操作。对话持有一份**对话能力（caps）**：模式（内核态/用户态）、组、根表与工具集。用户态对话看不到 `$MEM`，只知道自己的根表（软件授予的根与只读 `caps` 自述根）。链接是"特定节点引用"的实现方式：内核态把真实地址或设备挂载为链接，对话只能通过链接访问目标内容，看不到真实路径。
 
 **控制面 (Control surface)**:
-`$MEM.conversations` 与 `$MEM.listeners` 的可写字段面。读返回 Core 运行时实时状态；写特定字段（对话的 groups/roots/meta、监听器的 priority/enabled）直接改 Core 对象，不在内存树生成节点，也不进 `persist_to`。`<cid>.roots` 的写入是整体替换非 core 根表（Core 的 `caps` 自述根保留、不可覆盖），记 `conversation_roots` 日志效果；只有用户态对话能被改写。设备只做结构校验（字段白名单、类型、根名/目标前缀无关、保留区），授权交给镜像层事件监听器：写入是普通 `memory_write`，`before` 事件可被 `allow`/`replace`。观测面（scheduler/memory/monitor）保持只读。
+`$MEM.control` 命令设备是内核唯一的控制写入口。写入一个 JSON 对象、一次一个动作（八条动作：对话 groups/roots/meta、监听器 priority/enabled、根注册表），未知动作与未知字段默认拒绝。动作直接改 Core 运行时对象，不在内存树生成节点，也不进 `persist_to`；每条动作有语义日志效果（`conversation_roots` / `conversation_groups` / `conversation_attrs` / `listener_modify` / `root_registry`）。只有根表含 `MEM` 的内核态对话能命名它，且它不可授予。`$MEM.conversations` / `$MEM.listeners` / `$MEM.roots` 是只读观测设备，旧字段写路径返回 `Error:`。授权交给镜像层事件监听器：写入是普通 `memory_write`，`before` 事件 target 是 `$MEM.control`，payload 的 `content` 是命令 JSON，可被 `allow`/`replace`。
 
 **文件安全性**（设计中，未实现）:
 对话可以为其拥有的文件设定访问密码，阻止其他对话访问。可注册回调：当其他对话尝试访问受保护文件时，所有者获得通知。

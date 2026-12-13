@@ -23,7 +23,7 @@ python -m avm.image <image.json>
 | `init` | 否 | 启动对话配置（缺省时不启动任何对话） |
 | `persist_to` | 否 | 运行结束后内存写回路径（相对镜像文件所在目录） |
 | `journal_to` | 否 | 回合级效果日志路径（JSONL；相对镜像文件所在目录）。声明后每个提交回合追加一条，是持久化的依据；启动时按启动模式重放（`resume` 续代际，`reboot`/`reset` 归档当前日志并开新代际）。记录格式显式版本化为 `v=3`，旧版本记录拒绝读取并提示 `reset` |
-| `snapshot_to` | 否 | 重启快照路径（相对镜像文件所在目录）。正常退出（`run()` 返回或运行者选择退出）时写一份；启动时按启动模式读取或归档。快照格式 `version=2`，旧版本拒绝恢复并提示 `reset`。`resume`/`reboot` 没有可读快照时拒绝启动，不静默退回冷启动 |
+| `snapshot_to` | 否 | 重启快照路径（相对镜像文件所在目录）。正常退出（`run()` 返回或运行者选择退出）时写一份；启动时按启动模式读取或归档。快照格式 `version=5`，旧版本拒绝恢复并提示 `reset`。`resume`/`reboot` 没有可读快照时拒绝启动，不静默退回冷启动 |
 
 ## mem 节点格式
 
@@ -68,7 +68,7 @@ python -m avm.image <image.json>
              "imports": {"kind": "list", "value": [{"kind": "str", "value": "itertools"}]}}}}}
 ```
 
-缺省字段继承父对话；`roots` 是 `security.roots` 注册表里的名字列表；`tools` 必须是父工具集的子集；`imports` 必须是宿主模块目录可授予集合的子集（基线 `math`/`json`/`re` 不可声明，目录外的名字创建对话时报错）；`workspace` 已移除（声明即报错）——内核不分配工作目录，目录由软件建、根由 `$MEM.conversations.<cid>.roots` 动态加。没有 `caps` 的程序继承父能力。程序节点的 `caps` 在创建对话时校验，非法时不创建对话。
+缺省字段继承父对话；`roots` 是 `security.roots` 注册表里的名字列表；`tools` 必须是父工具集的子集；`imports` 必须是宿主模块目录可授予集合的子集（基线 `math`/`json`/`re` 不可声明，目录外的名字创建对话时报错）；`workspace` 已移除（声明即报错）——内核不分配工作目录，目录由软件建、根由 `$MEM.control` 的 `set_conversation_roots` 动态加。没有 `caps` 的程序继承父能力。程序节点的 `caps` 在创建对话时校验，非法时不创建对话。
 
 运行期可用 `edit_metadata` 指令给节点补 ctrl（例如给运行时创建的 dict 节点设置 `type='settingup'` / `'python'`），配合 `memory_make` / `memory_write` 组合出可被 `create_cmd` 使用的程序节点——程序节点不一定只在镜像中预置。
 
@@ -176,8 +176,8 @@ python -m avm.image <image.json>
 ```
 
 - `roots`：可授予根的注册表，名字 → `$MEM` 引用。装载时校验：名字规则（与程序 `caps.roots` 一致：非空、不含点号、不带 `$`、不占用 `MEM`/`conv`/`batch`/`caps`）、目标非空、不同目标**两两前缀无关**、不落在内核控制面设备路径。用户态对话的 `caps.roots` 只能引用这里的名字。
-- `workspace_region` 已移除：出现即报 `ImageError`。内核不分配工作目录；目录由软件用 `memory_make` 建，根由控制面 `$MEM.conversations.<cid>.roots` 动态授予/撤销（整体替换非 core 根表，Core 自述根 `caps` 保留）。
-- 本段在设备挂载之后安装；`roots` 目标只校验语法与前缀，目标缺失在访问时报"引用根无效"。运行期根注册表可经 `$MEM.roots` 整体替换或按根名单条写入。
+- `workspace_region` 已移除：出现即报 `ImageError`。内核不分配工作目录；目录由软件用 `memory_make` 建，根由 `$MEM.control` 的 `set_conversation_roots` 动态授予/撤销（整体替换非 core 根表，Core 自述根 `caps` 保留）。
+- 本段在设备挂载之后安装；`roots` 目标只校验语法与前缀，目标缺失在访问时报"引用根无效"。运行期根注册表可经 `$MEM.control` 的 `replace_root_registry` / `set_root` 修改。
 
 ## init（启动对话）
 
