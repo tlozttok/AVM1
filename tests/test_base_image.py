@@ -9,10 +9,10 @@
 4. 设备装载入口：经 device_loader 装入临时设备，日志重放后设备仍在；
 5. 无阻塞：base 的程序里都没有 `$MEM.inputs.next` 阻塞读；
 6. 约定清理：base 不再有 inbox / idle.state / power.request 节点；
-7. 分区与设备集合：mem 只有 sys / home / device_loader 与设备挂载点；para 在
-   sys.para；设备是 device_loader / AVMRepo / pkgrepo / inputs / outputs；
+7. 分区与设备集合：mem 只有 sys / device_loader / AVMRepo / pkgrepo / inputs /
+   outputs / manual；para 在 sys.para；
 8. 示例 settingup：$MEM.sys.programs.assistant 的提示词按作者原文，para 可改模型；
-9. 说明手册：manual.md 逐字进 sys.boot.manual，冷启动 init 复制到 sys.manual。
+9. 说明手册：manual.md 逐字进 sys.manual（作者前言）；$MEM.manual 是技术手册设备。
 """
 
 import hashlib
@@ -21,9 +21,12 @@ import os
 import threading
 import time
 
+import pytest
+
 from avm.console import Console, OperatorChannel
 from avm.core import Core, PANEL_CID
 from avm.instructions import CloseInstruction, CreateInstruction, MemoryReadInstruction
+from avm.exceptions import MemoryTypeError
 from avm.image import load_image
 from avm.snapshot import snapshot
 
@@ -59,6 +62,11 @@ def prepared_image(tmp_path, *, mutate=None):
 
 
 def load_core(image_path, journal=False):
+    if journal and os.path.abspath(image_path) == os.path.abspath(BASE_IMAGE):
+        raise AssertionError(
+            "测试不能给真实 base 镜像挂 journal：会写进 images/base/out/；"
+            "用 prepared_image(tmp_path) 复制一份"
+        )
     core = load_image(Core(), image_path)
     core.lmu = NoLMU()
     if journal:
@@ -175,9 +183,9 @@ def test_cold_boot_and_idle_is_panel_blocking():
     assert errors == []
 
 
-def test_uid_close_and_cid_reuse():
+def test_uid_close_and_cid_reuse(tmp_path):
     """UID 是历史身份；close 用 UID；关闭后 cid 释放并被下一条对话复用。"""
-    core = load_core(BASE_IMAGE, journal=True)
+    core = load_core(prepared_image(tmp_path), journal=True)
     boot_cold(core)
     init = core.get_conversation(0)
     init_uid = init.uid
@@ -384,12 +392,13 @@ def test_base_image_mem_partitions_and_device_loader():
     # pkgrepo 是 OS 的包接入设备（只读，装载/安装归 OS）。
     assert set(image["mem"]) == {
         "sys", "device_loader",
-        "AVMRepo", "pkgrepo", "inputs", "outputs",
+        "AVMRepo", "pkgrepo", "inputs", "outputs", "manual",
     }
     assert image["mem"]["device_loader"] == {"kind": "device"}
     assert image["mem"]["pkgrepo"] == {"kind": "device"}
     devices = {dev["path"]: dev for dev in image["devices"]}
-    assert set(devices) == {"device_loader", "AVMRepo", "pkgrepo", "inputs", "outputs"}
+    assert set(devices) == {
+        "device_loader", "AVMRepo", "pkgrepo", "inputs", "outputs", "manual"}
     entry = devices["device_loader"]
     assert entry["file"] == "../devices/device_loader.py"
     assert entry["class"] == "DeviceLoader"
@@ -398,3 +407,25 @@ def test_base_image_mem_partitions_and_device_loader():
     assert pkg_entry["file"] == "../devices/pkg_repo.py"
     assert pkg_entry["class"] == "PackageRepoDevice"
     assert pkg_entry["args"] == {}
+    manual_entry = devices["manual"]
+    assert manual_entry["file"] == "../devices/manual.py"
+    assert manual_entry["class"] == "ManualDevice"
+    assert manual_entry["args"] == {}
+
+
+def test_base_manual_device_serves_index_chapters_and_search():
+    """$MEM.manual 是技术手册设备：索引、整章、搜索；只读。"""
+    core = load_core(BASE_IMAGE)
+    index = core.unwrap("$MEM.manual", for_llm=True)
+    assert "AVM 手册" in index
+    assert "memory" in index and "events" in index
+
+    chapter = core.unwrap("$MEM.manual.start", for_llm=True)
+    assert chapter.startswith("# 从这里开始")
+    assert "memory_make" in chapter
+
+    found = core.unwrap('$MEM.manual.find."memory_make"', for_llm=True)
+    assert "处" in found and "memory" in found
+
+    with pytest.raises(MemoryTypeError):
+        core.mem.set("$MEM.manual", "x")

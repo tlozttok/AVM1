@@ -2,7 +2,7 @@
 
 第一块长期运行的镜像：持久化、设备（装载入口 / 仓库 / 包仓库 / 标准 IO）、
 init / resume / shutdown 三个 guest 角色、构造器命令程序、maintainer 维护助手、
-AI 说明手册。init 在无对话启动时拉起服务，resume 在恢复时处理异常关机。
+AI 说明手册与设备。init 在无对话启动时拉起服务，resume 在恢复时处理异常关机。
 其余基础由作者在系统内手动搭建。
 
 ```bash
@@ -15,12 +15,13 @@ python -m avm.console images/base/base.json
 | 路径 | 内容 |
 |---|---|
 | `$MEM.sys.power.state` | 断电寄存器（`on` / `off`）；只有 OS 写 `off`，宿主才正常断电退出 |
-| `$MEM.sys.manual` | AI 说明手册（`manual.md` 原文，构建时写入） |
+| `$MEM.sys.manual` | 作者前言（`manual.md` 原文，构建时写入） |
+| `$MEM.manual` | 技术手册设备：索引、`<章节>`、`find."<词>"`；内容在 `images/devices/manual/` |
 | `$MEM.sys.para.*` | 模型档位：`python`、`builder`、`assistant`、`maintainer` |
 | `$MEM.sys.handlers.avmrepo` | init 冷启动注册的处理器：`memory_read` 目标是 `$MEM.AVMRepo` 子树时，只放行名为 `maintainer` 的对话 |
 | `$MEM.sys.programs.*` | `init`、`resume`、`supervisor`、`builder`、`assistant`（空提示词占位）、`maintainer` |
 | `$MEM.sys.handbook` | 分区/自举约定（简短的当前状态说明） |
-| `$MEM.device_loader` / `AVMRepo` / `pkgrepo` / `inputs` / `outputs` | 设备装载入口、只读仓库、OS 包仓库、标准 IO |
+| `$MEM.device_loader` / `AVMRepo` / `pkgrepo` / `inputs` / `outputs` / `manual` | 设备装载入口、只读仓库、OS 包仓库、标准 IO、技术手册 |
 | `$MEM.home` | 已删除；需要时由软件用 `memory_make` 建 |
 
 没有 `boot` 角色、`manifest`、`registry`、`outbox`：启动账目与常驻服务清单不在
@@ -79,6 +80,6 @@ yield from send_instruction(cid, json.dumps(spec, ensure_ascii=False))
 ## 测试
 
 ```bash
-python -m pytest tests/test_base_image.py tests/test_os_shutdown.py \
-    tests/test_builder_command.py -q
+python -m pytest tests/test_base_image.py tests/test_manual_device.py \
+    tests/test_os_shutdown.py tests/test_builder_command.py -q
 ```

@@ -5,7 +5,7 @@ init 与 shutdown 两个 guest 角色程序、构造器命令程序（`plm.comma
 `$MEM.sys.programs.builder` + 一个 para 档 `$MEM.sys.para.builder`，作者可直接
 create_cmd 出来用）、示例 settingup 助手（`$MEM.sys.programs.assistant` +
 `$MEM.sys.para.assistant`）、maintainer 维护助手（AVMRepo 只对它开放）、
-AI 说明手册（`manual.md` → `$MEM.sys.manual`）。`para` 在 `$MEM.sys.para` 下，
+AI 说明手册（`manual.md` → `$MEM.sys.manual`，技术手册设备 `$MEM.manual`）。`para` 在 `$MEM.sys.para` 下，
 不单独占根。
 
 init 在“不带对话的启动”（冷启动 / reboot）拉起系统服务、查看并设置关机状态、
@@ -43,7 +43,7 @@ OS_PROGRAMS = (
 # 构造器命令程序：system 消息是 programs/builder.py 的正文，用户消息是 JSON 规格。
 BUILDER_PROGRAM_FILE = "builder.py"
 
-# AI 说明手册：构建时读入镜像，直接放在 sys.manual。
+# 作者前言：构建时读入镜像，直接放在 sys.manual；技术手册是 $MEM.manual 设备。
 MANUAL_FILE = "manual.md"
 
 
@@ -94,7 +94,7 @@ def _read_program(filename):
 
 
 def _read_manual():
-    """读 AI 说明手册原文（逐字进镜像，不做 Markdown 解析）。"""
+    """读作者前言原文（逐字进镜像，不做 Markdown 解析）。"""
     with open(os.path.join(HERE, MANUAL_FILE), "r", encoding="utf-8") as f:
         return f.read()
 
@@ -161,7 +161,7 @@ def build():
                 "母板镜像：持久化三件套 + 设备（装载入口 / 仓库 / 包仓库 / 标准 IO）"
                 "+ init / resume / shutdown 三个 guest 角色 + 构造器命令程序"
                 "（plm.command）+ maintainer 维护助手（AVMRepo 只对它开放）+ AI 说明"
-                "手册（manual.md → sys.manual）。init 拉起服务与监听器，resume 处理"
+                "手册（manual.md → sys.manual；技术手册设备 $MEM.manual）。init 拉起服务与监听器，resume 处理"
                 "异常关机。para 在 sys.para；不带业务；空闲由宿主面板对话承担；关机"
                 "等待由 VM 的关机预算与 shutdown 中断驱动。"
             ),
@@ -228,7 +228,7 @@ def build():
                         "init 冷启动登记 sys.handlers.avmrepo，只允许 maintainer 读 AVMRepo；"
                         "init 在冷启动/reboot 拉起服务并设置 power.state；"
                         "resume 只在 resume 模式运行，处理异常关机；"
-                        "sys.manual 是 AI 说明手册；"
+                        "sys.manual 是作者前言；$MEM.manual 是技术手册设备（索引/章节/搜索）；"
                         "pkgrepo 是 OS 的包接入设备（只读接入，装载/安装归 OS）；"
                         "sys.programs.assistant 是空提示词占位，待作者重写。"
                     ),
@@ -240,6 +240,7 @@ def build():
             "pkgrepo": {"kind": "device"},
             "inputs": {"kind": "device"},
             "outputs": {"kind": "device"},
+            "manual": {"kind": "device"},
         },
         "devices": [
             {
@@ -270,6 +271,12 @@ def build():
                 "path": "outputs",
                 "file": "../devices/io.py",
                 "class": "OutputsListDevice",
+                "args": {},
+            },
+            {
+                "path": "manual",
+                "file": "../devices/manual.py",
+                "class": "ManualDevice",
                 "args": {},
             },
         ],
