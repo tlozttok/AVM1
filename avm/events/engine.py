@@ -30,6 +30,7 @@ from .contracts import (  # noqa: F401  (对外转出，见下方说明)
     LISTENER_TIERS,
     MAX_ANCESTORS_DEPTH,
     NORMAL_TIER,
+    actor_cid,
 )
 from .targets import TargetProbe
 from ..exceptions import IllegalOperationError, VMMemoryError
@@ -776,7 +777,7 @@ class EventSystem:
     def _enrich_event(self, event: dict, matched: List[dict]) -> None:
         """构造 normal 载荷；有 kernel 监听器时把重块放进内部 _kernel_payload。"""
         source = event.setdefault("source", {})
-        actor = self.targets.actor_cid(event)
+        actor = actor_cid(event)
         if actor is not None and "conversation" not in source:
             try:
                 source["conversation"] = self.targets.conversation_snapshot(actor)

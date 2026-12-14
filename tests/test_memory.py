@@ -361,6 +361,24 @@ class TestMemoryMake:
         assert mem2.make("$MEM.a.-1", "b", "str") == "$MEM.a.0.b"
         assert isinstance(mem2["a"], MetaList) and mem2["a"][0]["b"] == ""
 
+    @pytest.mark.parametrize("ref", [
+        "$MEM.rows", "$MEM.a.-1.b", "$MEM.existing.-1.child", "$MEM.existing.-1.-1",
+    ])
+    def test_failed_make_keeps_missing_path_detached(self, ref):
+        mem = Memory()
+        mem["existing"] = MetaList([MetaDict(data={"initial": "value"})])
+        before = mem.to_image_dict()
+        with pytest.raises(IllegalOperationError, match="字典里不能用 -1"):
+            mem.make(ref, "-1", "str")
+        assert mem.to_image_dict() == before
+
+    def test_make_connects_nested_appends_at_their_actual_indices(self):
+        mem = Memory()
+        mem["existing"] = MetaList([MetaDict()])
+        path = mem.make("$MEM.existing.-1.rows.-1", "value", "str")
+        assert path == "$MEM.existing.1.rows.0.value"
+        assert mem["existing"][1]["rows"][0]["value"] == ""
+
     def test_make_on_device_path_raises(self):
         mem = Memory()
         mem.mount("dev", MemoryDevice())

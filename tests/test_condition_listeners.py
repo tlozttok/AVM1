@@ -72,18 +72,17 @@ class TestKernelCondition:
 
     def test_subtree_and_source_filter(self):
         core, root = _core()
+        assert root.cid == 0
         core.mem.make("$MEM", "box", "dict")
         core.mem.make("$MEM.box", "x", "str")
-        seen = []
-        core.events.add_observer(seen.append)
         h = _handler({"events": ["memory_write"], "phase": ["before"],
                       "target": {"kind": "subtree", "ref": "$MEM.box"},
-                      "source": {"mode": ["kernel"]}})
+                      "source": {"mode": ["kernel"]}},
+                     "def handle(event):\n    return {'payload': {'content': 'matched'}}")
         core.mem["h"] = h
         core.events.register_condition(0, "$MEM.h", tier="kernel", kernel_mode=True)
         MemoryWriteInstruction("w1", 0, {"ref": "$MEM.box.x", "content": "v"}).execute(core, root)
-        writes = [e for e in seen if e["event_type"] == "memory_write" and e["phase"] == "before"]
-        assert len(writes) == 1
+        assert core.mem["box"]["x"] == "matched"
 
 
 class TestUserPresets:

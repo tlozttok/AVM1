@@ -9,6 +9,7 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -310,6 +311,47 @@ class TestReboot:
 # ----------------------------------------------------------------------
 
 class TestReset:
+    @pytest.mark.parametrize("mode", ["reset", "reboot"])
+    def test_failed_cold_start_preserves_previous_generation(self, tmp_path, mode):
+        image = write_image(tmp_path)
+        core = load_core(image, THREE_TURNS)
+        core.attach_journal(core.journal_path)
+        run_turns(core, 1)
+        core.snapshot_to()
+        files = [Path(core.journal_path), Path(core.snapshot_path)]
+        before = [p.read_bytes() for p in files]
+        doc = json.loads(Path(image).read_text(encoding="utf-8"))
+        doc["init"] = "invalid"
+        Path(image).write_text(json.dumps(doc), encoding="utf-8")
+
+        with pytest.raises(ImageError, match="init"):
+            boot(image, mode=mode, refresh_models=False)
+        assert [p.read_bytes() for p in files] == before
+
+    @pytest.mark.parametrize("mode", ["reset", "reboot"])
+    def test_cold_start_allocates_init_and_guest_uids_in_new_generation(self, tmp_path, mode):
+        image = _guest_image(tmp_path)
+        old = boot(image, mode="reset", refresh_models=False)
+        run_turns(old, 1)
+        old.snapshot_to()
+        old_uids = {c.uid for c in old.conversations.values()}
+        # 已有归档占用第 1 代的文件名，下一次启动需要跳到第 3 代。
+        reserved = Path(out_path(image, "run.1.journal"))
+        reserved.write_text("reserved", encoding="utf-8")
+        new = boot(image, mode=mode, refresh_models=False)
+        assert reserved.read_text(encoding="utf-8") == "reserved"
+        assert new.journal_generation == 3
+        assert len(new.conversations) == 4
+        for conv in new.conversations.values():
+            assert conv.uid.startswith("u3-")
+            assert conv.uid not in old_uids
+            assert new.get_conversation_by_uid(conv.uid) is conv
+        new.snapshot_to()
+        resumed = boot(image, mode="resume", refresh_models=False)
+        assert {cid: c.uid for cid, c in resumed.conversations.items()} == {
+            cid: c.uid for cid, c in new.conversations.items()
+        }
+
     def test_reboot_without_journal_uses_snapshot_world_only(self, tmp_path):
         image = write_image(tmp_path, journal=False)
         core = load_core(image, THREE_TURNS)
@@ -410,6 +452,17 @@ class TestGeneration:
 # ----------------------------------------------------------------------
 
 class TestReplayAssertions:
+    def test_resume_refuses_unwritable_tail_before_first_turn(self, tmp_path):
+        image = write_image(tmp_path)
+        core = load_core(image, THREE_TURNS)
+        core.attach_journal(core.journal_path)
+        run_turns(core, 1)
+        core.snapshot_to()
+        with open(core.journal_path, "ab") as f:
+            f.write(b'{"seq":2')
+        with pytest.raises(JournalError, match="不能续写"):
+            boot(image, mode="resume", refresh_models=False)
+
     def test_snapshot_seq_ahead_of_journal_raises_journal_error(self, tmp_path):
         image = write_image(tmp_path)
         core = load_core(image, THREE_TURNS)

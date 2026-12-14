@@ -38,7 +38,7 @@ from typing import Optional
 
 from ..core import Core
 from ..image import ImageError, load_image, restore_guest_roles, start_cold
-from .journal import Journal, JournalError, apply_world_record, archive_file
+from .journal import Journal, JournalError, apply_world_record, archive_destination, archive_file
 from .snapshot import SnapshotError, read_snapshot, restore_world
 
 BOOT_MODES = ("auto", "resume", "reboot", "reset")
@@ -367,6 +367,7 @@ def _resume_journal_tail(core: Core, doc: dict) -> int:
             f"resume：重放结束 seq 不一致：内存={core.journal_seq}，"
             f"日志末={journal.last_seq()}"
         )
+    journal.require_appendable()
     return applied
 
 
@@ -423,25 +424,8 @@ def _replay_world_tail(core: Core, journal_path: Optional[str], after_seq: int,
     return applied, effects, expected
 
 
-def _start_new_generation(core: Core, journal_path: Optional[str],
-                          generation: int, *, bump_when_absent: bool) -> tuple:
-    """归档当前日志（若存在）并从 seq 0 开新代际；返回 (新代际, 归档路径)。
-
-    reboot 总是进入新代际（bump_when_absent=True）；reset 在没有任何已有恢复输入时
-    留在当前代际（首次启动的原始镜像没有上一代世界可归档）。
-    """
-    archived, archived_generation = archive_file(journal_path, generation)
-    if archived is not None or bump_when_absent:
-        new_generation = archived_generation + 1
-    else:
-        new_generation = generation
-    _begin_generation(core, journal_path, new_generation)
-    return new_generation, archived
-
-
-def _begin_generation(core: Core, journal_path: Optional[str], generation: int) -> None:
-    """把 Core 切到新代际：seq 归零、挂上（可能新建的）空日志文件。"""
-    core.journal_generation = generation
+def _begin_generation(core: Core, journal_path: Optional[str]) -> None:
+    """代际已在分配 UID 前确定。旧文件归档后才归零序号、挂载新日志。"""
     core.reset_journal_seq()
     if not journal_path:
         return
@@ -562,11 +546,13 @@ def _boot_reboot(image_path: str, snapshot_path: str, journal_path: Optional[str
     replayed, world_effects, _end = _replay_world_tail(
         core, journal_path, snapshot_seq, generation,
     )
+    # reboot 即使没有日志也进入新代际。先定 UID 前缀，冷启动失败时保留旧日志。
+    _, archived_generation = archive_destination(journal_path, generation)
+    core.journal_generation = archived_generation + 1
     start_cold(core)
-    new_generation, _archived = _start_new_generation(
-        core, journal_path, generation, bump_when_absent=True,
-    )
     core.check_invariants()
+    archive_file(journal_path, generation)
+    _begin_generation(core, journal_path)
     recovery = _new_recovery("reboot", last_exit)
     recovery["source"] = "snapshot"
     recovery["world_source"] = "snapshot+journal" if replayed else "snapshot"
@@ -583,16 +569,14 @@ def _boot_reset(image_path: str, snapshot_path: Optional[str],
                 host_flags: Optional[dict], checkpoint_in: Optional[str],
                 report_mode: str = "reset", services=None) -> Core:
     generation = _generation_hint(snapshot_path, journal_path)
-    core = load_image(Core(services=services), image_path, checkpoint_in=checkpoint_in,
-                      host_flags=host_flags)
-    archived_journal, archived_generation = archive_file(journal_path, generation)
-    # 快照是上一代世界的缓存：reset 后它没有意义，归档而不是留着让下一次 reboot 误用。
-    archived_snapshot, _snap_generation = archive_file(snapshot_path, archived_generation)
-    if archived_journal or archived_snapshot:
-        new_generation = archived_generation + 1
-    else:
-        new_generation = generation
-    _begin_generation(core, journal_path, new_generation)
+    journal_target, journal_gen = archive_destination(journal_path, generation)
+    snapshot_target, snapshot_gen = archive_destination(snapshot_path, journal_gen)
+    core = Core(services=services)
+    core.journal_generation = snapshot_gen + 1 if journal_target or snapshot_target else generation
+    load_image(core, image_path, checkpoint_in=checkpoint_in, host_flags=host_flags)
+    archive_file(journal_path, generation)
+    archive_file(snapshot_path, journal_gen)
+    _begin_generation(core, journal_path)
     recovery = _new_recovery(report_mode, last_exit)
     recovery["source"] = "cold"
     recovery["world_source"] = "image"

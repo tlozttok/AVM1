@@ -938,10 +938,18 @@ class Memory:
 
         # 先按引用解析（链接与设备别名透明）：能解析就直接当落点用
         node = self._resolve_make_target(real_ref, kind, display, space)
-        address_parts = list(display)
-        if node is None:
-            node, address_parts = self._build_make_path(kind, ref, parts, display, space)
-        return self._create_in_container(node, key, mem_type, address_parts, ref)
+        if node is not None:
+            return self._create_in_container(node, key, mem_type, list(display), ref)
+
+        node, address, pending = self._build_make_path(kind, ref, parts, display, space)
+        result = self._create_in_container(node, key, mem_type, address, ref)
+        # 末端创建也可能失败。先在树外组装缺失路径，最后一步才接到原树。
+        for parent, segment, child in reversed(pending):
+            if segment == "-1":
+                parent.append(child)
+            else:
+                parent[segment] = child
+        return result
 
     def _check_root_alias(self, space, kind: str, parts: list) -> None:
         """根别名：目标本身必须存在（根无效），不通过别名补建根目标。"""
@@ -966,7 +974,7 @@ class Memory:
 
     def _build_make_path(self, kind: str, ref: str, parts: list,
                          display: list, space) -> tuple:
-        """落点不存在：先拒绝设备路径，再沿路径把缺的段建出来。返回 (父容器, 地址段)。"""
+        """拒绝设备路径，返回末端容器、显示地址和待连接的路径段。"""
         if kind == "device":
             raise VMMemoryError(f"不支持在设备路径下创建新键：{ref}")
         split = self.split_path(ref, space=space)
@@ -1008,7 +1016,7 @@ class Memory:
         return not (result[0] == "memory" and result[2] is False)
 
     def _walk_make_path(self, segments: list, display: list, offset: int, ref: str) -> tuple:
-        """沿 make 的真实路径下钻并建出缺失段，返回 (终端容器, 地址显示段)。
+        """沿 make 的真实路径下钻，分配缺失段，暂不修改任何已有容器。
 
         先找最深可解析前缀（走既有 resolve_path，链接透明），再在普通 dict/list 上补建：
         缺失名字段按下一段推断类型（`-1` → list，否则 dict）；`-1` 段追加 dict 容器。
@@ -1027,6 +1035,7 @@ class Memory:
             except VMMemoryError:
                 continue
         address = list(display)
+        pending = []
 
         def display_index(real_index: int):
             return 1 + (real_index - offset) if real_index >= offset else None
@@ -1041,7 +1050,7 @@ class Memory:
                     node = node[seg]
                     continue
                 created = nodes.new_node('list' if next_seg == "-1" else 'dict')
-                node[seg] = created
+                pending.append((node, seg, created))
                 node = created
                 continue
             if isinstance(node, (list, MetaList)):
@@ -1051,10 +1060,10 @@ class Memory:
                     )
                 nodes.check_append_same_type(node, "dict")
                 created = nodes.new_node('dict')
-                node.append(created)
+                pending.append((node, seg, created))
                 di = display_index(j)
                 if di is not None:
-                    address[di] = str(len(node) - 1)
+                    address[di] = str(len(node))
                 node = created
                 continue
             if isinstance(node, LinkNode):
@@ -1062,7 +1071,7 @@ class Memory:
             if isinstance(node, str):
                 raise VMMemoryError(f"不能在字符串类型的路径下创建新键：{ref}")
             raise VMMemoryError(f"不支持在类型 {type(node).__name__} 下创建新键：{ref}")
-        return node, address
+        return node, address, pending
 
     def to_dict(self) -> dict:
         """返回底层字典的副本"""

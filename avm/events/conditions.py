@@ -15,7 +15,7 @@
 
 import json
 
-from .contracts import EVENT_TYPES
+from .contracts import EVENT_TYPES, actor_cid
 from ..exceptions import IllegalOperationError
 from ..types import MetaDict
 
@@ -253,6 +253,5 @@ class EventConditions:
         return True
 
     def _actor_conv(self, event: dict):
-        source = event.get("source") or {}
-        cid = source.get("initiator_cid") or (event.get("payload") or {}).get("actor_cid")
-        return self.core.get_conversation(cid) if isinstance(cid, int) else None
+        cid = actor_cid(event)
+        return self.core.get_conversation(cid) if cid is not None else None

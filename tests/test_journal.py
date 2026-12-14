@@ -64,6 +64,46 @@ class TestJournalFile:
         assert reopened.last_seq() == 1
         assert reopened.read() == [{"cid": 0, "seq": 1}]
 
+    @pytest.mark.parametrize("tail", [
+        b'{"seq": 2', b'{"value": "\xe4\xb8', b'bad\n{"seq": 2}\n', b'{"seq": 3}\n',
+    ])
+    def test_invalid_suffix_cannot_hide_acknowledged_appends(self, tmp_path, tail):
+        path = tmp_path / "j.jsonl"
+        original = b'{"seq": 1}\n' + tail
+        path.write_bytes(original)
+        journal = Journal(str(path))
+        assert journal.last_seq() == 1
+        with pytest.raises(JournalError):
+            journal.append({"cid": 1})
+        assert path.read_bytes() == original
+        journal.truncate(1)
+        assert journal.append({"cid": 2}) == 2
+        assert Journal(str(path)).read() == [{"seq": 1}, {"cid": 2, "seq": 2}]
+
+    def test_last_record_without_newline_can_be_extended(self, tmp_path):
+        path = tmp_path / "j.jsonl"
+        path.write_bytes(b'{"seq": 1}')
+        assert Journal(str(path)).append({"cid": 2}) == 2
+        assert Journal(str(path)).read() == [{"seq": 1}, {"cid": 2, "seq": 2}]
+
+    def test_failed_sync_requires_rescan_before_reusing_sequence(self, tmp_path, monkeypatch):
+        path = str(tmp_path / "j.jsonl")
+        journal = Journal(path)
+
+        def fail_sync(fd):
+            raise OSError("sync failed")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "fsync", fail_sync)
+            with pytest.raises(OSError, match="sync failed"):
+                journal.append({"cid": 1})
+        assert journal.last_seq() == 0
+        with pytest.raises(JournalError, match="不能续写"):
+            journal.append({"cid": 2})
+        # flush 已写出完整的一行，重开后按实际文件分配下一个序号。
+        assert Journal(path).append({"cid": 2}) == 2
+        assert [r["seq"] for r in Journal(path).read()] == [1, 2]
+
     def test_truncate_keeps_prefix(self, tmp_path):
         journal = Journal(str(tmp_path / "j.jsonl"))
         for _ in range(3):
@@ -74,6 +114,19 @@ class TestJournalFile:
 
 
 class TestReplay:
+    def test_failed_make_followed_by_delete_replays(self, tmp_path):
+        image = write_image(tmp_path)
+        mine = _run(image, [
+            ("", [{"call_id": "make", "cmd_type": "memory_make",
+                   "args": {"ref": "$MEM.rows", "key": "-1", "mem_type": "str"}}]),
+            ("", [{"call_id": "delete", "cmd_type": "memory_delete",
+                   "args": {"ref": "$MEM.rows"}}]),
+        ])
+        replayed, applied = _replay(image)
+        assert applied == 2
+        assert "rows" not in mine.mem
+        assert_same_state(mine, replayed)
+
     def test_replay_reproduces_end_state(self, tmp_path):
         image = write_image(tmp_path)
         mine = _run(image, THREE_TURNS)

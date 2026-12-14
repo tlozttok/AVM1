@@ -69,7 +69,7 @@ class Journal:
     """一条 JSONL 日志。seq 是单调递增的提交序号，由本类分配。
 
     append 每次打开、写一行、flush + fsync、关闭：崩溃最多丢最后半行，
-    读回时遇到解析失败的行就停在那里（半截日志 = 上一条提交后的状态）。
+    读回时遇到解析失败的行就停在那里。损坏的后缀保留给宿主处理，禁止在它后面续写。
     """
 
     def __init__(self, path: str):
@@ -80,7 +80,7 @@ class Journal:
         self._rescan()
 
     def _read_records(self):
-        """逐行解析已有记录；坏行/半行处停下，不再往后看。
+        """逐行返回 (记录, 是否有换行符)。坏行产出一次 None 作为损坏标记。
 
         这是日志文件的读取契约，`_rescan`（找 last_seq）与 `iter_records`（重放）
         都要遵守：一条解析不了的行意味着"上一代留下的内容或崩溃时的半行"，它后面
@@ -90,42 +90,59 @@ class Journal:
         """
         if not os.path.isfile(self.path):
             return
-        with open(self.path, "r", encoding="utf-8") as f:
+        # 按字节分行，避免末行截断的多字节字符影响前面完整记录的解码。
+        with open(self.path, "rb") as f:
             for line in f:
-                line = line.strip()
-                if not line:
+                if not line.strip():
                     continue
                 try:
-                    record = json.loads(line)
+                    record = json.loads(line.decode("utf-8"))
                 except ValueError:
+                    yield None, False
                     return
-                yield record
+                yield record, line.endswith(b"\n")
 
     def _rescan(self) -> None:
-        """扫描已有文件确定 last_seq；坏行/半行之后的内容忽略。"""
+        """记录可读前缀和物理文件尾是否一致。"""
         last = 0
-        for record in self._read_records():
+        self._append_error = None
+        self._needs_newline = False
+        for record, terminated in self._read_records():
             seq = record.get("seq") if isinstance(record, dict) else None
-            if not isinstance(seq, int) or seq != last + 1:
+            if type(seq) is not int or seq != last + 1:
+                self._append_error = "后续内容损坏或序号不连续，请保留原件并检查后续内容"
                 break
             last = seq
+            self._needs_newline = not terminated
         self._last_seq = last
+
+    def require_appendable(self) -> None:
+        """在恢复执行和追加之前检查，防止确认将来无法读到的提交。"""
+        if self._append_error:
+            raise JournalError(
+                f"日志 {self.path} 不能续写（seq={self._last_seq}）。{self._append_error}。"
+            )
 
     def append(self, record: dict) -> int:
         """追加一条记录并分配 seq，返回 seq。"""
         if not isinstance(record, dict):
             raise JournalError("日志记录必须是对象")
+        self.require_appendable()
         record = dict(record)
         seq = self._last_seq + 1
         record["seq"] = seq
         directory = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(directory, exist_ok=True)
         line = json.dumps(record, ensure_ascii=False)
+        # 写入中途失败时不能继续使用旧序号，必须重新打开并扫描。
+        self._append_error = "上一次写入未确认，请重新打开日志检查提交位置"
         with open(self.path, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+            f.write(("\n" if self._needs_newline else "") + line + "\n")
             f.flush()
             os.fsync(f.fileno())
         self._last_seq = seq
+        self._needs_newline = False
+        self._append_error = None
         return seq
 
     def iter_records(self, after_seq: int = 0):
@@ -133,9 +150,9 @@ class Journal:
 
         重放用这个接口：内存里只留一条记录，不把整段尾部读成列表。
         """
-        for record in self._read_records():
+        for record, _ in self._read_records():
             seq = record.get("seq") if isinstance(record, dict) else None
-            if not isinstance(seq, int):
+            if type(seq) is not int:
                 break
             if seq <= after_seq:
                 continue
@@ -169,15 +186,15 @@ class Journal:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
-        self._last_seq = records[-1]["seq"] if records else 0
+        self._rescan()
 
 
 # ----------------------------------------------------------------------
 # 代际切换（reboot / reset 归档当前代际日志）
 # ----------------------------------------------------------------------
 
-def archive_file(path: Optional[str], generation: int):
-    """把文件改名归档为 `<base>.<generation><ext>`；返回 (归档路径, 实际代际)。
+def archive_destination(path: Optional[str], generation: int):
+    """只计算 (归档路径, 实际代际)，让冷启动在创建对话前确定新代际。
 
     文件不存在时返回 (None, generation)——调用方据此判断"没有旧代际可归档"。
     目标重名（同一个代际被归档两次）时递增代际直到找到空位，避免覆盖旧档案；
@@ -189,8 +206,7 @@ def archive_file(path: Optional[str], generation: int):
         return None, generation
     try:
         if os.path.getsize(path) == 0:
-            # 空文件没有记录可归档：直接删掉，不算一个旧代际（首次 reset 不虚增代际）。
-            os.remove(path)
+            # 空文件没有记录可归档，首次 reset 不虚增代际。
             return None, generation
     except OSError:
         pass
@@ -198,8 +214,17 @@ def archive_file(path: Optional[str], generation: int):
     while True:
         target = f"{base}.{generation}{ext}"
         if not os.path.exists(target):
-            break
+            return target, generation
         generation += 1
+
+
+def archive_file(path: Optional[str], generation: int):
+    """启动检查通过后再移动旧文件。空日志没有需要归档的记录。"""
+    target, generation = archive_destination(path, generation)
+    if target is None:
+        if path and os.path.isfile(path) and os.path.getsize(path) == 0:
+            os.remove(path)
+        return None, generation
     directory = os.path.dirname(os.path.abspath(target))
     os.makedirs(directory, exist_ok=True)
     os.replace(path, target)

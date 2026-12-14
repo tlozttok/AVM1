@@ -92,15 +92,6 @@ class TargetProbe:
             "para_ref": conv.para_ref,
         }
 
-    @staticmethod
-    def actor_cid(event: dict):
-        """事件的动作发起者：先看来源对话，再看载荷里的 actor_cid。"""
-        source = event.get("source") or {}
-        for cid in (source.get("initiator_cid"), (event.get("payload") or {}).get("actor_cid")):
-            if isinstance(cid, int):
-                return cid
-        return None
-
     # ------------------------------------------------------------------
     # 节点读数
     # ------------------------------------------------------------------
