@@ -12,7 +12,7 @@ from avm.core import Core
 from avm.exceptions import APIError, KernelPanic, RunnerStop, VMMemoryError
 from avm.image import ImageError, load_image
 from avm.memory_device import MemoryDevice, OutputsListDevice
-from avm.python_server import create_plm
+from avm.execution.python_server import create_plm
 from avm.sandbox import exec_safe, safe_globals
 from avm.types import AssistantMessage, LinkNode, MetaDict, MetaList, ToolMessage
 

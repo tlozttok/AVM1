@@ -13,9 +13,9 @@
 
 from typing import List, Optional
 
-from .event_contracts import MAX_ANCESTORS_DEPTH, NORMAL_TIER
-from .modules import BASE_MODULES
-from .types import MetaDict, MetaList
+from .contracts import MAX_ANCESTORS_DEPTH, NORMAL_TIER
+from ..modules import BASE_MODULES
+from ..types import MetaDict, MetaList
 
 # "没这个节点"的哨兵：不能用 None——`$MEM` 下真的可以有 None 值。
 _MISSING = object()
@@ -107,7 +107,7 @@ class TargetProbe:
 
     @staticmethod
     def node_kind(node) -> str:
-        from .types import LinkNode
+        from ..types import LinkNode
         if isinstance(node, MetaDict):
             return "dict"
         if isinstance(node, MetaList):
@@ -323,7 +323,7 @@ class TargetProbe:
 
     def json_safe_node(self, node):
         """把内存节点摊成 {kind, meta, ctrl, value}；链接只给目标，不展开。"""
-        from .types import LinkNode, StrNode
+        from ..types import LinkNode, StrNode
         if isinstance(node, MetaDict):
             return {"kind": "dict", "meta": node.get_metadata(),
                     "ctrl": dict(node.get_ctrl()) if node.get_ctrl() else None,

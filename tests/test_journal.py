@@ -1,4 +1,4 @@
-"""回合级效果日志（avm/journal.py）测试。
+"""回合级效果日志（avm/persistence/journal.py）测试。
 
 验收（计划 A 批次）：日志重放一致、幂等、半截日志、投递/对话生命周期/监听器的
 效果可重放；全部用脚本化执行器，不调真实 API。
@@ -9,8 +9,8 @@ import os
 
 import pytest
 
-from avm.journal import Journal, JournalError
-from avm.snapshot import snapshot
+from avm.persistence.journal import Journal, JournalError
+from avm.persistence.snapshot import snapshot
 from persist_helpers import (
     assert_same_state, load_core, out_path, run_turns, write_image,
 )
@@ -200,7 +200,7 @@ class TestReplay:
 
 class TestApplyErrors:
     def test_missing_conversation_raises(self, tmp_path):
-        from avm.journal import apply
+        from avm.persistence.journal import apply
 
         image = write_image(tmp_path)
         core = load_core(image, THREE_TURNS)
@@ -212,7 +212,7 @@ class TestApplyErrors:
             apply(core, record)
 
     def test_unknown_effect_raises(self, tmp_path):
-        from avm.journal import apply
+        from avm.persistence.journal import apply
 
         image = write_image(tmp_path)
         core = load_core(image, THREE_TURNS)
@@ -483,7 +483,7 @@ class TestRecordShape:
 
 class TestDeviceMountReplay:
     def test_mount_effect_without_sha256_is_rejected(self, tmp_path):
-        from avm.journal import apply
+        from avm.persistence.journal import apply
 
         image = write_image(tmp_path)
         core = load_core(image)
@@ -501,7 +501,7 @@ class TestDeviceMountReplay:
 
 class TestPeriodicSnapshot:
     def test_snapshot_written_every_n_committed_turns(self, tmp_path):
-        from avm.snapshot import read_snapshot
+        from avm.persistence.snapshot import read_snapshot
 
         image = _image_with_snapshot_every(tmp_path, 2)
         core = load_core(image, FOUR_TURNS)

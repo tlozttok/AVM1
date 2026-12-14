@@ -18,10 +18,10 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 from .api_errors import classify_api_error
-from .exceptions import APIError
-from .instructions import build_tools
+from ..exceptions import APIError
+from ..instructions import build_tools
 from .llm_chat import parse_openai_models
-from .types import Conversation, MetaDict
+from ..types import Conversation, MetaDict
 
 _API_PARAM_KEYS = {
     "max_output_tokens", "temperature", "top_p", "reasoning_effort",

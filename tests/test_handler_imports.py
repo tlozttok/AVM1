@@ -8,7 +8,7 @@ import json
 import pytest
 
 from avm.core import Core
-from avm.events import EventHandlerError
+from avm.events.engine import EventHandlerError
 from avm.types import MetaDict, StrNode
 
 
@@ -120,13 +120,13 @@ class TestHandlerImportExecution:
 
 class TestSnapshotCompat:
     def test_listener_imports_roundtrip_through_snapshot(self):
-        from avm.events import listener_from_snapshot, listener_to_snapshot
+        from avm.events.engine import listener_from_snapshot, listener_to_snapshot
         record = {"listener_id": 1, "owner_cid": 0, "imports": ["math", "json", "re", "itertools"]}
         restored = listener_from_snapshot(listener_to_snapshot(record))
         assert restored["imports"] == ["math", "json", "re", "itertools"]
 
     def test_old_snapshot_listener_without_imports_keeps_baseline(self):
-        from avm.snapshot import restore, snapshot
+        from avm.persistence.snapshot import restore, snapshot
         core = _core()
         conv = core.start("sys", "user")
         ref = _handler_node(core, "h", IMPORT_IT, _exact_condition())

@@ -7,7 +7,7 @@
   第二轮返回纯文本结束交互 → 系统空闲，面板对话取得执行权（顶栏显示「空闲」）；
 - `shell` 对话（名字来自节点数据，用于命令台默认目标）平时休眠，收到
   `send_instruction` 后回一句 `shell 收到：<内容>` 然后结束交互；
-- `$MEM.inputs` / `$MEM.outputs` 挂操作面板宿主的 IO 设备（`avm/io_devices.py`），
+- `$MEM.inputs` / `$MEM.outputs` 挂操作面板宿主的 IO 设备（`avm/host/io_devices.py`），
   输出流由后台线程持续写入，供底部系统日志条断言。
 
 它不在 `avm/` 里改任何东西，也不给 `python -m avm.console` 加标志：这是测试基建。
@@ -30,7 +30,7 @@ if str(ROOT) not in sys.path:
 
 from avm.console import Console, serve  # noqa: E402
 from avm.core import Core  # noqa: E402
-from avm.io_devices import IOInputDevice, IOOutputDevice  # noqa: E402
+from avm.host.io_devices import IOInputDevice, IOOutputDevice  # noqa: E402
 from avm.memory_device import StringDevice  # noqa: E402
 from avm.types import LinkNode, MetaDict, StrNode  # noqa: E402
 

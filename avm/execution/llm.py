@@ -17,10 +17,10 @@ import time
 from typing import Optional
 
 from .api_errors import classify_api_error
-from .exceptions import APIError
+from ..exceptions import APIError
 from .executor import assistant_from_events, return_calls_from_assistant
 from .llm_chat import LMU
-from .types import Conversation, MetaDict
+from ..types import Conversation, MetaDict
 
 
 def _adapter_error(message: str) -> APIError:

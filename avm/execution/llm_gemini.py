@@ -18,9 +18,9 @@ from typing import Optional
 import httpx
 
 from .api_errors import classify_api_error
-from .exceptions import APIError
-from .instructions import build_tools
-from .types import Conversation, MetaDict
+from ..exceptions import APIError
+from ..instructions import build_tools
+from ..types import Conversation, MetaDict
 
 _DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 _DEFAULT_VERSION = "v1beta"

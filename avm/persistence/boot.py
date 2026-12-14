@@ -36,8 +36,8 @@ import re
 import sys
 from typing import Optional
 
-from .core import Core
-from .image import ImageError, load_image, restore_guest_roles, start_cold
+from ..core import Core
+from ..image import ImageError, load_image, restore_guest_roles, start_cold
 from .journal import Journal, JournalError, apply_world_record, archive_file
 from .snapshot import SnapshotError, read_snapshot, restore_world
 
@@ -59,7 +59,7 @@ def start_core(
 
     api_error_policy 是宿主覆盖：传了才装（旧语义：回调返回 retry/reload/exit）。
     缺省不装，内核走内置策略——余额不足暂停、上下文超限跳过对话、其余重试，
-    超过 `core.api_error_max_retries` 后暂停。终端三选项策略（avm/runner_prompt.py）
+    超过 `core.api_error_max_retries` 后暂停。终端三选项策略（avm/host/runner_prompt.py）
     仍可供显式传入的宿主使用。
     """
     if api_error_policy is not None:

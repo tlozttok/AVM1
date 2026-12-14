@@ -12,7 +12,7 @@ from avm.core import Core
 from avm.exceptions import VMMemoryError
 from avm.image import load_image
 from avm.modules import BASE_MODULES, MODULE_CATALOG, grantable_module_names
-from avm.snapshot import restore, snapshot
+from avm.persistence.snapshot import restore, snapshot
 
 
 def _core():

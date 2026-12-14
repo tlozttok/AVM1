@@ -272,7 +272,7 @@ class TestReasoningContent:
         assert d2["reasoning_content"] == "思考"
 
     def test_reverse_parse_preserves_reasoning(self):
-        from avm.python_server import message_list_from_api_dict
+        from avm.execution.python_server import message_list_from_api_dict
 
         msgs = message_list_from_api_dict([
             {"role": "assistant", "content": "ok", "reasoning_content": "思考", "tool_calls": None},

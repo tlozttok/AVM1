@@ -7,11 +7,11 @@
 from typing import Optional
 
 from .executor import assemble_messages, commit_round, parse_json_args
-from .instructions import build_imports, build_tools
+from ..instructions import build_imports, build_tools
 from .python_server import (
     HOST_ONLY_PLMS, PLM_REGISTRY, PLMServer, create_plm,
 )
-from .types import Conversation, MetaDict
+from ..types import Conversation, MetaDict
 
 _PLM_PARAMS_NOTE = "只有 model 有效；tools 由内核注入；LLM 参数无效"
 _PLM_OPERATOR_NOTE = "只能由宿主创建（plm.operator 需要注入操作员通道）；不能由镜像声明"

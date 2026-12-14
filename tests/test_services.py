@@ -142,7 +142,7 @@ def test_bind_console_conversation_uses_plm_service():
 # ----------------------------------------------------------------------
 
 def test_llm_service_from_env_assembles_only_configured_interfaces():
-    from avm.llm import LLMService
+    from avm.execution.llm import LLMService
 
     service = LLMService.from_env(env={"OPENAI_API_KEY": "k"}, load_env=False)
     assert sorted(service.interfaces().keys()) == ["chat", "responses"]
@@ -158,7 +158,7 @@ def test_llm_service_from_env_assembles_only_configured_interfaces():
 
 
 def test_services_from_env_reads_process_environment(monkeypatch):
-    from avm.services import services_from_env
+    from avm.execution.services import services_from_env
 
     monkeypatch.setenv("OPENAI_API_KEY", "k")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -169,7 +169,7 @@ def test_services_from_env_reads_process_environment(monkeypatch):
 
 def test_boot_accepts_injected_services(tmp_path):
     import json as _json
-    from avm.boot import boot
+    from avm.persistence.boot import boot
 
     image = {
         "meta": {"version": 1},

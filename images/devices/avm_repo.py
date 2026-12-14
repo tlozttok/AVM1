@@ -85,7 +85,7 @@ class RepoDevice(MemoryDevice):
       可以收窄，空表示全部。未跟踪与 .gitignore 忽略的文件不在地址空间内，`.env`、
       `docs/private/` 这类内容因此读不到。
     - 只读：三个写入落点都抛 `MemoryTypeError`——整路径写入走 `set_value`，子路径写入在
-      `Memory.set_by_path` 里先走 `__getitem__`（`avm/memory.py`）。设备不发布事件，
+      `Memory.set_by_path` 里先走 `__getitem__`（`avm/memory/tree.py`）。设备不发布事件，
       不参与监听授权（`authorize_listener` 保持基类的拒绝）。
     - 越界拒绝：绝对路径、含 `..` 段的路径、解析后落在仓库外的符号链接，都抛 `VMMemoryError`。
     - 装载期校验：root 存在且是 git 工作树，否则抛 `VMMemoryError`；镜像启动会以
@@ -381,7 +381,7 @@ class RepoDevice(MemoryDevice):
         return self._help(verb)
 
     # 只读：Memory.set_by_path 对整路径走 set_value，对子路径先走 __getitem__ 再走
-    # __setitem__（avm/memory.py）。三处都挡住，写入得到 Error 工具响应，内核不受影响。
+    # __setitem__（avm/memory/tree.py）。三处都挡住，写入得到 Error 工具响应，内核不受影响。
 
     def set_value(self, value: Any) -> None:
         raise MemoryTypeError("AVMRepo 是只读设备，不允许写入")

@@ -7,7 +7,7 @@ import pytest
 from avm.core import Core
 from avm.exceptions import VMMemoryError
 from avm.image import load_image, ImageError
-from avm.memory import Memory
+from avm.memory.tree import Memory
 from avm.types import MetaDict, MetaList, LinkNode
 
 DEVICE_CODE = '''
@@ -555,7 +555,7 @@ class TestImagePlms:
         # 否则 create_sub 的命名空间校验会拒绝 para 里的 model。
         assert "plm.demo" in _catalog_plm_names(core)
         # 内建表不被镜像改写
-        from avm.python_server import PLM_REGISTRY
+        from avm.execution.python_server import PLM_REGISTRY
         assert "plm.demo" not in PLM_REGISTRY
 
     def test_declared_plm_runs_as_conversation(self, tmp_path):

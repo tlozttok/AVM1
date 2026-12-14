@@ -19,9 +19,9 @@ from avm.core import (
     _instruction_registry,
     _build_conversation,
 )
-from avm.events import EVENT_TYPES
+from avm.events.engine import EVENT_TYPES
 from avm.exceptions import VMMemoryError, MemoryKeyNotFoundError
-from avm.memory import Memory
+from avm.memory.tree import Memory
 from avm.memory_device import MemoryDevice
 from avm.types import MetaDict, StrNode
 
@@ -964,7 +964,7 @@ class TestMissingCoverage:
 
 class TestSplitPath:
     def test_split_path_boundaries(self):
-        from avm.memory import Memory
+        from avm.memory.tree import Memory
 
         mem = Memory()
         mem.mount("box", _DummyDevice())
@@ -977,7 +977,7 @@ class TestSplitPath:
 
     def test_mount_under_existing_mount_rejected(self):
         """链接节点里放不下第二个挂载点：box 已挂载时不能再挂 box.dev。"""
-        from avm.memory import Memory
+        from avm.memory.tree import Memory
 
         mem = Memory()
         mem.mount("box", _DummyDevice())

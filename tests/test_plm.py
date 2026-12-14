@@ -5,7 +5,7 @@ import json
 import pytest
 
 from avm.sandbox import SecurityError, check_code, safe_globals, exec_safe
-from avm.python_server import create_plm
+from avm.execution.python_server import create_plm
 
 
 class TestSandbox:

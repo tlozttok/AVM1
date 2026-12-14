@@ -1,4 +1,4 @@
-"""重启快照（avm/snapshot.py）测试。
+"""重启快照（avm/persistence/snapshot.py）测试。
 
 验收（计划 A 批次）：快照往返（cid/历史/批次/监听器/设备表一致、不变量通过）、
 快照 + 日志尾部 = 完整状态、Python 对话续跑（跨轮状态从 $MEM 读）、宿主 --restore
@@ -11,10 +11,10 @@ import os
 
 import pytest
 
-from avm.boot import boot
+from avm.persistence.boot import boot
 from avm.core import PANEL_CID
 from avm.image import ImageError
-from avm.snapshot import SnapshotError, read_snapshot, snapshot, write_atomic
+from avm.persistence.snapshot import SnapshotError, read_snapshot, snapshot, write_atomic
 from avm.types import Conversation, SystemMessage
 from persist_helpers import (
     assert_same_state, load_core, out_path, run_core, run_turns,

@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-from avm.boot import boot, write_snapshot
+from avm.persistence.boot import boot, write_snapshot
 from avm.console import Console, serve
 from avm.core import Core
 from avm.image import load_image

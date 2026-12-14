@@ -10,8 +10,8 @@ import httpx
 import pytest
 
 from avm.exceptions import APIError
-from avm.llm import LLMService
-from avm.llm_anthropic import AnthropicAdapter
+from avm.execution.llm import LLMService
+from avm.execution.llm_anthropic import AnthropicAdapter
 from avm.types import (
     AssistantMessage, Conversation, MetaDict, SystemMessage, ToolMessage,
     UserMessage, reasoning_part, text_part, tool_call_part,

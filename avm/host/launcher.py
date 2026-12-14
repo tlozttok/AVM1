@@ -17,12 +17,12 @@ import json
 import os
 import sys
 
-from .boot import (
+from ..persistence.boot import (
     add_core_dump_args, add_mode_arg, add_restore_arg, boot, dump_on_death,
     write_snapshot,
 )
-from .exceptions import ImageError, RunnerStop, VMMemoryError
-from .journal import JournalError
+from ..exceptions import ImageError, RunnerStop, VMMemoryError
+from ..persistence.journal import JournalError
 
 
 def main(argv=None) -> int:

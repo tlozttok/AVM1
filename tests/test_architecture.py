@@ -6,48 +6,54 @@ report-service-layer-2026-11-17.md。
 """
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 AVM = Path(__file__).resolve().parent.parent / "avm"
+EXECUTION = AVM / "execution"
 
 
 def _imports(path: Path):
-    """返回 (全部相对导入的模块名, 顶层 import 的原始模块名)。"""
+    """按所在子包解析相对导入，同时检查绝对导入和函数内导入。"""
+    package = ".".join(path.parent.relative_to(AVM.parent).parts)
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    relative, top = [], []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
-            relative.append(node.module.split(".")[0])
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                module = alias.name.split(".")[0]
-                top.append(module)
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
-            top.append(node.module.split(".")[0])
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                top.append(alias.name.split(".")[0])
-    return relative, top
+
+    def modules(nodes):
+        result = set()
+        for node in nodes:
+            if isinstance(node, ast.ImportFrom):
+                base = resolve_name("." * node.level + (node.module or ""), package)
+                names = [base] + [f"{base}.{alias.name}" for alias in node.names]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            for name in names:
+                if name.startswith("avm."):
+                    result.add(name.rsplit(".", 1)[-1])
+                else:
+                    result.add(name.split(".")[0])
+        return result
+
+    return modules(ast.walk(tree)), modules(tree.body)
 
 
 def test_R1_service_modules_do_not_import_core():
-    for name in ("llm", "llm_chat", "llm_responses", "llm_anthropic",
-                 "llm_gemini", "plm", "executor", "services"):
-        relative, _ = _imports(AVM / f"{name}.py")
-        assert "core" not in relative, f"avm/{name}.py 不得 import core（含函数内）"
+    for path in EXECUTION.rglob("*.py"):
+        relative, _ = _imports(path)
+        assert "core" not in relative, f"{path} 不得 import core（含函数内）"
 
 
 def test_R2_executor_does_not_import_llm_or_plm():
-    relative, _ = _imports(AVM / "executor.py")
+    relative, _ = _imports(EXECUTION / "executor.py")
     assert "llm" not in relative and "plm" not in relative
 
 
 def test_R2b_llm_and_plm_do_not_import_each_other():
-    llm_rel, _ = _imports(AVM / "llm.py")
-    plm_rel, _ = _imports(AVM / "plm.py")
-    assert "plm" not in llm_rel, "avm/llm.py 不得 import plm"
-    assert "llm" not in plm_rel, "avm/plm.py 不得 import llm"
+    llm_rel, _ = _imports(EXECUTION / "llm.py")
+    plm_rel, _ = _imports(EXECUTION / "plm.py")
+    assert "plm" not in llm_rel, "avm/execution/llm.py 不得 import plm"
+    assert "llm" not in plm_rel, "avm/execution/plm.py 不得 import llm"
 
 
 def test_R2c_instructions_does_not_import_core():
@@ -62,7 +68,8 @@ def test_R3_core_top_level_has_no_protocol_or_service_impl():
 
 
 def test_R4_l0_modules_do_not_import_openai():
-    for name in ("types", "exceptions", "memory", "capabilities", "modules",
+    for name in ("types", "exceptions", "memory/tree", "memory/codec", "memory/nodes",
+                 "capabilities", "modules",
                  "sandbox", "memory_device"):
         relative, top = _imports(AVM / f"{name}.py")
         assert "openai" not in top and "openai" not in relative, f"L0 模块 {name}.py 依赖 openai"

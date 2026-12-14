@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from avm.api_errors import classify_api_error
+from avm.execution.api_errors import classify_api_error
 from avm.core import Core
 from avm.exceptions import APIError, VMMemoryError
 

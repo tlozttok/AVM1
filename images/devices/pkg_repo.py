@@ -511,7 +511,7 @@ class PackageRepoDevice(MemoryDevice):
         )
 
     # 只读：Memory.set_by_path 对整路径走 set_value（装载命令），对子路径先走
-    # __getitem__ 再走 __setitem__（avm/memory.py）。子路径两处都挡住。
+    # __getitem__ 再走 __setitem__（avm/memory/tree.py）。子路径两处都挡住。
 
     def __getitem__(self, key: str) -> Any:
         raise MemoryTypeError(

@@ -142,7 +142,7 @@ def out_path(image_path, name):
 
 def state_view(core):
     """参与"恢复是否一致"比较的字段（快照里除来源信息以外的全部段）。"""
-    from avm.snapshot import snapshot
+    from avm.persistence.snapshot import snapshot
 
     doc = snapshot(core)
     return {

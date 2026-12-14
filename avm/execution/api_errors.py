@@ -161,7 +161,7 @@ def resolve_action(policy, error, attempt, executor) -> str:
     """问宿主 API 失败怎么办，返回 retry / reload / exit。
 
     没装策略、策略自己出错、返回未知动作，一律按退出处理：停下等一个不会来的
-    选择比退出更糟。终端三选项策略在 avm/runner_prompt.py。
+    选择比退出更糟。终端三选项策略在 avm/host/runner_prompt.py。
 
     ``policy`` 为 None 也走退出（调用方已先判空，这里兜底让函数自洽，免得别的
     调用点忘了判空就静默继续）。

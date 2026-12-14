@@ -28,7 +28,7 @@ from avm.core import Core, PANEL_CID
 from avm.instructions import CloseInstruction, CreateInstruction, MemoryReadInstruction
 from avm.exceptions import MemoryTypeError
 from avm.image import load_image
-from avm.snapshot import snapshot
+from avm.persistence.snapshot import snapshot
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE_IMAGE = os.path.join(REPO, "images", "base", "base.json")

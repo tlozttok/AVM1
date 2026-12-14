@@ -12,7 +12,7 @@ import queue
 import pytest
 
 from avm.core import Core
-from avm.python_server import OperatorPLM, PLM_REGISTRY, create_plm
+from avm.execution.python_server import OperatorPLM, PLM_REGISTRY, create_plm
 
 
 def _seed(mem, ref, value):

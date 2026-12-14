@@ -24,7 +24,7 @@ from .core import Core, _build_conversation, _derive_child_caps
 from .capabilities import grant_target_segments
 from .exceptions import IllegalOperationError, ImageError, VMMemoryError
 from .memory_device import MemoryDevice, BUILTIN_DEVICE_CLASSES
-from .python_server import PLM_REGISTRY, PLMServer
+from .execution.python_server import PLM_REGISTRY, PLMServer
 from .types import MetaDict, MetaList, LinkNode, StrNode
 
 IMAGE_VERSION = 1
@@ -685,7 +685,7 @@ def load_image(core: Core, image_path: str, checkpoint_in: Optional[str] = None,
     """把系统镜像加载进一个空核心并完成全部装载配置（不运行）。
 
     生命周期三段里的第二段：创建空核心（Core()）→ 加载镜像（本函数）→ 启动核心
-    （avm/boot.py 的 start_core；宿主通常直接用加载区的 boot() 走完三段）。
+    （avm/persistence/boot.py 的 start_core；宿主通常直接用加载区的 boot() 走完三段）。
 
     checkpoint_in：调试用——启动时加载单对话检查点（跳过 init，恢复为就绪对话）。
     restore：重启恢复的内部细节——跳过 init（对话与内存稍后由重启快照/日志恢复），
@@ -842,7 +842,7 @@ def _start_conversations(core: Core, image: dict, meta: dict,
     """按启动模式建对话：恢复 / 单对话检查点 / init / 空镜像，再决定是否起 guest。"""
     init = image.get("init")
     # guest 程序声明是镜像事实：装载期校验形状，冷启动在 init 之后创建对话，
-    # 恢复路径先暂存，resume 按 attrs 找回（见 avm.boot 的三种启动模式）。
+    # 恢复路径先暂存，resume 按 attrs 找回（见 avm.persistence.boot 的三种启动模式）。
     guest_decl = _parse_guest_programs(meta.get("guest_programs"))
     core.guest_programs_decl = guest_decl
     core.strict_scheduler = bool(guest_decl)
@@ -924,7 +924,7 @@ def main(argv=None) -> int:
     实现在 avm.launcher：本模块只负责把镜像解析进空内核，启动与收尾属于宿主。
     这样 image 不必反向依赖 boot（boot 依赖本模块的 load_image）。
     """
-    from .launcher import main as _launcher_main
+    from .host.launcher import main as _launcher_main
     return _launcher_main(argv)
 
 

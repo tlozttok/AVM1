@@ -48,10 +48,10 @@ import os
 import sys
 from typing import List, Optional
 
-from .capabilities import AddressSpace
-from .exceptions import VMMemoryError, IllegalOperationError
-from .memory import Memory
-from .types import (
+from ..capabilities import AddressSpace
+from ..exceptions import VMMemoryError, IllegalOperationError
+from ..memory.tree import Memory
+from ..types import (
     Conversation, MetaDict, MetaList, PANEL_CID,
     batch_from_dict, message_from_dict,
 )
@@ -645,7 +645,7 @@ def _effect_delivery(core, effect) -> None:
 
 
 def _effect_listener_register(core, effect) -> None:
-    from .events import listener_from_snapshot
+    from ..events.engine import listener_from_snapshot
 
     data = effect.get("listener")
     if not isinstance(data, dict):
@@ -657,7 +657,7 @@ def _effect_listener_register(core, effect) -> None:
 
 
 def _effect_listener_modify(core, effect) -> None:
-    from .events import listener_from_snapshot
+    from ..events.engine import listener_from_snapshot
 
     listener_id = effect.get("listener_id")
     replacement = listener_from_snapshot(effect["listener"])
@@ -687,7 +687,7 @@ def _effect_listener_cancel_all(core, effect) -> None:
 
 
 def _effect_device_mount(core, effect) -> None:
-    from .image import mount_device_entry
+    from ..image import mount_device_entry
 
     mount = effect.get("mount")
     spec = effect.get("spec")
@@ -718,7 +718,7 @@ def _effect_device_unmount(core, effect) -> None:
 
 def _effect_module_register(core, effect) -> None:
     """重放运行期模块注册；模块已在目录里（快照/init 已注册）时幂等跳过。"""
-    from .modules import MODULE_CATALOG
+    from ..modules import MODULE_CATALOG
 
     spec = effect.get("spec")
     if not isinstance(spec, dict):

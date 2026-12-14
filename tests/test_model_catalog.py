@@ -11,8 +11,8 @@ import pytest
 
 from avm.core import MODEL_CATALOG_KEY, Core, LMU
 from avm.image import ImageError, load_image
-from avm.llm import LLMService
-from avm.services import Services
+from avm.execution.llm import LLMService
+from avm.execution.services import Services
 from avm.types import MetaDict, MetaList
 
 

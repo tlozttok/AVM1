@@ -16,7 +16,7 @@ from avm.exceptions import (
     MemoryTypeError,
     VMMemoryError,
 )
-from avm.memory import Memory
+from avm.memory.tree import Memory
 from avm.memory_device import LinkDevice, MemoryDevice
 from avm.types import MetaDict, MetaList, LinkNode
 

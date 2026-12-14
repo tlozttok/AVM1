@@ -12,13 +12,13 @@ import time
 
 import pytest
 
-from avm.boot import boot
+from avm.persistence.boot import boot
 from avm.console import Console, ConsoleConflict
 from avm.core import Core, PANEL_CID
 from avm.exceptions import KernelPanic
 from avm.image import ImageError, load_image
-from avm.journal import Journal, JournalError
-from avm.snapshot import read_snapshot, write_atomic
+from avm.persistence.journal import Journal, JournalError
+from avm.persistence.snapshot import read_snapshot, write_atomic
 from persist_helpers import (
     ScriptedLMU, assert_same_state, load_core, out_path, run_turns, write_image,
 )

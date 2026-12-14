@@ -41,8 +41,8 @@ from urllib.parse import urlparse, parse_qs
 
 from .instructions import build_tools as _build_tools, instruction_registry as _instruction_registry
 from .exceptions import VMMemoryError, RunnerStop
-from .io_bus import IOBus
-from .io_devices import IOInputDevice, IOOutputDevice
+from .host.io_bus import IOBus
+from .host.io_devices import IOInputDevice, IOOutputDevice
 from .memory_device import MemoryDevice, MetaListDevice
 from .types import MetaDict, MetaList, LinkNode, StrNode
 
@@ -503,7 +503,7 @@ class ConsoleView:
         return {"ref": target, "node": _jsonable(self.core.unwrap(target, for_llm=False), node_view=True)}
 
     def listeners(self) -> dict:
-        from .events import EventSystem
+        from .events.engine import EventSystem
         return {
             "listeners": [dict(l) for l in self.core.events.listeners],
             "editable_fields": list(EventSystem.EDITABLE_FIELDS),
@@ -1501,8 +1501,8 @@ def _build_parser() -> argparse.ArgumentParser:
                         help="关闭单客户端准入（默认一次只允许一个面板客户端）")
     parser.add_argument("--checkpoint-in", metavar="PATH",
                         help="调试用：启动时加载单对话检查点（跳过 init）")
-    from .boot import add_core_dump_args, add_mode_arg
-    from .llm_config import add_llm_config_arg
+    from .persistence.boot import add_core_dump_args, add_mode_arg
+    from .execution.llm_config import add_llm_config_arg
     add_core_dump_args(parser)
     add_mode_arg(parser)
     add_llm_config_arg(parser)
@@ -1515,9 +1515,9 @@ def _boot_core(args):
     返回 None 而不是抛：镜像错误是运行者的输入问题，控制台该给一行提示、
     退出码 1，不给 traceback。
     """
-    from .boot import boot
-    from .llm_config import LLMConfigError
-    from .services import services_from_host
+    from .persistence.boot import boot
+    from .execution.llm_config import LLMConfigError
+    from .execution.services import services_from_host
     from .exceptions import VMMemoryError
     from .image import ImageError
 
@@ -1639,7 +1639,7 @@ def _shutdown(core, console, server, clean_exit: bool) -> None:
     console.running = False
     console.lifecycle = "stopped"
     if clean_exit:
-        from .boot import write_snapshot
+        from .persistence.boot import write_snapshot
         write_snapshot(core)
     persist_to = getattr(core, "persist_to", None)
     if persist_to:
@@ -1680,7 +1680,7 @@ def main(argv=None) -> int:
     except BaseException as e:
         # 内核死亡：先落现场快照，再保留原始 traceback 往上抛
         clean_exit = False
-        from .boot import dump_on_death
+        from .persistence.boot import dump_on_death
         dump_on_death(core, e, args.core_dump)
         raise
     finally:

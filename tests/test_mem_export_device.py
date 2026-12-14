@@ -9,7 +9,7 @@ import pytest
 
 from avm.core import Core
 from avm.exceptions import MemoryTypeError, VMMemoryError
-from avm.memory_codec import deserialize_node, serialize_node
+from avm.memory.codec import deserialize_node, serialize_node
 from avm.types import LinkNode, MetaDict, MetaList, StrNode
 
 DEVICE_FILE = Path(__file__).resolve().parents[1] / "images" / "devices" / "mem_export.py"

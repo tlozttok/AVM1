@@ -3,9 +3,9 @@ from .core import Core, LMU, \
     Instruction, CreateInstruction, CreateSubInstruction, \
     MemoryReadInstruction, MemoryWriteInstruction, MemoryMakeInstruction, \
     EditMetadataInstruction, SendInstruction, CloseInstruction, ListenEventInstruction
-from .events import EventSystem, EVENT_TYPES
+from .events.engine import EventSystem, EVENT_TYPES
 from .info_devices import ListenersDevice
-from .memory import Memory
+from .memory.tree import Memory
 from .types import MetaDict, MetaList, LinkNode, Conversation, UserMessageBatch, \
     SystemMessage, UserMessage, AssistantMessage, ToolMessage, message_to_api_dict
 from .exceptions import VMSyntaxError, VMMemoryError, VMResourceError, \

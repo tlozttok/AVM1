@@ -12,10 +12,10 @@ import os
 
 import pytest
 
-from avm.boot import boot
+from avm.persistence.boot import boot
 from avm.console import OperatorChannel
 from avm.image import ImageError
-from avm.snapshot import SnapshotError, write_atomic
+from avm.persistence.snapshot import SnapshotError, write_atomic
 from persist_helpers import (
     load_core, run_turns, write_image,
 )

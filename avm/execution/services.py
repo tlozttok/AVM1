@@ -2,7 +2,7 @@
 
 计划 plan-service-layer-2026-11-17 批次 S5。Core 通过构造参数拿到 `Services`；
 默认实例由 `default_services()` 装配。这是唯一同时 import llm 与 plm 的模块，
-`avm/llm.py` 与 `avm/plm.py` 互不 import。
+`avm/execution/llm.py` 与 `avm/execution/plm.py` 互不 import。
 """
 
 from .llm import LLMService
@@ -30,7 +30,7 @@ def services_from_host(config_path=None, load_env: bool = True) -> Services:
     """宿主启动时用：有 LLM 供应方配置则按配置装配，否则回退旧的 env 单 provider。
 
     配置错误抛 `LLMConfigError`（由宿主打印并退出）；配置文件路径优先级见
-    `avm/llm_config.py`。
+    `avm/execution/llm_config.py`。
     """
     from .llm_config import load_providers
 

@@ -13,10 +13,10 @@ from openai import OpenAI
 from dotenv import load_dotenv
 
 from .api_errors import classify_api_error
-from .exceptions import APIError
+from ..exceptions import APIError
 from .executor import assemble_messages, commit_round
-from .instructions import build_tools
-from .types import Conversation, MetaDict
+from ..instructions import build_tools
+from ..types import Conversation, MetaDict
 
 
 class LMU:

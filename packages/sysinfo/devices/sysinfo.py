@@ -34,7 +34,7 @@
 环境变量按白名单读取，并强制屏蔽疑似机密的键（*KEY*/*TOKEN*/*SECRET*/*PASSWORD* 等）。
 
 只读：整路径写入走 set_value，子路径写入在 Memory.set_by_path 里先走 __getitem__
-（avm/memory.py），三处都抛 MemoryTypeError。不实现 after_event（设备不发事件），不
+（avm/memory/tree.py），三处都抛 MemoryTypeError。不实现 after_event（设备不发事件），不
 覆写 authorize_listener（保持基类拒绝监听），错误信息不回显写入内容。
 
 本文件不提供镜像。镜像里的声明形状：

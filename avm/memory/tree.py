@@ -1,13 +1,13 @@
 """AVM 内存系统定义"""
 from types import MappingProxyType
 from typing import Any, List, Optional
-from . import memory_codec
-from . import memory_nodes as nodes
-from .types import MetaList, MetaDict, LinkNode, StrNode
-from .exceptions import (VMMemoryError, IllegalOperationError, MemoryKeyNotFoundError, MemoryIndexOutOfRangeError,
+from . import codec as memory_codec
+from . import nodes
+from ..types import MetaList, MetaDict, LinkNode, StrNode
+from ..exceptions import (VMMemoryError, IllegalOperationError, MemoryKeyNotFoundError, MemoryIndexOutOfRangeError,
                           MemoryTypeError, MemoryCircularReferenceError, MemoryLinkBrokenError)
-from .capabilities import AddressSpace, MEM_ROOT_NAME
-from .memory_device import MemoryDevice
+from ..capabilities import AddressSpace, MEM_ROOT_NAME
+from ..memory_device import MemoryDevice
 
 
 _MAX_PATH_SEGMENTS = 64  # 单条引用的段数上限（戊4）
@@ -1109,7 +1109,7 @@ class Memory:
     def from_tree(cls, tree: dict) -> "Memory":
         """从镜像 mem 段（顶层键 → 显式节点）构建内存。
         注意：kind=device 的标记节点已在镜像加载器中处理，此处不接收。"""
-        from .types import MetaDict
+        from ..types import MetaDict
 
         mem = cls()
         mem.replace_root(MetaDict(data={k: memory_codec.deserialize_node(v) for k, v in tree.items()}))

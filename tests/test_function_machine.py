@@ -5,7 +5,7 @@ import json
 
 
 from avm.core import Core
-from avm.python_server import create_plm, PLM_REGISTRY
+from avm.execution.python_server import create_plm, PLM_REGISTRY
 from avm.types import MetaDict
 
 

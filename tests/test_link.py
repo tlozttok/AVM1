@@ -7,7 +7,7 @@ import pytest
 from avm.core import Core, MemoryReadInstruction, EditMetadataInstruction, _build_conversation
 from avm.exceptions import MemoryCircularReferenceError, VMMemoryError, MemoryKeyNotFoundError
 from avm.image import ImageError, load_image
-from avm.memory import Memory
+from avm.memory.tree import Memory
 from avm.memory_device import LinkDevice, BUILTIN_DEVICE_CLASSES
 from avm.types import MetaDict, MetaList, LinkNode
 

@@ -19,8 +19,8 @@ import pytest
 
 from avm.console import Console, serve
 from avm.core import Core
-from avm.io_bus import IOBus
-from avm.io_devices import IOInputDevice, IOOutputDevice
+from avm.host.io_bus import IOBus
+from avm.host.io_devices import IOInputDevice, IOOutputDevice
 from avm.memory_device import InputsListDevice, OutputsListDevice, StringDevice
 
 

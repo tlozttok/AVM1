@@ -10,7 +10,7 @@ import pytest
 
 from avm.core import Core
 from avm.image import ImageError, load_image
-from avm.memory import Memory
+from avm.memory.tree import Memory
 from avm.types import MetaDict, MetaList, StrNode
 
 

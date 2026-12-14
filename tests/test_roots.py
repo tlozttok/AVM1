@@ -13,7 +13,7 @@ import pytest
 from avm.capabilities import ALL_TOOL_NAMES, AddressSpace, Capability
 from avm.core import Core
 from avm.exceptions import MemoryLinkBrokenError, VMMemoryError
-from avm.memory import Memory
+from avm.memory.tree import Memory
 from avm.types import LinkNode, MetaDict, StrNode
 
 

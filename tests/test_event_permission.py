@@ -17,7 +17,7 @@ from avm.core import (
     MemoryReadInstruction,
     
 )
-from avm.events import KERNEL_TIER, NORMAL_TIER
+from avm.events.engine import KERNEL_TIER, NORMAL_TIER
 from avm.types import MetaDict, MetaList, StrNode
 
 

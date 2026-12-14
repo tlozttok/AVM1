@@ -16,8 +16,8 @@
 import threading
 from typing import Any
 
-from .exceptions import MemoryIndexOutOfRangeError, MemoryTypeError, VMMemoryError
-from .memory_device import MetaListDevice, input_queue_tools
+from ..exceptions import MemoryIndexOutOfRangeError, MemoryTypeError, VMMemoryError
+from ..memory_device import MetaListDevice, input_queue_tools
 
 
 class IOInputDevice(MetaListDevice):

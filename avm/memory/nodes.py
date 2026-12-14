@@ -13,16 +13,16 @@ memory.py 反过来 import 它，所以这里不能出现对 Memory 的引用。
 """
 from typing import Any, Optional
 
-from .capabilities import MEM_ROOT_NAME
-from .exceptions import (
+from ..capabilities import MEM_ROOT_NAME
+from ..exceptions import (
     IllegalOperationError,
     MemoryIndexOutOfRangeError,
     MemoryKeyNotFoundError,
     MemoryTypeError,
     VMMemoryError,
 )
-from .memory_device import MemoryDevice
-from .types import LinkNode, MetaDict, MetaList, StrNode
+from ..memory_device import MemoryDevice
+from ..types import LinkNode, MetaDict, MetaList, StrNode
 
 
 def show_path(parts) -> str:

@@ -12,7 +12,7 @@ from avm.modules import (
     sandbox_globals,
     shared_view,
 )
-from avm.python_server import create_plm
+from avm.execution.python_server import create_plm
 from avm.sandbox import SecurityError, check_code
 
 ALLOWED = {"math", "json", "re", "itertools"}
@@ -151,7 +151,7 @@ class TestEventHandlerNamespace:
 
     def test_handler_cannot_reach_json_submodule(self):
         from avm.core import Core
-        from avm.events import EventHandlerError
+        from avm.events.engine import EventHandlerError
         core = Core()
         handler = "def handle(event):\n    return {'content': str(json.decoder)}\n"
         with pytest.raises(EventHandlerError, match="AttributeError"):

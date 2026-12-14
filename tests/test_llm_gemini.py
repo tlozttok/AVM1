@@ -9,8 +9,8 @@ import httpx
 import pytest
 
 from avm.exceptions import APIError
-from avm.llm import LLMService
-from avm.llm_gemini import GeminiAdapter
+from avm.execution.llm import LLMService
+from avm.execution.llm_gemini import GeminiAdapter
 from avm.types import (
     AssistantMessage, Conversation, MetaDict, SystemMessage, ToolMessage,
     UserMessage, reasoning_part, text_part, tool_call_part,

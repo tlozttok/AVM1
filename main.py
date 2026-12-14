@@ -19,15 +19,15 @@ import json
 import os
 import sys
 
-from avm.boot import (
+from avm.persistence.boot import (
     add_core_dump_args, add_mode_arg, add_restore_arg, boot, dump_on_death,
     write_snapshot,
 )
 from avm.exceptions import VMMemoryError, RunnerStop
 from avm.image import ImageError
 from avm.monitor import Monitor
-from avm.llm_config import LLMConfigError, add_llm_config_arg
-from avm.services import services_from_host
+from avm.execution.llm_config import LLMConfigError, add_llm_config_arg
+from avm.execution.services import services_from_host
 
 
 def _load_config(path: str) -> dict:

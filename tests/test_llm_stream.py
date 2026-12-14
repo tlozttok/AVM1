@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from avm.exceptions import APIError
-from avm.executor import assistant_from_events
-from avm.llm import LLMService
+from avm.execution.executor import assistant_from_events
+from avm.execution.llm import LLMService
 from avm.types import Conversation, MetaDict, SystemMessage, UserMessage
 
 

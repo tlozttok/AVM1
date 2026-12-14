@@ -6,7 +6,7 @@
 import json
 import os
 
-from avm.boot import dump_on_death
+from avm.persistence.boot import dump_on_death
 from avm.core import Core
 from avm.image import load_image
 from avm.exceptions import KernelPanic

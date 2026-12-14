@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Dict, Optional, Type
 
 from .capabilities import MODE_KERNEL
-from .events import build_event
+from .events.engine import build_event
 from .exceptions import IllegalOperationError, VMMemoryError
-from .journal import conversation_create_payload
-from .memory_nodes import check_new_key
+from .persistence.journal import conversation_create_payload
+from .memory.nodes import check_new_key
 from .modules import BASE_MODULES, grantable_module_names
 from .types import Conversation, MetaDict
 

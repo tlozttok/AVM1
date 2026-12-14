@@ -9,7 +9,7 @@ import pytest
 
 from avm.core import Core, _instruction_registry
 from avm.image import load_image
-from avm.python_server import PYTHON_TOOL_SPECS, create_plm
+from avm.execution.python_server import PYTHON_TOOL_SPECS, create_plm
 from avm.sandbox import SecurityError
 
 

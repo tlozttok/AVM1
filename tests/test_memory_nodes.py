@@ -13,7 +13,7 @@ from avm.exceptions import (
     MemoryKeyNotFoundError,
     MemoryTypeError,
 )
-from avm.memory_nodes import (
+from avm.memory.nodes import (
     assign,
     check_access,
     check_append_same_type,

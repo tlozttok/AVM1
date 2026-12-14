@@ -8,7 +8,7 @@ import json
 
 from avm.capabilities import ALL_TOOL_NAMES, Capability
 from avm.core import Core, _build_tools
-from avm.python_server import create_plm
+from avm.execution.python_server import create_plm
 from avm.types import MetaDict
 
 

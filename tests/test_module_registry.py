@@ -18,7 +18,7 @@ from avm.modules import (
     registered_module_descriptors,
 )
 from avm.sandbox import SecurityError
-from avm.snapshot import SnapshotError, restore, snapshot
+from avm.persistence.snapshot import SnapshotError, restore, snapshot
 from avm.types import MetaDict, MetaList, StrNode
 
 
@@ -240,7 +240,7 @@ class TestPersistence:
             restore(Core(), doc)
 
     def test_journal_effect_idempotent(self, tmp_path):
-        from avm.journal import _effect_module_register, is_world_effect
+        from avm.persistence.journal import _effect_module_register, is_world_effect
         core = _core(tmp_path)
         spec = {
             "name": "mylib",

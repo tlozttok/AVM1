@@ -9,7 +9,7 @@
 import json
 from typing import Optional, Protocol, runtime_checkable
 
-from .types import AssistantMessage, Conversation, reasoning_part, tool_call_part
+from ..types import AssistantMessage, Conversation, reasoning_part, tool_call_part
 
 
 @runtime_checkable

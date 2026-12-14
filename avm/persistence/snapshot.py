@@ -25,14 +25,14 @@ import json
 import os
 import time
 
-from .events import listener_from_snapshot, listener_to_snapshot
+from ..events.engine import listener_from_snapshot, listener_to_snapshot
 from .journal import apply_scheduler, scheduler_to_snapshot
-from .modules import (
+from ..modules import (
     MODULE_CATALOG, SecurityError as ModuleSecurityError,
     register_module_from_source, registered_module_descriptors,
 )
-from .memory import Memory
-from .types import MetaDict
+from ..memory.tree import Memory
+from ..types import MetaDict
 
 SNAPSHOT_FORMAT = "avm.snapshot"
 SNAPSHOT_VERSION = 5
@@ -177,7 +177,7 @@ def restore_world(core, doc: dict) -> None:
     """reboot 的世界段恢复：内存/设备来源表/安全配置/para/next_cid，不碰对话态。
 
     对话、监听器、调度全部丢弃（init 稍后重跑）；日志尾部里的世界类效果由
-    `avm.boot` 在这之后重放。`_next_cid` 取快照记录，保证重启后 cid 继续增长。
+    `avm.persistence.boot` 在这之后重放。`_next_cid` 取快照记录，保证重启后 cid 继续增长。
     """
     doc = _validate_doc(doc)
     _rebuild_memory_and_devices(core, doc)
@@ -216,7 +216,7 @@ def _validate_doc(doc: dict) -> dict:
 
 
 def _rebuild_memory_and_devices(core, doc: dict) -> None:
-    from .image import mount_device_entry
+    from ..image import mount_device_entry
 
     old_devices = dict(core.mem.devices)
     specs = doc.get("device_specs") or {}
@@ -318,7 +318,7 @@ def _rebuild_conversations(core, doc: dict) -> list:
     完再挂到重建出的宿主对话上（见 `_reattach_host_children`）。普通父对话缺失仍是
     快照损坏，报 `SnapshotError`。
     """
-    from .types import Conversation, PANEL_CID
+    from ..types import Conversation, PANEL_CID
 
     core.clear_conversations()
     core.restore_schedule(None, [], [])

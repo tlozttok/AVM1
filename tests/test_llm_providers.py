@@ -7,11 +7,11 @@ import json
 
 import pytest
 
-from avm.llm import LLMService
-from avm.llm_config import (
+from avm.execution.llm import LLMService
+from avm.execution.llm_config import (
     LLMConfigError, load_providers, resolve_config_path,
 )
-from avm.services import services_from_host
+from avm.execution.services import services_from_host
 from avm.types import MetaDict
 
 
@@ -155,7 +155,7 @@ class TestServiceProviders:
         assert service.provider_names("responses") == ["default"]
 
     def test_legacy_adapters_constructor_wraps_default(self):
-        from avm.llm_chat import LMU
+        from avm.execution.llm_chat import LMU
         adapter = LMU()
         service = LLMService(adapters={"chat": adapter})
         assert service.provider_names("chat") == ["default"]

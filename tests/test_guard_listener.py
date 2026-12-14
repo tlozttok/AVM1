@@ -14,7 +14,7 @@ import pytest
 
 from avm.capabilities import ALL_TOOL_NAMES, Capability
 from avm.core import Core, ListenEventInstruction
-from avm.journal import Journal, JournalError
+from avm.persistence.journal import Journal, JournalError
 from avm.exceptions import IllegalOperationError
 from avm.types import MetaDict, StrNode
 

@@ -22,23 +22,23 @@ import copy
 import sys
 from typing import TYPE_CHECKING, Any, List, Optional
 
-from .capabilities import AddressSpace
-from .event_conditions import EventConditions, condition_leaf
-from .event_contracts import (  # noqa: F401  (对外转出，见下方说明)
+from ..capabilities import AddressSpace
+from .conditions import EventConditions, condition_leaf
+from .contracts import (  # noqa: F401  (对外转出，见下方说明)
     EVENT_TYPES,
     KERNEL_TIER,
     LISTENER_TIERS,
     MAX_ANCESTORS_DEPTH,
     NORMAL_TIER,
 )
-from .event_targets import TargetProbe
-from .exceptions import IllegalOperationError, VMMemoryError
-from .modules import BASE_MODULES, catalog_exports, import_function, shared_view
-from .sandbox import check_code, safe_globals
-from .types import MetaDict
+from .targets import TargetProbe
+from ..exceptions import IllegalOperationError, VMMemoryError
+from ..modules import BASE_MODULES, catalog_exports, import_function, shared_view
+from ..sandbox import check_code, safe_globals
+from ..types import MetaDict
 
 if TYPE_CHECKING:  # 只为静态检查：core 反向依赖本模块，运行期导入会成环
-    from .core import Core
+    from ..core import Core
 
 # 生命周期事件：通配监听与创建/关闭/监听注册的权限规则与内存事件不同
 LIFECYCLE_TYPES = {
@@ -58,7 +58,7 @@ MEMORY_EVENT_TYPES = {
 }
 
 # 层级名与祖先深度上限住在 event_contracts（事件系统与目标探针共用）；这里重新
-# 导出，`from .events import NORMAL_TIER` 这类外部写法不用改。
+# 导出，`from .engine import NORMAL_TIER` 这类外部写法不用改。
 
 # kernel 级 source_context 的截断上限（消息条数）；超出的旧消息不放进载荷
 SOURCE_CONTEXT_MAX_MESSAGES = 20

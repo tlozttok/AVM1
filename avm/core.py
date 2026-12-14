@@ -15,7 +15,7 @@ from .capabilities import (
     check_root_name, default_kernel_caps, path_is_prefix, targets_prefix_free,
 )
 from .exceptions import IllegalOperationError, VMMemoryError, APIError, RunnerStop, KernelPanic
-from .api_errors import (
+from .execution.api_errors import (
     CONTEXT_LIMIT,
     INSUFFICIENT_BALANCE,
     category_and_detail,
@@ -26,16 +26,16 @@ from .api_errors import (
 )
 from .types import SystemMessage, UserMessage, Conversation, LinkNode
 from .types import message_to_dict, batch_to_dict, tool_exchange
-from .memory import Memory
-from .memory_nodes import check_new_key
+from .memory.tree import Memory
+from .memory.nodes import check_new_key
 from .monitor import Monitor
 from .modules import (
     BASE_MODULES, ModuleCatalogDevice, ModuleLoaderDevice,
     grantable_module_names, module_descriptor, register_module_from_source,
     register_module as register_catalog_module,
 )
-from .events import EventSystem, build_event, EVENT_TYPES
-from .journal import (
+from .events.engine import EventSystem, build_event, EVENT_TYPES
+from .persistence.journal import (
     JOURNAL_RECORD_VERSION, Journal, JournalError, apply as apply_journal_record,
     conversation_create_payload, scheduler_delta,
 )
@@ -46,8 +46,8 @@ from .info_devices import (
 from .interrupts import InterruptTable
 
 # 指令集与工具面（计划 S1：从 core.py 抽到 instructions.py；旧名保留兼容）
-from .executor import Executor, assemble_messages, commit_round, parse_json_args
-from .services import Services, default_services
+from .execution.executor import Executor, assemble_messages, commit_round, parse_json_args
+from .execution.services import Services, default_services
 from .instructions import (
     Instruction, MemoryReadInstruction, MemoryWriteInstruction, MemoryMakeInstruction,
     MemoryDeleteInstruction, EditMetadataInstruction, CreateInstruction, CreateSubInstruction,
@@ -539,7 +539,7 @@ class Core:
         self.host_flags: Dict[str, Any] = {}
         # 宿主侧 IO 总线：由 console 宿主安装。与 host_flags 一样是宿主事实，
         # 不属于镜像内容、不进 $MEM；旧 $MEM.inputs / $MEM.outputs 设备不读它，
-        # 操作面板宿主的 IO 设备由 Console 单独挂载（见 avm/io_devices.py）。
+        # 操作面板宿主的 IO 设备由 Console 单独挂载（见 avm/host/io_devices.py）。
         self.io_bus = None
         # 操作面板的生命周期：宿主请求停止（关机的安全点标志）。
         self._stop_requested: bool = False
@@ -561,7 +561,7 @@ class Core:
         # API 失败时的运行者策略：callable(error, attempt) -> "retry" | "reload" | "exit"。
         # 这是宿主覆盖：装了它，内核不再套用内置的三类处置；没装时由
         # `advance_conversation` 按分类决定（余额不足暂停 / 上下文超限跳过 / 其余重试）。
-        # 终端提示见 avm/runner_prompt.py，由宿主显式安装。
+        # 终端提示见 avm/host/runner_prompt.py，由宿主显式安装。
         self.api_error_policy = None
         # 内置 API 失败策略：余额不足暂停、上下文超限跳过对话、其余重试。
         # 连续失败达到这个次数就暂停执行；镜像 meta.api_error.max_retries 覆盖，
@@ -1394,7 +1394,7 @@ class Core:
 
     def snapshot_to(self, path: Optional[str] = None) -> str:
         """写重启快照（默认镜像声明的 snapshot_to）；返回落点。"""
-        from .snapshot import snapshot, write_atomic
+        from .persistence.snapshot import snapshot, write_atomic
 
         target = path or self.snapshot_path
         if not target:
@@ -1405,7 +1405,7 @@ class Core:
 
     def restore_from(self, path: str) -> dict:
         """从重启快照恢复（替换调度/对话/内存/监听器/设备表）；返回快照文档。"""
-        from .snapshot import read_snapshot, restore
+        from .persistence.snapshot import read_snapshot, restore
 
         doc = read_snapshot(path)
         restore(self, doc)
@@ -2821,9 +2821,9 @@ class Core:
 def __getattr__(name):
     """兼容旧导入路径：LMU/PLMExecutor 已迁到服务模块（计划 S5）。"""
     if name == "LMU":
-        from .llm_chat import LMU
+        from .execution.llm_chat import LMU
         return LMU
     if name == "PLMExecutor":
-        from .plm import PLMExecutor
+        from .execution.plm import PLMExecutor
         return PLMExecutor
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

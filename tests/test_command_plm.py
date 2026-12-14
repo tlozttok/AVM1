@@ -4,7 +4,7 @@ from avm.exceptions import MemoryKeyNotFoundError
 import json
 
 from avm.core import Core
-from avm.python_server import COMMAND_TOOLS, create_plm, PLM_REGISTRY, CommandPLM
+from avm.execution.python_server import COMMAND_TOOLS, create_plm, PLM_REGISTRY, CommandPLM
 from avm.types import MetaDict
 
 

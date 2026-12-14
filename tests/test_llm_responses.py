@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from avm.exceptions import APIError
-from avm.llm import LLMService
-from avm.llm_responses import ResponsesAdapter
+from avm.execution.llm import LLMService
+from avm.execution.llm_responses import ResponsesAdapter
 from avm.types import (
     AssistantMessage, Conversation, MetaDict, SystemMessage, ToolMessage,
     UserMessage, provider_part, reasoning_part, text_part, tool_call_part,
