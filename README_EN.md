@@ -8,6 +8,20 @@ Terminology is defined in [CONTEXT.md](CONTEXT.md).
 
 [中文](README.md)
 
+## Source layout
+
+The runtime loop lives in `avm/core.py` and the instruction set in `avm/instructions.py`. The image loader and console entry points remain in `avm/image.py` and `avm/console.py`.
+
+| Package | Responsibilities |
+| --- | --- |
+| `avm/execution/` | Execution protocol, LLM adapters and PLM execution |
+| `avm/memory/` | Address resolution, node operations and serialization |
+| `avm/events/` | Event dispatch, conditions, targets and contracts |
+| `avm/persistence/` | Boot modes, snapshots and journal replay |
+| `avm/host/` | Terminal launcher, operator prompts and console IO |
+
+Internal imports follow the package layout, for example `from avm.persistence.journal import Journal`. Image devices can continue to use `avm.memory.Memory`, `avm.memory_device` and `avm.memory_codec`.
+
 ## Document Index
 
 - [CONTEXT.md](CONTEXT.md) — glossary (conversation, child conversation, sub conversation, link, name, end of interaction vs. end of individual, etc.)

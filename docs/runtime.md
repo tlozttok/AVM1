@@ -175,7 +175,7 @@ Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话�
 - `plm`：列表，每项 `name`（`plm.simple` 等）、`required`、`params`（`只有 model 有效；tools 由内核注入；LLM 参数无效`）与来自类文档串首行的说明；宿主独占的 PLM（如 `plm.operator`）不列进这个列表——模型目录是对话可见面。
 - `summary`：一段紧凑文本，一次 `memory_read` 就能拿到目录基本数据（一行 `default`；每个接口一行 `params` 参数名与 provider 名单；每个 provider 一行 `source` + `models` 的 id 列表，取不到清单时附 `.<api>.<provider>.reason`；一行 PLM 名单）。逐模型元数据（`name` / `context_window` / …）仍在 `llm.interfaces.<api>.providers.<provider>.models` 节点里按需读。`summary` 是派生字段：目录安装与刷新时重建，不受「镜像里已有的字段不覆盖」约束。
 - 名字（`plm.*` 与带点的模型 id）装在列表项的 `name` / `id` 字段里，不当键——`$MEM` 寻址按点号切段，带点的键读不回来。
-- `Core.refresh_model_catalog(timeout)` 对每个已装配的 `(接口, provider)` 各拉一次上游 `GET {base_url}/models`，填进该 provider 的 `models`：信封校验与字段归一化由适配器的 `parse_models` 负责（OpenAI / Anthropic / Gemini 三种信封各自防御解析），单 provider 失败只写该 provider 的 `source`/`reason`，不抛、不影响其它 provider。配置里给了静态 `models` 的 provider 在取不到时保留静态清单并标 `source="config"`。清单只当参考：取不到时不拦启动，也不拦模型名。宿主在启动时调一次（`avm/boot.py` 的 `start_core`）。
+- `Core.refresh_model_catalog(timeout)` 对每个已装配的 `(接口, provider)` 各拉一次上游 `GET {base_url}/models`，填进该 provider 的 `models`：信封校验与字段归一化由适配器的 `parse_models` 负责（OpenAI / Anthropic / Gemini 三种信封各自防御解析），单 provider 失败只写该 provider 的 `source`/`reason`，不抛、不影响其它 provider。配置里给了静态 `models` 的 provider 在取不到时保留静态清单并标 `source="config"`。清单只当参考：取不到时不拦启动，也不拦模型名。宿主在启动时调一次（`avm/persistence/boot.py` 的 `start_core`）。
 
 ### 宿主 LLM 供应方配置
 
@@ -649,7 +649,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 一个 JSON 文件 + 若干设备 Python 文件 = 一个标准 AVM 系统镜像。规范见 [docs/system-image.md](system-image.md)，要点：
 
-**生命周期三段**（`avm/boot.py` 是加载区，把三段串起来给宿主用）：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。宿主通常只调 `boot(image_path)`。
+**生命周期三段**（`avm/persistence/boot.py` 是加载区，把三段串起来给宿主用）：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。宿主通常只调 `boot(image_path)`。
 
 - **显式节点**：内存每个节点都是 `{ "kind": "str"|"dict"|"list"|"device"|"link", "meta"?, "ctrl"?, "value" }`，无任何隐式转换（str 也必须显式包装）。`kind="device"` 是任意层级都可出现的可读性标记，实际挂载在 `devices` 段；`kind="link"` 用 `target` 声明链接（`$MEM` 地址或设备标识符），不写 `value`。
 - **para**：`ctrl.type="para"` 的 dict 节点存放模型调用参数（`model`、`temperature`、`use_tool`、`extra_body`、`reasoning_effort` 等），均以字符串存储，每次调用 API 前把数值型参数转回数值。
@@ -714,7 +714,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 一轮 = 一次推理 + 该轮产生的全部指令。执行完回到 `Core.advance_conversation` 的安全点（`monitor.record` 之后）记一条记录；API 失败的重试/跳过回合与未捕获异常不提交，该回合视为未发生。
 
-一条记录是**有序变化序列**（`v=3`，完整形状见 `avm/journal.py` 模块 docstring）：`{"v": 3, "generation", "seq", "cid", "at", "changes": [...]}`。`changes` 按执行顺序列出：
+一条记录是**有序变化序列**（`v=3`，完整形状见 `avm/persistence/journal.py` 模块 docstring）：`{"v": 3, "generation", "seq", "cid", "at", "changes": [...]}`。`changes` 按执行顺序列出：
 
 - `message`：本轮真正追加进历史的消息（上一轮指令产生的 tool 响应、投递进来的 user 内容、assistant 消息）——按实际追加记，不按生成它的效果推导：before 事件处理器可以改写 payload，指令最终写入的值才是状态；
 - `effect`：语义效果——内存写/建/删、`edit_metadata`、对话创建/关闭/删除、投递、监听器注册/修改/取消、设备装卸。重放期间不调模型、不派发事件、不访问设备；设备写只记审计条目（`device_write`），重放时跳过；
@@ -733,7 +733,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 ### 重启快照（snapshot，缓存）
 
-`avm/snapshot.py`；`format="avm.snapshot"`、`version=5`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、监听器、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 cid/parent_cid/待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
+`avm/persistence/snapshot.py`；`format="avm.snapshot"`、`version=5`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、监听器、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 cid/parent_cid/待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
 
 `Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）。`Core.restore_from(path)` 顺序：清空调度/对话/监听器 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 cid 重建对话与父子引用 → 恢复监听器 → 安全配置/para_ref/下一个 cid → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
 
@@ -826,7 +826,7 @@ LLM 响应中的 `reasoning_content`（思维链）被完整存入对话历史�
 - **内核恐慌**：六条具名不变量（调度互斥、活跃有来源、历史配对、值域、设备表一致、预算计数）在每轮安全点自检，违反即 `KernelPanic` 并留监测帧。可判定的输入不该走到这里——出现说明某条边界少了一条判定。
 - **内核缺陷**：约定错误类之外的异常不再被读路径吞掉；记录监测帧后向上抛，进程退出。
 
-API 调用失败（缺 key、断网、超时、限流、余额不足、上下文超限）按原因分类处置（`avm/api_errors.py` 收分类与处置：`classify_api_error` / `category_and_detail` 是纯分类，`resolve_action` / `remember_failure` / `retry_limit` 是策略动作）：
+API 调用失败（缺 key、断网、超时、限流、余额不足、上下文超限）按原因分类处置（`avm/execution/api_errors.py` 收分类与处置：`classify_api_error` / `category_and_detail` 是纯分类，`resolve_action` / `remember_failure` / `retry_limit` 是策略动作）：
 
 - **余额不足**（HTTP 402，或消息含 `insufficient_quota` / `insufficient balance` / `余额` / `billing` / `payment` / `credit`）：暂停执行，不重试、不关闭对话。429 的普通限流不含这些标记，归入“其它”。
 - **上下文超限**（HTTP 400/413/422 且消息含 `context_length_exceeded` / `maximum context length` / `context window` / `too many tokens` / `exceeds the maximum` / `上下文` / `token limit`）：跳过该对话——不关闭、不重试、不消费待发输入；普通对话回休眠等待再次被唤醒（亚对话不能留在等待链外，给父补一条 `Error:` 后按用完即删删除个体），分类信息记在对话运行态的 `last_api_error` 上，随后继续调度其他对话。回收/总结由软件任务负责：读 `$MEM.conversations.<cid>.context` 与 `.messages` 后决定裁剪、总结或显式关闭。能解析出上限时一并记录（如 `maximum context length is 128000 tokens` → 128000）。
@@ -834,7 +834,7 @@ API 调用失败（缺 key、断网、超时、限流、余额不足、上下文
 
 **暂停执行**的语义：`core.paused = True`，`core.pause_reason`（人类可读）与 `core.pause_category` 可读；`run()` 在下一个安全点返回，不抛异常、不写快照、不关闭对话。宿主负责恢复：`Core.clear_api_pause()` 清除暂停并重置本次重试计数，然后再次进入 `run()`；控制台宿主还会先看 -1 面板有没有待处理行为，有就先让面板跑一轮（见「API 暂停生命周期」），没有就直接续跑原对话；暂停期间 force-stop 仍可用。对话自己的错误信息不写内存树，读 `$MEM.conversations.<cid>.context` 可取上下文摘要与最近一次 API 失败。
 
-宿主仍可通过 `Core.api_error_policy` 覆盖内置策略（回调返回 `retry` / `reload` / `exit`，语义与旧版相同）；`start_core()` 缺省不再安装终端提示策略，`avm/runner_prompt.py` 仅供显式传入的宿主使用。
+宿主仍可通过 `Core.api_error_policy` 覆盖内置策略（回调返回 `retry` / `reload` / `exit`，语义与旧版相同）；`start_core()` 缺省不再安装终端提示策略，`avm/host/runner_prompt.py` 仅供显式传入的宿主使用。
 
 **一个工具调用只写一条工具响应**。after 事实事件的发布失败只记 stderr（fail-open），不改调用者看到的返回值——发布属于观测面，让它再写一条同 `call_id` 的响应会破坏"assistant 的 `tool_calls` 与 tool 消息一一配对"，下一次请求会被 API 拒绝。同理，亚对话的返回通道只在第一次完成时使用：再次完成不写回父对话（亚对话本不该被再次唤醒，这条是兜底）；亚对话在返回前被关闭时，内核给父补一条 `Error: 亚对话（cid=N）在返回结果前被关闭`。**亚对话不能向主对话（含祖先）发送消息**：`send_instruction` 会返回 `Illegal:`，返回只能走 `create_sub` 的通道；对等待返回的父对话，`send_instruction` 与事件 `notify` 的内容只进批次、不唤醒它。
 

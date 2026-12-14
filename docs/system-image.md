@@ -192,7 +192,7 @@ init 强制内核态：程序 `ctrl.caps.mode` 声明 `user` 时装载报 `Image
 
 ## 启动流程
 
-生命周期显式三段（`avm/boot.py` 是加载区）：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, image_path)`，要求核心还没有对话，否则抛 `ImageError`）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。宿主通常只调 `boot(image_path)`，三段串在一起。
+生命周期显式三段（`avm/persistence/boot.py` 是加载区）：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, image_path)`，要求核心还没有对话，否则抛 `ImageError`）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。宿主通常只调 `boot(image_path)`，三段串在一起。
 
 **加载镜像**依次做：
 

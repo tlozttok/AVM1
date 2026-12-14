@@ -81,6 +81,20 @@ Windows 上如果控制台是英文 locale（cp1252），入口脚本打印的�
 - 尚未发布 release。接口仍在变动，镜像格式以 `docs/system-image.md` 为准。
 - 许可证 AGPL-3.0：个人使用、修改、分发都可以；把它嵌进对外提供的服务需要同样开源。
 
+## 源码导航
+
+运行循环在 `avm/core.py`，指令定义在 `avm/instructions.py`。镜像装载和控制台入口分别是 `avm/image.py` 和 `avm/console.py`。
+
+| 目录 | 从哪里读起 |
+| --- | --- |
+| `avm/execution/` | `executor.py` 定义执行协议，`services.py` 组装 LLM 与 PLM 执行服务 |
+| `avm/memory/` | `tree.py` 解析地址和操作节点，`nodes.py` 检查节点规则，`codec.py` 负责序列化 |
+| `avm/events/` | `engine.py` 处理事件，`conditions.py`、`targets.py` 和 `contracts.py` 定义条件、目标与事件约定 |
+| `avm/persistence/` | `boot.py` 选择启动方式，`snapshot.py` 恢复基线，`journal.py` 重放之后的变化 |
+| `avm/host/` | 终端启动、交互提示、控制台 IO 总线和设备 |
+
+内部导入随目录迁移，例如 `from avm.persistence.journal import Journal`。镜像设备仍可使用 `avm.memory.Memory`、`avm.memory_device` 和 `avm.memory_codec`。
+
 ## 文档索引
 
 - [CONTEXT.md](CONTEXT.md) — 术语表（对话、子对话、亚对话、链接、名字、交互结束 / 个体结束等）
