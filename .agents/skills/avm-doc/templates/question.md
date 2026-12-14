@@ -7,7 +7,7 @@ expires: <YYYY-MM-DD | never>
 promotes-to: <path | none>
 ---
 
-# 提问稿：<主题>
+# <机制与待决事项>问题单
 
 **时间**: <YYYY-MM-DD>
 **背景**: <什么情况让这次提问成为必要>

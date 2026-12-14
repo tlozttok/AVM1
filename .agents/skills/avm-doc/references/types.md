@@ -15,16 +15,18 @@ background, cause, action, and effect; that is this block.
 **时间**: <YYYY-MM-DD>
 **背景**: <the situation that made this activity necessary>
 **起因**: <the specific trigger>
-**行动**: <what was done or decided>
-**影响**: <what is different afterwards>
+**行动**: <proposed action or actual work, according to record type>
+**影响**: <anticipated consequences or observed effects>
 ```
 
 `**状态**` is retired. Lifecycle state is the directory the record lives in
 ([lifecycle.md](lifecycle.md)); a free-text status line cannot be read by a machine and drifts from
 the location.
 
-A record with no lifecycle state left to express keeps the five lines above and nothing else in the
-header block.
+An optional byline may include a name and relevant, verified, disclosable context such as model
+identifier, host environment, revision or reported usage metrics. Omit unavailable details.
+Write for a reader without chat history. A reference helps verification, but the reader must be
+able to understand the problem and the reasons for the decision from the document itself.
 
 ## `question` — question sheet
 
@@ -44,8 +46,9 @@ they made.
 
 Job: argue a feature, requirement, philosophy, architecture, or vision question to a position.
 
-Owes: the position, the alternatives considered, the trade actually taken, and the condition that
-would reverse the decision. A proposal is never archived while it is live.
+Owes: the situation that exposed the problem, who depends on it, the constraints, and what
+is observed versus inferred. Explain the alternatives against the same criteria, why each is
+attractive, the trade under consideration and what would reverse the recommendation. A proposal is never archived while it is live.
 
 ## `design` — code design draft
 
@@ -59,8 +62,9 @@ code is a `report`.
 
 Job: analyse the codebase and state the exact change, its evidence, and its acceptance.
 
-Owes: the current behavior as observed in the code, the exact change, the acceptance criteria, and
-the compatibility consequence. A plan states a modification to the existing system that reaches a
+Owes: a self-contained account of what went wrong, how it arose, what happens if we leave it
+alone, and why this change is preferable to plausible alternatives. Tie each proposed step to a
+cause and a verifiable outcome. Include scope, compatibility costs and unresolved decisions. A plan states a modification to the existing system that reaches a
 goal — no more and no less.
 
 A plan never implements a design that conflicts with the existing architecture. A conflicting change
@@ -70,7 +74,7 @@ waits until the developer authorises the removal of the old architecture.
 
 Job: report what changed and what the tests showed.
 
-Owes: the change as shipped, the exact commands run, the observed result including failures, and
+Owes: the change as implemented, differences from the proposal and their reasons, the exact commands run, the observed result including failures, and
 what remains open. A claim about an operation is admissible only if the operation was run; if it
 could not be run, name who can verify it instead of asserting the behavior.
 

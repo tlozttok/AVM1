@@ -54,6 +54,29 @@ The delete area is not readable by an agent. Never open, grep, cite, or summariz
 
 ## Record types
 
+**Write the document first.** Put a new discussion or plan directly in
+`docs/private/Agents/proposed/`. Do not ask for permission to draft, solicit ratings or present a
+menu in place of a document. State unknowns, their consequences and your recommendation in the
+record. Deliver a link and the key judgment in chat. Implementation approval is separate and
+governed by `AGENTS.md`.
+
+Use neutral, searchable titles and section headings. Lead with the specific module, mechanism
+or task and name the problem or change. Include the record type in the title. Keep exact identifiers
+when useful for search. Avoid leading questions, teasers, slogans and vague narrative hooks.
+
+Write for someone who has neither the transcript nor earlier proposals. Reconstruct the concrete
+situation, the behavior someone relied on, what happened instead, and why it matters. Label
+observations, inferences and open assumptions. Choose your own narrative and headings. The
+templates describe information to cover. The lifecycle check below concerns record ownership and
+never requires copying an earlier argument.
+
+- A **discussion** explains why a problem exists, why reasonable choices differ and what would
+  change the recommendation.
+- A **plan** explains why the proposed change addresses that problem, why its scope is warranted
+  and how to tell if it worked. Include the problem context even when a discussion is linked.
+- An **implementation report** (`report`) records actual changes, evidence, deviations and remaining
+  work. Keep it separate. Preserve a plan's original rationale when implementation ends.
+
 Assign exactly one type per record from the declared list. The type selects the skeleton in
 [templates/](templates/) and the filename prefix. Declare it in frontmatter as `type:`; the
 documentation check rejects a value outside this list.
@@ -61,9 +84,9 @@ documentation check rejects a value outside this list.
 | Type | Prefix | Job |
 | --- | --- | --- |
 | `question` | `question-` | Ask the developer a bounded set of questions and record the answers |
-| `discussion` | `discussion-` | Argue a feature, requirement, philosophy, architecture, or vision question to a position |
+| `discussion` | `discussion-` | Explain the problem, competing judgments and reasons for a position |
 | `design` | `design-` | Specify the code design before implementation |
-| `plan` | `plan-` | Analyse the codebase and state the exact change, its evidence, and its acceptance |
+| `plan` | `plan-` | Explain why a bounded change fits the problem and how to verify it |
 | `report` | `report-` | Report what changed and what the tests showed |
 
 A record that genuinely spans two types is two records, or the dominant job wins. Do not invent a
