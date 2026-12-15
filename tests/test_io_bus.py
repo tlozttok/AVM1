@@ -76,7 +76,7 @@ def gated_env(tmp_path):
 def _seeded_core(cid=7, name="助手", identity="assistant-7"):
     core = Core()
     core.io_bus = IOBus()
-    core._active_cid = cid
+    core.set_active(cid)
     core._conv_by_cid[cid] = SimpleNamespace(cid=cid, name=name, identity=identity)
     return core
 
@@ -273,7 +273,7 @@ class TestCoreLifecycle:
         core = Core()
         core.request_stop()
         advanced = []
-        core._pick_next_active = lambda: setattr(core, "_active_cid", 1)
+        core.scheduler.pick_next_active = lambda: core.scheduler.set_active(1)
         core.advance_conversation = lambda: advanced.append(1)
         core.interrupts.dispatch = lambda: None
         core.check_invariants = lambda: None

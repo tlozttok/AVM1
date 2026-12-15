@@ -49,7 +49,7 @@ LLM API 参数文件。type = `"para"`。存储模型名、temperature 等 API �
 _Avoid_: Core、Python 代码
 
 **用户态 (User mode)**:
-只有自己的根表（软件授予的根，另带只读 `caps` 自述根）和收窄工具集的一类对话。只能通过指令访问内存，看不到 `$MEM`、设备路径简写与 `$conv`/`$batch` 伪根。内核不分配工作目录：目录由软件用 `memory_make` 建，根由控制面动态授予（见 **授予根**）。
+只有自己的根表（软件授予的根、只读 `caps` 自述根与固定的 `whoami` 自述根）和收窄工具集的一类对话。只能通过指令访问内存，看不到 `$MEM`、设备路径简写与 `$conv`/`$batch` 伪根。内核不分配工作目录：目录由软件用 `memory_make` 建，根由控制面动态授予（见 **授予根**）。
 
 **Core**:
 AVM 的指令分发层和调度器。不参与管理决策——只执行指令、调度对话、提供内存和设备总线。相当于操作系统的 CPU + 调度器，但不包含内核逻辑。
@@ -118,7 +118,7 @@ _Avoid_: 事件、信号
 _Avoid_: Device、设备、挂载点
 
 **授予根 (Granted root)**:
-用户态对话根表里由软件授予的根。目录不由内核分配：软件用 `memory_make` 建子树，再把「根名 → `$MEM` 路径」全量写进 `$MEM.control` 的 `set_conversation_roots` 动作（整体替换非 core 根表）。写入记 `conversation_roots` 日志效果、随日志重放；省略某个根就是撤销。根目标必须与其他存活根、根注册表两两前缀无关，且不落在内核控制面设备路径；Core 自述根 `caps` 不可覆盖。
+用户态对话根表里由软件授予的根。目录不由内核分配：软件用 `memory_make` 建子树，再把「根名 → `$MEM` 路径」全量写进 `$MEM.control` 的 `set_conversation_roots` 动作（整体替换非 core 根表）。写入记 `conversation_roots` 日志效果、随日志重放；省略某个根就是撤销。根目标必须与其他存活根、根注册表两两前缀无关，且不落在内核控制面设备路径；Core 自述根 `caps` 与固定的 `whoami` 不可覆盖。
 _Avoid_: 工作空间、workdir
 
 **用户 (User)**:
@@ -134,10 +134,13 @@ _Avoid_: 模型注册表、白名单
 _Avoid_: 引导、初始化
 
 **根 (Root)**:
-引用第一段的名字，如 `MEM`、`lib`、`repo`。根不是内存树节点；每个对话有一张**根表**（根名 → `$MEM` 之后的真实段序列），解析引用时第一段按该表匹配，未命中的根得到统一错误。内核态根表含 `MEM`；用户态根表由软件授予（见 **授予根**），另有只读 `caps` 自述根。镜像 `security.roots` 声明可授予的**根注册表**；运行期根注册表可经 `$MEM.control` 的 `replace_root_registry` / `set_root` 修改。
+引用第一段的名字，如 `MEM`、`lib`、`repo`。根不是内存树节点；每个对话有一张**根表**（根名 → `$MEM` 之后的真实段序列），解析引用时第一段按该表匹配，未命中的根得到统一错误。内核态根表含 `MEM`；用户态根表由软件授予（见 **授予根**），另有只读 `caps` 自述根；两种模式都含固定的 `whoami` 自述根。镜像 `security.roots` 声明可授予的**根注册表**；运行期根注册表可经 `$MEM.control` 的 `replace_root_registry` / `set_root` 修改。
+
+**自述根 `$whoami`**:
+每个能力自带的固定只读根，指向 `$MEM.whoami`，按读取上下文的调用者返回 `cid`、`uid`、`identity`、`name`、`mode`、`groups`、`roots`、`tools`、`imports` 中允许披露的字段。字段集合 `whoami_fields` 在创建时由父集合和程序节点决定。设备不接收 cid 查询参数；旧 `caps` 根自行读取时共用同一字段集合。
 
 **对话能力 (Capability)**:
-每个对话的模式、组、根表、工具集与模块导入白名单的合称（`avm/capabilities.py` 的 `Capability`）。创建子对话时按程序节点的 `value.caps` 数据计算：模式不可提权、子工具集 ⊆ 父工具集、子导入白名单 ⊆ 父白名单、同域子对话沿用父根表；内核态父对话可按根注册表给用户态子对话授予根。目录由软件建设；创建之后的新根走控制面动态授予。宿主侧（`Core.start`、操作员对话）默认内核态全能力。
+每个对话的模式、组、根表、工具集、模块导入白名单与 `whoami_fields` 的合称（`avm/capabilities.py` 的 `Capability`）。创建子对话时按程序节点的 `value.caps` 数据计算：模式不可提权、子工具集 ⊆ 父工具集、子导入白名单 ⊆ 父白名单、自述字段 ⊆ 父自述字段、同域子对话沿用父根表；内核态父对话可按根注册表给用户态子对话授予根。目录由软件建设；创建之后的新根走控制面动态授予，`whoami_fields` 不在运行期修改。宿主侧（`Core.start`、操作员对话）默认内核态全能力。
 
 **工具集 (Tool set)**:
 对话可调用的指令名集合。决定模型看到的工具 schema、PLM 注入的工具函数与 Core 实际接受的指令三处；宿主控制台的工具表始终是全量。旧对话（无 caps）默认全部 10 条。
@@ -148,7 +151,7 @@ _Avoid_: 引导、初始化
 ### 安全
 
 **Capability 模型**（机制层已实现；节点级内存访问权限仍在设计；完整说明见 [docs/capabilities.md](docs/capabilities.md)）:
-AVM 的安全基础。对话不知道内存地址就无法访问——不存在遍历根目录的操作。对话持有一份**对话能力（caps）**：模式（内核态/用户态）、组、根表与工具集。用户态对话看不到 `$MEM`，只知道自己的根表（软件授予的根与只读 `caps` 自述根）。链接是"特定节点引用"的实现方式：内核态把真实地址或设备挂载为链接，对话只能通过链接访问目标内容，看不到真实路径。
+AVM 的安全基础。对话不知道内存地址就无法访问——不存在遍历根目录的操作。对话持有一份**对话能力（caps）**：模式（内核态/用户态）、组、根表、工具集与 `whoami_fields`。用户态对话看不到 `$MEM`，只知道自己的根表（软件授予的根、只读 `caps` 自述根与固定 `whoami` 根）。链接是"特定节点引用"的实现方式：内核态把真实地址或设备挂载为链接，对话只能通过链接访问目标内容，看不到真实路径。
 
 **控制面 (Control surface)**:
 `$MEM.control` 命令设备是内核唯一的控制写入口。写入一个 JSON 对象、一次一个动作（八条动作：对话 groups/roots/meta、监听器 priority/enabled、根注册表），未知动作与未知字段默认拒绝。动作直接改 Core 运行时对象，不在内存树生成节点，也不进 `persist_to`；每条动作有语义日志效果（`conversation_roots` / `conversation_groups` / `conversation_attrs` / `listener_modify` / `root_registry`）。只有根表含 `MEM` 的内核态对话能命名它，且它不可授予。`$MEM.conversations` / `$MEM.listeners` / `$MEM.roots` 是只读观测设备，旧字段写路径返回 `Error:`。授权交给镜像层事件监听器：写入是普通 `memory_write`，`before` 事件 target 是 `$MEM.control`，payload 的 `content` 是命令 JSON，可被 `allow`/`replace`。

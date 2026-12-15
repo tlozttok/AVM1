@@ -12,7 +12,7 @@ from typing import Dict, Optional, Type
 
 from .capabilities import MODE_KERNEL
 from .events.engine import build_event
-from .exceptions import IllegalOperationError, VMMemoryError
+from .exceptions import IllegalOperationError, MemoryKeyNotFoundError, VMMemoryError
 from .persistence.journal import conversation_create_payload
 from .memory.nodes import check_new_key
 from .modules import BASE_MODULES, grantable_module_names
@@ -21,7 +21,7 @@ from .types import Conversation, MetaDict
 
 def _effect_space(conv: Conversation) -> dict:
     """把对话的地址空间写成日志效果可重放形状（根名 → 真实段）。"""
-    return {name: list(segments) for name, segments in conv.caps.space().as_roots().items()}
+    return {name: list(segments) for name, segments in conv.space().as_roots().items()}
 
 
 def _note_memory_write(core: 'Core', conv: Conversation, ref: str, content: str) -> None:
@@ -34,7 +34,7 @@ def _note_memory_write(core: 'Core', conv: Conversation, ref: str, content: str)
     if not core.is_journaling():
         return
     try:
-        split = core.mem.split_path(ref, space=conv.caps.space())
+        split = core.mem.split_path(ref, space=conv.space())
     except (VMMemoryError, IllegalOperationError, ValueError):
         split = None
     if split is not None and split[0] == "device":
@@ -232,10 +232,10 @@ def _check_listen_event_args(args) -> Optional[str]:
     return None
 
 
-def _respond_error(conv: Conversation, call_id: str, exc: BaseException) -> None:
+def _respond_error(conv: Conversation, call_id: str, exc: BaseException, *, hint: str = "") -> None:
     """错误响应统一出口：输入边界非法用 Illegal（改参数可重试），世界不配合用 Error。"""
     prefix = "Illegal" if isinstance(exc, IllegalOperationError) else "Error"
-    conv.user_batch.add_tool_response(f"{prefix}: {exc}", call_id)
+    conv.user_batch.add_tool_response(f"{prefix}: {exc}{hint}", call_id)
 
 
 def _publish_after_safely(conv: Conversation, label: str, publish) -> None:
@@ -296,27 +296,16 @@ class MemoryReadInstruction(Instruction):
         "function": {
             "name": "memory_read",
             "description": (
-                "读 AVM 内存树或设备。ref 必须以 $ 开头、按点分段：`$MEM` 是根（读它列出"
-                "顶层节点与统计）；`$MEM.sys.para.python` 是内存路径；已挂载设备以 "
-                "`$MEM.<设备名>` 进入，设备内部语法由设备自述给出（如 "
-                "`$MEM.AVMRepo.read.\"docs/x.md\"`，参数用双引号包裹）。str 节点返回原文；"
-                "dict 返回 `dict[keys=[...],metadata=...]`；list 返回 "
-                "`list[len=...,elem=...,metadata=...]`；设备返回其自述。路径不存在或无权"
-                "返回 Error/Illegal。读设备可能触发设备动作（如 `$MEM.inputs.next` 阻塞等"
-                "一行）。引用根由本对话的 caps 决定：内核态有 `$MEM` 与设备简写；用户态只有"
-                "被授予的根与只读 caps 根。内存节点 = kind（str/dict/list/link/device）+ "
-                "value + 可选 meta（描述）+ ctrl（控制数据 dict[str,str]）；ctrl.type 声明"
-                "用途（para/settingup/python/handler）。运行模型：同一时刻只有一个活跃对话；"
-                "每轮激活有 instruction_budget 条指令预算（见 `$MEM.scheduler`），用尽在安全"
-                "点让出；对话状态 active/ready/dormant/finished 见 `$MEM.conversations`；宿主"
-                "或内核可用中断夺取执行权。返回不含工具调用的 assistant 消息即结束本轮、"
-                "对话转休眠；含工具调用则继续。link 节点是地址别名，读取时跟随目标（设备挂载"
-                "点也是 link）。工具失败返回以 `Error:`/`Illegal:` 开头的文本，对话保持活跃，"
-                "可自纠。"
+                "读取内存节点或设备。ref 以 $ 开头，紧接本对话可用的根名，后续路径段用点分隔。"
+                "$whoami 是本对话的只读自述根：读取它返回本对话可查询的基础信息摘要，"
+                "路径继续跟字段名可读取单个字段，字段由本对话的创建配置决定。"
+                "读取时跟随链接。str 返回原文，dict 返回键名和描述，"
+                "list 返回长度、元素类型和描述。设备自行解释路径，读取可能触发动作或阻塞。"
+                "引用格式错误返回 Illegal，根不可用或路径不存在返回 Error。"
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"ref": {"type": "string", "description": "内存或设备引用，如 $MEM.sys.boot.state、$MEM.outputs.out、$MEM.AVMRepo"}},
+                "properties": {"ref": {"type": "string", "description": "要读取的节点或设备引用，根名和各路径段均不能为空，例如 $whoami"}},
                 "required": ["ref"],
             }
         }
@@ -326,7 +315,7 @@ class MemoryReadInstruction(Instruction):
     def execute(self, core: 'Core', conv: Conversation):
         event = build_event(core, "memory_read", "before", conv=conv, target=self.ref,
                             payload={"ref": self.ref},
-                            target_ref=_canonical_ref(core, self.ref, conv.caps.space()))
+                            target_ref=_canonical_ref(core, self.ref, conv.space()))
         event = core.events.dispatch(event)
         core.events.deliver_notifies(event)
         if event["action"] == "handler_error":
@@ -335,7 +324,7 @@ class MemoryReadInstruction(Instruction):
             conv.user_batch.add_tool_response(event["response"], self.call_id)
             return
         try:
-            content = core.unwrap(self.ref, for_llm=True, space=conv.caps.space())
+            content = core.unwrap(self.ref, for_llm=True, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
             _respond_error(conv, self.call_id, e)
             return
@@ -356,7 +345,7 @@ class MemoryReadInstruction(Instruction):
                 self.ref,
                 {"ref": self.ref, "actor_cid": conv.cid, "result": content},
                 result={"result": content},
-                space=conv.caps.space(),
+                space=conv.space(),
             ),
         )
 
@@ -368,17 +357,16 @@ class MemoryWriteInstruction(Instruction):
         "function": {
             "name": "memory_write",
             "description": (
-                "写入一个已存在的内存节点或设备，不创建节点（新建用 memory_make）。str 节点："
-                "替换内容。dict 节点：写入改该节点的 metadata（不是加键）。list 节点：用 "
-                "`<ref>.-1` 在末尾追加，只能追加 str；返回 `Success appended ...`。设备：由设备"
-                "解释，如 `$MEM.outputs.out` 追加一行输出。成功返回 `Success set: <ref>`。键"
-                "不存在返回 Error；写入产生 memory_write 事件，before 监听器可拦截或改写 "
-                "content。"
+                "向已有节点或设备写入字符串。写 str 替换内容，"
+                "写字典中的 dict 或 list 修改其描述。列表引用末尾加 .-1 可追加字符串，"
+                "已有元素须为 str。设备自行解释写入。缺失的路径不会自动创建。"
+                "成功回执为 Success set 或 Success appended，"
+                "追加时返回新元素地址。写入可能被拦截或改写，回执不保证最终内容与提交值相同。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string", "description": "目标节点或设备写入口（str 节点、dict 本体、list 的 `.-1`、设备命名入口）"},
+                    "ref": {"type": "string", "description": "以 $ 和根名开头的节点或设备引用，路径段用点分隔"},
                     "content": {"type": "string", "description": "要写入的字符串；list 追加时必须是 str"},
                 },
                 "required": ["ref", "content"],
@@ -396,7 +384,7 @@ class MemoryWriteInstruction(Instruction):
             conv=conv,
             target=self.ref,
             payload={"ref": self.ref, "content": self.content},
-            target_ref=_canonical_ref(core, self.ref, conv.caps.space()),
+            target_ref=_canonical_ref(core, self.ref, conv.space()),
         )
         event = core.events.dispatch(event)
         core.events.deliver_notifies(event)
@@ -407,9 +395,12 @@ class MemoryWriteInstruction(Instruction):
             return
         content = event["payload"]["content"]
         try:
-            address = core.mem.set(self.ref, content, space=conv.caps.space())
+            address = core.mem.set(self.ref, content, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
-            _respond_error(conv, self.call_id, e)
+            hint = ""
+            if isinstance(e, MemoryKeyNotFoundError) and conv.caps.tool_allowed("memory_make"):
+                hint = "。如需创建新节点，可用 memory_make"
+            _respond_error(conv, self.call_id, e, hint=hint)
             return
         _note_memory_write(core, conv, self.ref, content)
         after_payload = {"ref": self.ref, "content": content, "actor_cid": conv.cid}
@@ -429,7 +420,7 @@ class MemoryWriteInstruction(Instruction):
                 after_payload,
                 result={"content": content},
                 follow_target=address,
-                space=conv.caps.space(),
+                space=conv.space(),
             ),
         )
 
@@ -441,17 +432,16 @@ class MemoryMakeInstruction(Instruction):
         "function": {
             "name": "memory_make",
             "description": (
-                "在已存在的 dict 下创建一个子节点。ref 是父 dict 引用（`$MEM` 表示根），key 是"
-                "单段键名（不能含点），mem_type=dict/list/str。父不存在、键已存在返回 Error。"
-                "创建出的 str 是空串、dict/list 是空容器，再用 memory_write 写内容。成功返回 "
-                "`Success created <type> at <path>, key='<key>'`。ctrl.type 不在这里设，用 "
-                "edit_metadata。"
+                "在可用的根下创建空 str、dict 或 list。ref 指向父容器，"
+                "可沿路径补建缺失的中间容器。字典用单段 key 创建新键，已有键不能覆盖。"
+                "列表用 key=\"-1\" 追加，类型须与已有元素一致。成功返回新节点地址，"
+                "追加位置换成实际下标。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string", "description": "父 dict 引用，如 $MEM.home 或 $MEM"},
-                    "key": {"type": "string", "description": "单段键名（不能含点）"},
+                    "ref": {"type": "string", "description": "父容器引用，以 $ 和根名开头，路径段用点分隔"},
+                    "key": {"type": "string", "description": "字典的非空键名（不能含点），或列表追加位置 -1"},
                     "mem_type": {"type": "string", "enum": ["str", "dict", "list"], "description": "新节点的数据类型"},
                 },
                 "required": ["ref", "key", "mem_type"],
@@ -471,7 +461,7 @@ class MemoryMakeInstruction(Instruction):
             conv=conv,
             target=target,
             payload={"ref": self.ref, "key": self.key, "mem_type": self.mem_type},
-            target_ref=_canonical_ref(core, target, conv.caps.space()),
+            target_ref=_canonical_ref(core, target, conv.space()),
         )
         event = core.events.dispatch(event)
         core.events.deliver_notifies(event)
@@ -482,7 +472,7 @@ class MemoryMakeInstruction(Instruction):
             return
         try:
             address = core.mem.make(self.ref, self.key, self.mem_type,
-                                     space=conv.caps.space())
+                                     space=conv.space())
         except _INSTRUCTION_ERRORS as e:
             _respond_error(conv, self.call_id, e)
             return
@@ -513,7 +503,7 @@ class MemoryMakeInstruction(Instruction):
                     "actor_cid": conv.cid,
                 },
                 result={"key": self.key, "mem_type": self.mem_type, "path": address},
-                space=conv.caps.space(),
+                space=conv.space(),
             ),
         )
 
@@ -525,14 +515,14 @@ class MemoryDeleteInstruction(Instruction):
         "function": {
             "name": "memory_delete",
             "description": (
-                "删除内存节点：只删 str 叶子或空 dict/list；根、设备挂载点、链接、非空容器"
-                "不能删；整棵子树删除不在本指令内。成功返回 `Success deleted <type> at "
-                "<ref>`。删除产生 memory_delete 事件，before 监听器可拦截。"
+                "删除字符串叶子、空 dict、空 list 或指向内存的链接。删除链接时保留目标。"
+                "不能删除根、非空容器、设备挂载点或指向设备的链接。删除列表元素会使其后的下标前移。"
+                "成功返回 Success deleted 和被删节点的类型、地址。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string", "description": "要删除的内存地址，如 $MEM.a.b"},
+                    "ref": {"type": "string", "description": "要删除的节点引用，以 $ 和根名开头，路径段用点分隔"},
                 },
                 "required": ["ref"],
             }
@@ -548,7 +538,7 @@ class MemoryDeleteInstruction(Instruction):
             conv=conv,
             target=self.ref,
             payload={"ref": self.ref},
-            target_ref=_canonical_ref(core, self.ref, conv.caps.space(), follow_final=False),
+            target_ref=_canonical_ref(core, self.ref, conv.space(), follow_final=False),
         )
         event = core.events.dispatch(event)
         core.events.deliver_notifies(event)
@@ -558,7 +548,7 @@ class MemoryDeleteInstruction(Instruction):
             conv.user_batch.add_tool_response(event["response"], self.call_id)
             return
         try:
-            deleted_type, address = core.mem.delete(self.ref, space=conv.caps.space())
+            deleted_type, address = core.mem.delete(self.ref, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
             _respond_error(conv, self.call_id, e)
             return
@@ -572,7 +562,7 @@ class MemoryDeleteInstruction(Instruction):
             address,
             {"ref": address, "deleted_type": deleted_type, "actor_cid": conv.cid},
             source_kind="memory",
-            target_ref=_canonical_ref(core, address, conv.caps.space(), follow_final=False),
+            target_ref=_canonical_ref(core, address, conv.space(), follow_final=False),
         )
 
 
@@ -583,17 +573,15 @@ class EditMetadataInstruction(Instruction):
         "function": {
             "name": "edit_metadata",
             "description": (
-                "编辑节点的 ctrl（控制数据，`dict[str,str]`，不是可寻址子树）。type=get：无 key "
-                "返回整个 ctrl 的 JSON，有 key 返回该值；type=set：写 ctrl[key]=value（value "
-                "可为空串，ctrl 不存在则创建）；type=del：删除键。ctrl.type 的约定：para=模型"
-                "参数、settingup=LLM 程序、python=PLM 程序、handler=事件处理器。非法参数以 "
-                "Error/Illegal 工具响应返回，对话保持活跃可自纠；set/del 产生 edit_metadata "
-                "事件。"
+                "读取或编辑节点的控制数据 ctrl。ctrl 是字符串键值表，不能作为子路径寻址。"
+                "type=get 时省略 key 返回整表 JSON，指定 key 返回对应值。"
+                "type=set 写入 key 和 value，允许空字符串值。"
+                "type=del 删除已有键。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "ref": {"type": "string", "description": "内存节点引用，如 $MEM.a.b"},
+                    "ref": {"type": "string", "description": "节点引用，以 $ 和根名开头，路径段用点分隔"},
                     "type": {"type": "string", "enum": ["set", "get", "del"], "description": "操作类型"},
                     "key": {"type": "string", "description": "ctrl 键名；type=set/del 时必需"},
                     "value": {"type": "string", "description": "ctrl 值（字符串）；仅 type=set 时使用且必需"},
@@ -616,7 +604,7 @@ class EditMetadataInstruction(Instruction):
             conv=conv,
             target=self.ref,
             payload={"ref": self.ref, "type": op, "key": key, "value": value},
-            target_ref=_canonical_ref(core, self.ref, conv.caps.space()),
+            target_ref=_canonical_ref(core, self.ref, conv.space()),
         )
         event = core.events.dispatch(event)
         core.events.deliver_notifies(event)
@@ -632,7 +620,7 @@ class EditMetadataInstruction(Instruction):
             )
             return
         try:
-            node = core.unwrap(self.ref, for_llm=False, space=conv.caps.space())
+            node = core.unwrap(self.ref, for_llm=False, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
             _respond_error(conv, self.call_id, e)
             return
@@ -663,7 +651,7 @@ class EditMetadataInstruction(Instruction):
             self.ref,
             {"ref": self.ref, "type": op, "key": key, "value": value, "actor_cid": conv.cid},
             source_kind="memory",
-            target_ref=_canonical_ref(core, self.ref, conv.caps.space()),
+            target_ref=_canonical_ref(core, self.ref, conv.space()),
         )
 
     def _ctrl_set(self, core: 'Core', conv, node, key, value) -> None:
@@ -724,18 +712,14 @@ class CreateInstruction(Instruction):
         "function": {
             "name": "create_cmd",
             "description": (
-                "创建一个独立子对话，立即让它休眠，本对话继续执行（不等待结果）。system_ref "
-                "必须指向程序节点（ctrl.type=settingup 的 LLM 程序，或 ctrl.type=python 的 "
-                "PLM 程序），para_ref 指向 ctrl.type=para 的参数节点；程序节点的 `name` 数据"
-                "字段成为对话名字（没有则回退父身份#cid）。成功返回 `Success created: cid=N`。"
-                "新对话进入休眠，等 send_instruction 唤醒；它有独立指令预算与独立生命周期，"
-                "父对话结束不影响它。创建会产生 create_cmd 生命周期事件，before 监听器可拦截。"
-                "需要同步等待结果用 create_sub。"
+                "创建独立子对话，成功返回 Success created: cid=N。本对话继续执行。"
+                "子对话初始休眠，收到投递后才开始执行，有独立的指令预算和生命周期。"
+                "创建关系不提供自动返回通道。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "system_ref": {"type": "string", "description": "程序节点引用（$MEM 开头的 ctrl.type=settingup/python 节点）"},
+                    "system_ref": {"type": "string", "description": "程序节点引用（ctrl.type=settingup/python）"},
                     "para_ref": {"type": "string", "description": "ctrl.type=para 的参数节点引用"},
                 },
                 "required": ["system_ref", "para_ref"],
@@ -749,15 +733,15 @@ class CreateInstruction(Instruction):
         before = _dispatch_before_event(
             core, conv, "create_cmd", self.system_ref,
             {"system_ref": self.system_ref, "para_ref": self.para_ref},
-            target_ref=_canonical_ref(core, self.system_ref, conv.caps.space()),
+            target_ref=_canonical_ref(core, self.system_ref, conv.space()),
         )
         if before["action"] in ("replace", "handler_error"):
             conv.user_batch.add_tool_response(before["response"], self.call_id)
             return
         try:
-            node = core.unwrap(self.system_ref, for_llm=False, space=conv.caps.space())
+            node = core.unwrap(self.system_ref, for_llm=False, space=conv.space())
             child = core.build_conversation(self.system_ref, self.para_ref, parent=conv, is_sub=False,
-                                        space=conv.caps.space())
+                                        space=conv.space())
         except _INSTRUCTION_ERRORS as e:
             # system_ref 不是程序节点或引用不存在：错误作为工具响应返回，不创建对话，本对话保持活跃可自纠
             _respond_error(conv, self.call_id, e)
@@ -789,13 +773,9 @@ class CreateSubInstruction(Instruction):
         "function": {
             "name": "create_sub",
             "description": (
-                "创建亚对话并同步等待：本对话本轮立即让出（休眠），亚对话马上执行；它结束"
-                "本轮（不再产生工具调用）时，最后输出写回本对话对应的工具响应，亚对话个体"
-                "被删除，本对话恢复。system_ref 是程序节点（同上），user_ref 是承载用户消息"
-                "的 str 节点引用，para_ref 是参数节点。亚对话与本对话共享指令预算链；它不能"
-                "关闭父对话，不能向祖先投递；同一轮可发多个 create_sub，父等全部返回才恢复。"
-                "与 create_cmd 的区别：create_sub 是本次调用的同步子过程，create_cmd 是独立"
-                "常驻对话。"
+                "创建立即执行的亚对话并等待。亚对话与本对话共享指令预算，不能向祖先投递或关闭祖先。"
+                "亚对话结束本轮时，最后输出作为本次调用的响应返回，亚对话随即删除。同一轮可创建多个，"
+                "本对话等全部返回再恢复。"
             ),
             "parameters": {
                 "type": "object",
@@ -816,20 +796,20 @@ class CreateSubInstruction(Instruction):
         before = _dispatch_before_event(
             core, conv, "create_sub", self.system_ref,
             {"system_ref": self.system_ref, "user_ref": self.user_ref, "para_ref": self.para_ref},
-            target_ref=_canonical_ref(core, self.system_ref, conv.caps.space()),
+            target_ref=_canonical_ref(core, self.system_ref, conv.space()),
         )
         if before["action"] in ("replace", "handler_error"):
             conv.user_batch.add_tool_response(before["response"], self.call_id)
             return
         try:
-            user_content = core.unwrap(self.user_ref, for_llm=False, space=conv.caps.space())
+            user_content = core.unwrap(self.user_ref, for_llm=False, space=conv.space())
             if not isinstance(user_content, str):
                 raise VMMemoryError(
                     f"{self.user_ref} 不是字符串节点：user_ref 必须指向 str 节点"
                     f"（得到 {type(user_content).__name__}）"
                 )
             sub = core.build_conversation(self.system_ref, self.para_ref, parent=conv, is_sub=True,
-                                      space=conv.caps.space())
+                                      space=conv.space())
         except _INSTRUCTION_ERRORS as e:
             # system_ref 不是程序节点或引用不存在：错误作为工具响应返回，不创建对话，本对话保持活跃可自纠
             _respond_error(conv, self.call_id, e)
@@ -858,12 +838,9 @@ class SendInstruction(Instruction):
         "function": {
             "name": "send_instruction",
             "description": (
-                "投递一段内容到已存在的对话并唤醒它（若休眠），本对话不等待返回、继续执行。"
-                "cid 可为整数或整数列表：多播先整体校验（任一目标不存在/已关闭则整体不投），"
-                "然后逐目标投递，单个目标被监听器拦截或失败不阻断其他。内容进入目标的 "
-                "user_batch，成为它下一轮的用户消息；成功返回 `已投递到 <名字>（cid=N）`。"
-                "不能发给自身，不能寻址隐藏的宿主对话。目标是否存在、名字与状态可用 "
-                "`$MEM.conversations` 查；投递产生 send_instruction 事件。"
+                "向已有对话投递内容，唤醒休眠的目标。投递确认仅表示送达，本对话继续执行，不等待答复。"
+                "不能发给自身或隐藏的宿主对话，亚对话不能发给祖先。多播先检查全部目标，"
+                "任一不存在或已关闭则整体不投。之后逐个投递，单个目标被拦截或失败不影响其余目标。"
             ),
             "parameters": {
                 "type": "object",
@@ -1010,16 +987,13 @@ class CloseInstruction(Instruction):
         "function": {
             "name": "close_conversation",
             "description": (
-                "内核级关闭对话（可关闭自身）：目标不可再调度/调用，记为结束；其注册的"
-                "事件监听自动撤销、PLM 状态释放；未执行批次一并丢弃，工具响应说明结果。"
-                "参数是历史 UID（不是 cid）：关闭代表对话进入历史，是高权限行为；UID 从 "
-                "`$MEM.conversations` 读。关闭后 cid 释放、可被新对话复用，旧 cid 不再是"
-                "历史身份。亚对话不能关闭其祖先（只能靠返回通道结束）。"
+                "按历史 UID 关闭对话，可关闭自身。关闭后丢弃未执行批次，撤销该对话注册的监听，"
+                "释放可复用的 cid。用户态不能关闭内核态对话，亚对话不能关闭祖先。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "uid": {"type": "string", "description": "要关闭的对话 UID（如 u1-4；从 $MEM.conversations 获取）"},
+                    "uid": {"type": "string", "description": "要关闭的对话的历史 UID，不能填运行时 cid"},
                 },
                 "required": ["uid"],
             }
@@ -1031,8 +1005,9 @@ class CloseInstruction(Instruction):
         target = core.get_conversation_by_uid(self.uid)
         if target is None:
             if core.uid_is_closed(self.uid):
-                msg = (f"uid {self.uid} 已结束（历史记录见 "
-                       f"$MEM.history.by_uid.{self.uid}）")
+                msg = f"uid {self.uid} 已结束"
+                if core.journal is not None and conv.caps.has_mem() and conv.caps.tool_allowed("memory_read"):
+                    msg += f"（已提交的历史记录可查 $MEM.history.by_uid.{self.uid}）"
             else:
                 msg = f"uid {self.uid} 不存在"
             conv.user_batch.add_tool_response(f"Error: {msg}", self.call_id)
@@ -1105,7 +1080,7 @@ class ListenEventInstruction(Instruction):
                 "properties": {
                     "action": {"type": "string", "enum": ["listen", "modify", "cancel"], "description": "listen 注册 / modify 改 handler 或 priority / cancel 取消"},
                     "handler_ref": {"type": "string", "description": "ctrl.type=handler 的节点引用（listen/modify 用）"},
-                    "listener_id": {"type": "integer", "description": "监听器 id（modify/cancel 用，来自注册响应或 $MEM.listeners）"},
+                    "listener_id": {"type": "integer", "description": "注册响应中的监听器 id，modify 和 cancel 时必填"},
                     "priority": {"type": "integer", "description": "监听优先级，非负整数，缺省 0；大的先执行"},
                     "tier": {"type": "string", "enum": ["normal", "kernel"], "description": "载荷级别，缺省 normal"},
                 },
@@ -1168,7 +1143,7 @@ class ListenEventInstruction(Instruction):
             return None
         try:
             parsed_condition = core.events.parse_condition(
-                conv.cid, handler_ref, space=conv.caps.space(),
+                conv.cid, handler_ref, space=conv.space(),
                 kernel_mode=(conv.caps.mode == "kernel"),
             )
         except _INSTRUCTION_ERRORS as e:
@@ -1202,7 +1177,7 @@ class ListenEventInstruction(Instruction):
         priority = getattr(self, "priority", 0)
         tier = getattr(self, "tier", None) or "normal"
         listener_id = core.events.register_condition(
-            conv.cid, getattr(self, "handler_ref", None), space=conv.caps.space(),
+            conv.cid, getattr(self, "handler_ref", None), space=conv.space(),
             tier=tier, priority=0 if priority is None else priority,
             kernel_mode=(conv.caps.mode == "kernel"),
             condition=parsed_condition,
@@ -1225,7 +1200,7 @@ class ListenEventInstruction(Instruction):
             raise IllegalOperationError(
                 "action=modify 只允许修改 handler_ref/priority，不能改 event_type/target/phase/tier"
             )
-        core.events.modify(listener_id, conv.cid, handler_ref, space=conv.caps.space(),
+        core.events.modify(listener_id, conv.cid, handler_ref, space=conv.space(),
                            priority=getattr(self, "priority", None))
         return f"listener_id={listener_id} 已更新", listener_id
 

@@ -6,6 +6,7 @@ except ImportError:
 import os
 import sys
 import threading
+from dataclasses import dataclass
 from typing import Any, Optional, List
 
 from .exceptions import (
@@ -47,6 +48,13 @@ def input_queue_tools(feed, pending, feed_description: str) -> List[dict]:
             "run": pending,
         },
     ]
+
+
+@dataclass(frozen=True)
+class DeviceContext:
+    """一次设备读取的调用者上下文。"""
+
+    caller_cid: Optional[int] = None
 
 
 class MemoryDevice:
@@ -98,6 +106,12 @@ class MemoryDevice:
     def resolve_path(self, path: list) -> Any:
         """设备子路径解析。默认不支持子路径。覆盖以实现符号链接等。"""
         raise VMMemoryError(f"{type(self).__name__} 不支持子路径访问")
+
+    def resolve_path_with_context(self, path: list, context: DeviceContext) -> Any:
+        """带调用者上下文的读入口。默认保持旧行为，需要调用者的设备覆盖。"""
+        if not path:
+            return self
+        return self.resolve_path(path)
 
 
 class LinkDevice(MemoryDevice):

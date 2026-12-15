@@ -31,8 +31,8 @@ def _setup():
     core.mem["calc_params"] = MetaDict(data={"model": "plm.simple"}, ctrl={"type": "para"})
     root = core.start("sys", "hello", "$MEM.model_params")
     root.name = "init"
-    core._ready_cids.clear()
-    core._active_cid = root.cid
+    core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
+    core.set_active(root.cid)
     return core, root
 
 
@@ -50,25 +50,25 @@ def test_create_cmd_then_send_instruction_flow():
     assert calc.para_ref == "$MEM.calc_params"
     assert calc.messages[0].content == ""  # calc_program 节点的 content 作为系统提示词
     assert ("Success created: cid=1", "cc") in _batch(core, 0)
-    assert core._active_cid == 0
+    assert core.active_conversation_id() == 0
 
     # root: send_instruction（简单投递）→ 计算器唤醒进就绪，root 收到确认、继续执行
     core.advance_conversation()
-    assert core._active_cid == 0
-    assert root.cid not in core._dormant_cids
+    assert core.active_conversation_id() == 0
+    assert root.cid not in core.dormant_ids()
     assert ("已投递到 calc（cid=1）", "si") in _batch(core, 0)
-    assert calc.cid in core._ready_cids
+    assert calc.cid in core.ready_ids()
 
     # root: 无工具收尾 → 休眠，计算器被调度
     core.advance_conversation()
-    assert core._active_cid == 1
-    assert root.cid in core._dormant_cids
+    assert core.active_conversation_id() == 1
+    assert root.cid in core.dormant_ids()
 
     # 计算器（SimplePLM）把收到的内容直接当表达式求值：输出 5，无工具调用 → 交互结束休眠
     core.advance_conversation()
     assert 1 in core._executors  # PLM 执行器由 Core 按 cid 惰性创建并缓存
-    assert core._active_cid is None  # 计算器输出结果后休眠，无返回、无唤醒
-    assert 1 in core._dormant_cids
+    assert core.active_conversation_id() is None  # 计算器输出结果后休眠，无返回、无唤醒
+    assert 1 in core.dormant_ids()
 
     # 没有 return_result：结果不自动回传给 root（root 的 batch 已随其收尾轮清空，无"5"投递）
     assert _batch(core, 0) == []
@@ -87,7 +87,7 @@ def test_llm_conversation_uses_core_lmu():
     core.lmu = RecordingLMU()
     core.advance_conversation()
     assert recorded == [(0, "gpt-4o-mini")]  # root 用自己的 para_ref
-    assert core._active_cid is None
+    assert core.active_conversation_id() is None
 
 
 def test_python_conversation_wrong_model_rejected_at_creation():
@@ -125,7 +125,7 @@ def test_python_conversation_model_changed_after_creation_records_frame():
 
     core.monitor.record_baseline(core)
     before = len(core.monitor.frames())
-    core._active_cid = calc.cid
+    core.set_active(calc.cid)
     with pytest.raises(ValueError, match="PLM_REGISTRY"):
         core.advance_conversation()
     frames = core.monitor.frames()

@@ -75,7 +75,7 @@ def _core():
 def test_core_advances_with_injected_llm_service():
     core = _core()
     conv = core.start("sys", "hi")
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     core.mem["para"] = MetaDict(data={"provider": "default", "model": "fake-model"}, ctrl={"type": "para"})
     conv.para_ref = "$MEM.para"
 

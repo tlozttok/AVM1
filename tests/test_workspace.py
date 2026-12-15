@@ -86,7 +86,7 @@ def _core():
     core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "user", para_ref="$MEM.model_params")
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     return core, conv
 
 
@@ -153,7 +153,7 @@ class TestDynamicRoots:
         core, root = _core()
         child = _create_user(core, root)
         assert child.caps.mode == "user"
-        assert sorted(child.caps.roots) == ["caps"]
+        assert sorted(child.caps.roots) == ["caps", "whoami"]
         assert _call(core, child, "memory_read", {"ref": "$work"}).startswith("Error:")
 
     def test_grant_directory_then_read(self):
@@ -197,7 +197,7 @@ class TestDynamicRoots:
         with pytest.raises(IllegalOperationError) as ei:
             core.set_conversation_roots(root.cid, {"lib": ["lib"]})
         assert "内核态" in str(ei.value)
-        assert root.caps.roots == {"MEM": ()}
+        assert root.caps.roots == {"MEM": (), "whoami": ("whoami",)}
 
     def test_caps_root_cannot_be_overwritten(self):
         core, root = _core()
@@ -271,7 +271,7 @@ class TestSecurityImage:
             "system_ref": "$MEM.programs.worker", "para_ref": "$MEM.model_params",
         })
         child = core.get_conversation(int(text.split("=")[-1]))
-        core._active_cid = child.cid
+        core.set_active(child.cid)
         assert _call(core, child, "memory_read", {"ref": "$lib.greeting"}) == "hello from lib"
         assert _call(core, child, "memory_read", {"ref": "$MEM"}).startswith("Error:")
         assert _call(core, child, "memory_read", {"ref": "$work"}).startswith("Error:")

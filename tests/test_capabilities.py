@@ -35,7 +35,7 @@ class TestCapabilityDefaults:
     def test_default_kernel_caps(self):
         caps = default_kernel_caps()
         assert caps.mode == MODE_KERNEL
-        assert caps.roots == {MEM_ROOT_NAME: ()}
+        assert caps.roots == {MEM_ROOT_NAME: (), "whoami": ("whoami",)}
         assert caps.has_mem()
         assert caps.tools == ALL_TOOL_NAMES
         assert caps.groups == ()
@@ -97,7 +97,7 @@ class TestAddressSpace:
         space = caps.space()
         assert not space.has_mem()
         assert space.root("work") == ("w", "1")
-        assert space == AddressSpace({"work": ("w", "1")})
+        assert space == AddressSpace({"work": ("w", "1"), "whoami": ("whoami",)})
 
 
 class TestCapsSerialization:

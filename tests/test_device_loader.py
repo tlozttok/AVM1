@@ -100,11 +100,11 @@ def run_instructions(core, channel, panel, pairs):
         for ref, content in pairs
     ] + [{"end": True}]
     channel.submit_actions(actions)
-    if panel.cid in core._dormant_cids:
-        core._dormant_cids.remove(panel.cid)
-    core._active_cid = panel.cid
+    if panel.cid in core.dormant_ids():
+        core.remove_dormant(panel.cid)
+    core.set_active(panel.cid)
     for _ in range(20):
-        if core._active_cid != panel.cid:
+        if core.active_conversation_id() != panel.cid:
             return
         core.advance_conversation()
     raise AssertionError("面板对话没有让出执行权")

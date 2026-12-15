@@ -17,7 +17,7 @@ from avm.image import ImageError
 from avm.persistence.snapshot import SnapshotError, read_snapshot, snapshot, write_atomic
 from avm.types import Conversation, SystemMessage
 from persist_helpers import (
-    assert_same_state, load_core, out_path, run_core, run_turns,
+    ScriptedLMU, assert_same_state, load_core, out_path, run_core, run_turns,
     write_image,
 )
 
@@ -87,7 +87,7 @@ class TestSnapshotRoundtrip:
 
         restored = load_core(image)
         restored.restore_from(path)
-        assert restored._active_cid == mine._active_cid == 0
+        assert restored.active_conversation_id() == mine.active_conversation_id() == 0
         assert [r.content for r in restored._conv_by_cid[0].user_batch.tool_responses] == \
             [r.content for r in mine._conv_by_cid[0].user_batch.tool_responses]
         assert restored._conv_by_cid[0].to_api_messages() == \
@@ -365,7 +365,7 @@ class TestPythonConversationResume:
 
         # 续跑：喂一次输入，程序从 $MEM 读跨轮状态
         conv.user_batch.add_user_content("yield from pack()")
-        restored._ready_cids.append(conv.cid)
+        restored.add_ready(conv.cid)
         run_core(restored)
         assert restored.mem["counter"] == "2"
         assert len(restored._conv_by_cid[0].messages) > len(history_after_first)
@@ -483,3 +483,27 @@ class TestSnapshotFormatVersion:
         restored = load_core(image)
         with pytest.raises(SnapshotError, match="generation"):
             restored.restore_from(path)
+
+
+class TestResumeFirstRun:
+    def test_resumed_active_conversation_gets_next_turn(self, tmp_path):
+        image = write_image(tmp_path)
+        mine = load_core(image, [
+            ("", [{"call_id": "c1", "cmd_type": "memory_read",
+                   "args": {"ref": "$MEM.src"}}]),
+        ])
+        mine.attach_journal(mine.journal_path)
+        run_turns(mine, 1)
+        assert mine.active_conversation_id() == 0
+        assert mine.ready_ids() == []
+        mine.snapshot_to(out_path(image, "run.snapshot.json"))
+
+        restored = boot(image, mode="resume", refresh_models=False)
+        assert restored.active_conversation_id() == 0
+        restored.lmu = ScriptedLMU([("done", [])])
+
+        restored.run()
+
+        assert restored.lmu.index == 1
+        assert restored.active_conversation_id() is None
+        assert restored.get_conversation(0).messages[-1].content == "done"

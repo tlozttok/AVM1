@@ -26,7 +26,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core._active_cid = root.cid
+    core.set_active(root.cid)
     return core, root
 
 
@@ -53,8 +53,8 @@ def _sink(core, root):
     """建一个只收 notify 的空对话，返回 cid。"""
     from avm.core import _build_conversation
     sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-    core._dormant_cids.append(sink.cid)
-    core._ready_cids = [c for c in core._ready_cids if c != sink.cid]
+    core.add_dormant(sink.cid)
+    core.restore_schedule(core.active_conversation_id(), [c for c in core.ready_ids() if c != sink.cid], core.dormant_ids())
     return sink
 
 
@@ -197,7 +197,7 @@ class TestBeforeCoverageAllTools:
 
         core, root = _core()
         target = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(target.cid)
+        core.add_dormant(target.cid)
         core.mem["h"] = _handler(
             "def handle(event):\n    return {'action': 'replace', 'response': 'no close'}")
         core.events.register(0, "close_conversation", f"cid:{target.cid}", "$MEM.h",

@@ -129,8 +129,12 @@ def listener_from_snapshot(data: dict) -> dict:
         if not isinstance(imports, list) or not all(isinstance(name, str) for name in imports):
             raise ValueError("监听器的 imports 必须是字符串列表")
     roots = listener.get("space")
+    owner_cid = listener.get("owner_cid")
     listener["space"] = (
-        AddressSpace({name: tuple(segments) for name, segments in roots.items()})
+        AddressSpace(
+            {name: tuple(segments) for name, segments in roots.items()},
+            caller_cid=owner_cid if isinstance(owner_cid, int) else None,
+        )
         if isinstance(roots, dict) else None
     )
     if listener.get("target_ref") is not None:

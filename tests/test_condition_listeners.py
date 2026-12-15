@@ -28,7 +28,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core._active_cid = root.cid
+    core.set_active(root.cid)
     return core, root
 
 

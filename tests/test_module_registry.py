@@ -177,7 +177,7 @@ class TestInstructionPath:
         """注册入口就是设备：从对话发一条 memory_write 即注册。"""
         core = _core(tmp_path)
         conv = core.start("sys", "user")
-        core._active_cid = conv.cid
+        core.set_active(conv.cid)
         conv.user_batch.tool_responses.clear()
         core._process_return_calls([{
             "cmd_type": "memory_write",

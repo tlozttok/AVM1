@@ -265,7 +265,7 @@ class TestThroughCore:
         assert core.mem["dst"] == "抄写:你好"
         conv = core.get_conversation(0)
         assert conv.messages[-1].content == "完成:你好\n"
-        assert 0 in core._dormant_cids
+        assert 0 in core.dormant_ids()
 
     def test_plm_creates_conversation_and_closes_itself(self, tmp_path):
         """create_cmd / send_instruction / close_conversation 对 Python 程序也可用。"""

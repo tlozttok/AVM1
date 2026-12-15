@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 
 import avm.instructions as instr
-from avm.capabilities import Capability
+from avm.capabilities import ALL_TOOL_NAMES, Capability
 from avm.instructions import MemoryReadInstruction, build_tools, _load_tool_descriptions
+from avm.types import Conversation
 
 SCHEMA_PATH = Path(instr.__file__).with_name("tool_schema.json")
 
@@ -21,6 +22,27 @@ def _by_name(name, conv=None):
 
 
 class TestConfiguredDescriptions:
+    @pytest.mark.parametrize("fallback", [False, True])
+    @pytest.mark.parametrize("name", sorted(ALL_TOOL_NAMES))
+    def test_single_tool_needs_no_other_tool_or_non_universal_root(self, name, fallback, monkeypatch):
+        if fallback:
+            monkeypatch.delitem(instr._TOOL_DESCRIPTIONS, name)
+        conv = Conversation(caps=Capability(
+            mode="user", roots={"stock": ("private",)}, tools=[name],
+        ))
+        tool, = build_tools(conv)
+        text = json.dumps(tool["function"], ensure_ascii=False)
+        for ref in ("$MEM", "$caps", "$stock", "$private"):
+            assert ref not in text
+        for other in ALL_TOOL_NAMES - {name}:
+            assert other not in text
+        if name == "memory_read":
+            assert "$whoami" in text
+        else:
+            assert "$whoami" not in text
+        if name in {"memory_read", "memory_write"}:
+            assert "监听" not in text and "handler" not in text
+
     def test_file_covers_all_ten_tools(self):
         assert set(_configured()) == set(instr._instruction_registry())
 

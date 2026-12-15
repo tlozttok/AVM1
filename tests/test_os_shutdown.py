@@ -140,7 +140,7 @@ def stop_run(core, thread, console=None, timeout=10):
 
 def wait_panel_active(core, console, timeout=15):
     wait_for(
-        lambda: core._active_cid == console.panel.cid,
+        lambda: core.active_conversation_id() == console.panel.cid,
         timeout=timeout,
         message="空闲时执行权没有交给面板对话（面板应阻塞保持活跃）",
     )
@@ -176,8 +176,8 @@ def start_stubborn_apps(core, console):
     )
     console.resume()
     wait_for(
-        lambda: cid_a in core._ready_cids or cid_b in core._ready_cids
-        or core._active_cid in (cid_a, cid_b),
+        lambda: cid_a in core.ready_ids() or cid_b in core.ready_ids()
+        or core.active_conversation_id() in (cid_a, cid_b),
         message="顽固应用没有开始互相投递",
     )
     return cid_a, cid_b

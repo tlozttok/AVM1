@@ -136,3 +136,62 @@ def test_R5_detects_multi_segment_imports():
     for source, package in samples:
         modules = _resolved_modules(source, package)
         assert _modules_under(modules, KERNEL_MODULES), (source, modules)
+
+
+# ----------------------------------------------------------------------
+# 调度器状态所有权（计划 plan-core-state-ownership-2026-12-15）
+# ----------------------------------------------------------------------
+
+SCHEDULER_STATE_FIELDS = {
+    "_active_cid", "_ready_cids", "_dormant_cids",
+    "_instruction_budget", "_activation_instructions",
+    "_shutdown_cid", "_shutdown_budget", "_shutdown_idle_handed",
+}
+MUTATING_METHODS = {
+    "append", "insert", "remove", "pop", "clear", "extend", "sort", "reverse",
+}
+
+
+def _scheduler_state_writes(source: str) -> list:
+    """直接写调度器状态字段的位置：赋值、删除、下标写入、队列修改方法。"""
+    tree = ast.parse(source)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            if node.attr in SCHEDULER_STATE_FIELDS:
+                if isinstance(node.ctx, (ast.Store, ast.Del)):
+                    found.append(node.attr)
+            if (isinstance(node.ctx, ast.Load)
+                    and isinstance(node.value, ast.Attribute)
+                    and node.value.attr in SCHEDULER_STATE_FIELDS
+                    and node.attr in MUTATING_METHODS):
+                found.append(node.value.attr)
+        if (isinstance(node, ast.Subscript)
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr in SCHEDULER_STATE_FIELDS
+                and isinstance(node.ctx, (ast.Store, ast.Del))):
+            found.append(node.value.attr)
+    return sorted(set(found))
+
+
+def test_R6_scheduler_state_is_written_only_in_scheduler():
+    for path in AVM.rglob("*.py"):
+        if path == AVM / "scheduler.py":
+            continue
+        writes = _scheduler_state_writes(path.read_text(encoding="utf-8"))
+        assert not writes, f"{path} 不得直接写调度器状态：{writes}"
+
+
+def test_R6_detects_scheduler_state_writes():
+    samples = [
+        "scheduler._active_cid = 1",
+        "self.scheduler._ready_cids.append(1)",
+        "self.scheduler._dormant_cids = []",
+        "self.scheduler._ready_cids[0] = 1",
+        "self.scheduler._dormant_cids.clear()",
+        "del self.scheduler._shutdown_cid",
+    ]
+    for source in samples:
+        assert _scheduler_state_writes(source), source
+    assert not _scheduler_state_writes("scheduler.restore_schedule(1, [], [])")
+    assert not _scheduler_state_writes("state = scheduler.schedule_state()")

@@ -298,7 +298,7 @@ class TestNotify:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         target = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(target.cid)
+        core.add_dormant(target.cid)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
         return core, root, target
@@ -313,8 +313,8 @@ class TestNotify:
         MemoryReadInstruction("tc", 0, {"ref": "$MEM.box.msg"}).execute(core, root)
 
         assert target.user_batch.user_contents == ["hello"]
-        assert target.cid in core._ready_cids
-        assert target.cid not in core._dormant_cids
+        assert target.cid in core.ready_ids()
+        assert target.cid not in core.dormant_ids()
         assert all(e["event_type"] != "send_instruction" for e in core._turn_events)
 
 
@@ -329,7 +329,7 @@ class TestSendInstructionIntercept:
         children = []
         for _ in range(count):
             child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-            core._dormant_cids.append(child.cid)
+            core.add_dormant(child.cid)
             children.append(child)
         return children
 
@@ -347,7 +347,7 @@ class TestSendInstructionIntercept:
 
         assert root.user_batch.tool_responses[-1].content == "Interrupted: blocked"
         assert all(c.user_batch.user_contents == [] for c in children)
-        assert all(c.cid in core._dormant_cids for c in children)
+        assert all(c.cid in core.dormant_ids() for c in children)
 
     def test_partial_replaced(self):
         core = Core()
@@ -363,8 +363,8 @@ class TestSendInstructionIntercept:
         assert root.user_batch.tool_responses[-1].content == "已投递到 cid=[2]（1 个被拦截，0 个处理失败）"
         assert children[0].user_batch.user_contents == []
         assert children[1].user_batch.user_contents == ["hi"]
-        assert children[0].cid in core._dormant_cids
-        assert children[1].cid in core._ready_cids
+        assert children[0].cid in core.dormant_ids()
+        assert children[1].cid in core.ready_ids()
 
 
 # ------------------------------------------------------------------
@@ -399,7 +399,7 @@ class TestLifecycle:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(child.cid)
+        core.add_dormant(child.cid)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
         core.mem["h"] = _python_node("def handle(event):\n    return {'action': 'replace', 'response': 'blocked'}")
@@ -429,8 +429,8 @@ class TestAfterEvents:
 
     def test_create_cmd_after_notifies(self):
         core, root = self._core()
-        core._active_cid = root.cid
-        core._ready_cids.remove(root.cid)
+        core.set_active(root.cid)
+        core.remove_ready(root.cid)
         core.mem["h"] = _python_node(
             "def handle(event):\n    return {'notify': [{'cid': 1, 'content': 'created'}]}"
         )
@@ -440,18 +440,18 @@ class TestAfterEvents:
 
         child = core._conv_by_cid[1]
         assert child.user_batch.user_contents == ["created"]
-        assert child.cid in core._ready_cids
+        assert child.cid in core.ready_ids()
         # 源对话保持 active，不因 notify 进入 ready。
-        assert core._active_cid == 0
-        assert 0 not in core._ready_cids
+        assert core.active_conversation_id() == 0
+        assert 0 not in core.ready_ids()
         assert root.user_batch.tool_responses[-1].content.startswith("Success created")
 
     def test_close_after_notifies(self):
         core, root = self._core()
         close_target = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(close_target.cid)
+        core.add_dormant(close_target.cid)
         notify_target = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(notify_target.cid)
+        core.add_dormant(notify_target.cid)
         core.mem["h"] = _python_node(
             "def handle(event):\n    return {'notify': [{'cid': 2, 'content': 'closed'}]}"
         )
@@ -460,7 +460,7 @@ class TestAfterEvents:
         CloseInstruction("tc", 0, {"uid": close_target.uid}).execute(core, root)
 
         assert notify_target.user_batch.user_contents == ["closed"]
-        assert notify_target.cid in core._ready_cids
+        assert notify_target.cid in core.ready_ids()
         assert close_target.cid in core._finished
         assert f"cid={close_target.cid}" in root.user_batch.tool_responses[-1].content
         assert close_target.uid in root.user_batch.tool_responses[-1].content
@@ -468,7 +468,7 @@ class TestAfterEvents:
     def test_listen_event_after_notifies(self):
         core, root = self._core()
         notify_target = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(notify_target.cid)
+        core.add_dormant(notify_target.cid)
         core.mem["h"] = _python_node(
             "def handle(event):\n    return {'notify': [{'cid': 1, 'content': 'listener changed'}]}"
         )
@@ -482,7 +482,7 @@ class TestAfterEvents:
 
         # listen_event 的 after 事件通配监听会收到通知（非自我投递）
         assert notify_target.user_batch.user_contents == ["listener changed"]
-        assert notify_target.cid in core._ready_cids
+        assert notify_target.cid in core.ready_ids()
         assert "已注册" in root.user_batch.tool_responses[-1].content
 
 
@@ -639,7 +639,7 @@ class TestInfoAndMonitor:
         _new_root(core)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -674,13 +674,13 @@ class TestSelfDelivery:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(child.cid)
+        core.add_dormant(child.cid)
 
         SendInstruction("tc", 0, {"cid": [0, 1], "content": "hi"}).execute(core, root)
 
         assert "不允许自我投递" in root.user_batch.tool_responses[-1].content
         assert child.user_batch.user_contents == []
-        assert child.cid in core._dormant_cids
+        assert child.cid in core.dormant_ids()
 
 
 class TestNotifySelf:
@@ -732,7 +732,7 @@ class TestBeforeHandlerErrorEventResult:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         target = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(target.cid)
+        core.add_dormant(target.cid)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
         core.mem["h1"] = _python_node(
@@ -745,7 +745,7 @@ class TestBeforeHandlerErrorEventResult:
         MemoryReadInstruction("tc", 0, {"ref": "$MEM.box.msg"}).execute(core, root)
 
         assert target.user_batch.user_contents == ["first"]
-        assert target.cid in core._ready_cids
+        assert target.cid in core.ready_ids()
         content = root.user_batch.tool_responses[-1].content
         assert "Error: 事件监听器 2 处理失败" in content
         assert "RuntimeError: boom" in content
@@ -785,7 +785,7 @@ class TestBeforeHandlerErrorEventResult:
         _seed(core.mem, "$MEM.box.msg", "v")
         core.mem["h"] = _python_node("def handle(event):\n    raise RuntimeError('boom')")
         core.events.register(0, "memory_read", "$MEM.box.msg", "$MEM.h")
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -804,7 +804,7 @@ class TestMulticastPartial:
         children = []
         for _ in range(3):
             child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-            core._dormant_cids.append(child.cid)
+            core.add_dormant(child.cid)
             children.append(child)
         core.mem["block"] = _python_node(
             "def handle(event):\n    return {'action': 'replace', 'response': 'blocked'}"
@@ -819,9 +819,9 @@ class TestMulticastPartial:
         assert children[0].user_batch.user_contents == []
         assert children[1].user_batch.user_contents == []
         assert children[2].user_batch.user_contents == ["hi"]
-        assert children[0].cid in core._dormant_cids
-        assert children[1].cid in core._dormant_cids
-        assert children[2].cid in core._ready_cids
+        assert children[0].cid in core.dormant_ids()
+        assert children[1].cid in core.dormant_ids()
+        assert children[2].cid in core.ready_ids()
         assert "boom" in capsys.readouterr().err
 
 
@@ -846,7 +846,7 @@ class TestMissingCoverage:
         # CreateSubInstruction 没有工具响应；事件 notify 投递给新亚对话
         sub = core._conv_by_cid[1]
         assert sub.user_batch.user_contents == ["sub created"]
-        assert sub.cid in core._ready_cids
+        assert sub.cid in core.ready_ids()
 
     def test_memory_delete_before_replace_keeps_node(self):
         core = Core()
@@ -945,7 +945,7 @@ class TestMissingCoverage:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(child.cid)
+        core.add_dormant(child.cid)
         core.mem["h"] = _python_node(
             "def handle(event):\n    return {'payload': {'content': 'rewritten'}}"
         )
@@ -954,7 +954,7 @@ class TestMissingCoverage:
         SendInstruction("tc", 0, {"cid": child.cid, "content": "hi"}).execute(core, root)
 
         assert child.user_batch.user_contents == ["rewritten"]
-        assert child.cid in core._ready_cids
+        assert child.cid in core.ready_ids()
         assert "已投递到" in root.user_batch.tool_responses[-1].content
 
 
@@ -993,7 +993,7 @@ class TestMemoryAfterEvents:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(sink.cid)
+        core.add_dormant(sink.cid)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
         # 捕获 after payload：各事件把 payload JSON 通知给 sink
@@ -1068,7 +1068,7 @@ class TestDeviceAfterEvents:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(sink.cid)
+        core.add_dormant(sink.cid)
         core.mem.make("$MEM", "box", "dict")
         core.mem.mount("box.dev", AfterDevice())
         core.mem["h"] = _python_node(
@@ -1148,7 +1148,7 @@ class TestPhaseMatching:
         targets = []
         for _ in range(3):
             t = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-            core._dormant_cids.append(t.cid)
+            core.add_dormant(t.cid)
             targets.append(t)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
@@ -1187,7 +1187,7 @@ class TestLifecycleAfterSourceCore:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(sink.cid)
+        core.add_dormant(sink.cid)
         core.mem["h"] = _python_node(
             "def handle(event):\n    return {'notify': [{'cid': 1, 'content': json.dumps(event['payload'], ensure_ascii=False)}]}"
         )
@@ -1206,9 +1206,9 @@ class TestLifecycleAfterSourceCore:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(child.cid)
+        core.add_dormant(child.cid)
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(sink.cid)
+        core.add_dormant(sink.cid)
         core.mem["h"] = _python_node(
             "def handle(event):\n    return {'notify': [{'cid': 2, 'content': json.dumps(event['payload'], ensure_ascii=False)}]}"
         )
@@ -1228,7 +1228,7 @@ class TestLifecycleAfterSourceCore:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(child.cid)
+        core.add_dormant(child.cid)
         core.mem["h"] = _python_node("def handle(event):\n    return {'action': 'replace', 'response': 'no'}")
         core.events.register(child.cid, "send_instruction", f"cid:{child.cid}", "$MEM.h", phase="before")
 
@@ -1256,7 +1256,7 @@ class TestNewSourceSelfNotify:
         core.mem["p"] = _para()
         core.mem["s"] = _settingup()
         target = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(target.cid)
+        core.add_dormant(target.cid)
         core.mem["h"] = _python_node(
             "def handle(event):\n    return {'notify': [{'cid': 0, 'content': 'self'}, {'cid': 1, 'content': 'other'}]}"
         )
@@ -1306,7 +1306,7 @@ class TestEventContractFixes20261024:
         assert core.is_waiting_for_return(parent)
         seen = []
         core.events.add_observer(seen.append)
-        core._active_cid = other.cid
+        core.set_active(other.cid)
         SendInstruction("s1", other.cid, {"cid": parent.cid, "content": "hi"}).execute(core, other)
         after = [e for e in seen if e["event_type"] == "send_instruction" and e["phase"] == "after"]
         assert after and after[0]["target"] == f"cid:{parent.cid}"

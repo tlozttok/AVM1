@@ -44,9 +44,9 @@ def fake_run(self):
         self.interrupts.dispatch()
         if self.power_off_requested():
             return
-        if self._active_cid is None:
+        if self.active_conversation_id() is None:
             self._pick_next_active()
-            if self._active_cid is None:
+            if self.active_conversation_id() is None:
                 time.sleep(0.02)
                 continue
         self.advance_conversation()

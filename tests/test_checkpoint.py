@@ -83,7 +83,7 @@ class TestCoreCheckpoint:
 
         restored = core.restore_conversation(path)
         assert restored.cid != root.cid
-        assert restored.cid in core._dormant_cids
+        assert restored.cid in core.dormant_ids()
         assert restored.para_ref == root.para_ref
         assert restored.to_api_messages() == root.to_api_messages()
 
@@ -95,7 +95,7 @@ class TestCoreCheckpoint:
         core.save_conversation(root.cid, path)
 
         restored = core.restore_conversation(path, schedule="ready")
-        assert restored.cid in core._ready_cids
+        assert restored.cid in core.ready_ids()
 
     def test_save_truncates_unmatched_tool_call(self, tmp_path):
         """历史末尾是未配对工具调用（等待输入响应）时，检查点截到最后一个完整交换"""
@@ -143,13 +143,13 @@ class TestSaveDebugCommand:
         """只实现设备用到的 Core 接口：活跃对话查询 + 检查点写入"""
 
         def __init__(self, tmp_path):
-            self._active_cid = 7
+            self._panel_cid = 7
             self.image_dir = str(tmp_path)
             self.image_name = "demo"
             self.saved = []
 
         def active_conversation_id(self):
-            return self._active_cid
+            return self._panel_cid
 
         def checkpoint_path(self, cid):
             return str(self.image_dir) + "/default.conv.json"
@@ -194,7 +194,7 @@ class TestSaveDebugCommand:
         core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         root = core.start("sys", "hello")
         root.name = "tester"
-        core._active_cid = root.cid
+        core.set_active(root.cid)
 
         dev = InputsListDevice()
         dev.attach_core(core)

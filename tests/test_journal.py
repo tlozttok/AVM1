@@ -420,7 +420,7 @@ class TestReservedConversationRecord:
         })
         panel = core.bind_console_conversation(channel)
         assert panel.cid == PANEL_CID
-        core._active_cid = panel.cid
+        core.set_active(panel.cid)
         core.advance_conversation()
 
         records = core.journal.read()
@@ -454,7 +454,7 @@ class TestReservedConversationRecord:
                 "tool": "memory_write",
                 "arguments": {"ref": ref, "content": value},
             })
-            core._active_cid = panel.cid
+            core.set_active(panel.cid)
             core.advance_conversation()
 
         act("$MEM.dst", "in-snapshot")

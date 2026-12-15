@@ -5,22 +5,14 @@
 ## 1. 先弄清自己是谁、能做什么
 
 ```text
-memory_read {ref: "$MEM.conversations"}
-memory_read {ref: "$MEM.scheduler"}
-memory_read {ref: "$MEM.model_catalog.summary"}
+memory_read {ref: "$whoami"}
+memory_read {ref: "$whoami.roots"}
+memory_read {ref: "$whoami.tools"}
 ```
 
-用户态：
-
-```text
-memory_read {ref: "$caps"}
-memory_read {ref: "$caps.roots"}
-memory_read {ref: "$caps.tools"}
-```
-
-- `$caps` 给你 cid/identity/mode/groups/roots/tools/imports。
-- `$MEM.conversations` 里按 identity 找自己；你的 cid 也可以由创建者在第一条消息里告诉你。
-- 不知道自己该做什么：读 `$MEM.sys.handbook` 与 `$MEM.sys.manual`；仍没有就报告，不要凭空开工。
+- `$whoami` 从设备得到当前调用者的摘要：cid / uid / identity / name / mode / groups / roots / tools / imports。可读字段由创建时的 `whoami_fields` 决定；隐藏字段的读取会失败。
+- 如果你持有 `MEM` 根，需要观察全局时可再读 `$MEM.conversations`、`$MEM.scheduler`、`$MEM.model_catalog.summary`。
+- 不知道自己该做什么：有相应根时读 `$MEM.sys.handbook` 与 `$MEM.sys.manual`；仍没有就报告，不要凭空开工。
 
 ## 2. 建目录、写笔记
 
@@ -150,7 +142,7 @@ create_cmd {system_ref: "$MEM.work.user_prog", para_ref: "$MEM.work.para_helper"
 memory_write {ref: "$MEM.control", content: "{\"action\": \"set_conversation_roots\", \"cid\": 14, \"roots\": {\"lib\": \"$MEM.work.lib\", \"out\": \"$MEM.work.out\"}}"}
 ```
 
-- 整体替换非 core 根表；`caps` 自述根保留。
+- 整体替换非 core 根表；`caps` 与 `whoami` 自述根保留。
 - 目标不能是 `$MEM` 根本身，不能落在内核保留设备；与其他存活对话根/注册表两两前缀无关。
 - 撤销就省略该根。
 - 内核态对话的 `MEM` 根不能经控制面改写。

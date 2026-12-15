@@ -29,7 +29,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core._active_cid = root.cid
+    core.set_active(root.cid)
     return core, root
 
 
@@ -98,8 +98,8 @@ class TestControlDeviceActions:
             "json.dumps(event['source']['conversation']['groups'])}]}\n"
         )
         sink = core.start("s", "u", para_ref="$MEM.p")
-        core._dormant_cids.append(sink.cid)
-        core._ready_cids = [c for c in core._ready_cids if c != sink.cid]
+        core.add_dormant(sink.cid)
+        core.restore_schedule(core.active_conversation_id(), [c for c in core.ready_ids() if c != sink.cid], core.dormant_ids())
         _control(core, root, {
             "action": "set_conversation_groups", "cid": 0, "groups": ["worker"],
         })
@@ -131,13 +131,13 @@ class TestControlDeviceActions:
             "roots": {"lib": "$MEM.lib"},
         })
         assert text.startswith("Illegal:") and "内核态" in text
-        assert root.caps.roots == {"MEM": ()}
+        assert root.caps.roots == {"MEM": (), "whoami": ("whoami",)}
 
     def test_closed_conversation_returns_error(self):
         core, root = _core()
         from avm.core import _build_conversation
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(child.cid)
+        core.add_dormant(child.cid)
         core._close_conversation(child.cid)
         assert _control(core, root, {
             "action": "set_conversation_groups", "cid": child.cid, "groups": [],

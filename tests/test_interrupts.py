@@ -154,8 +154,8 @@ class TestDispatch:
         first = core.start("sys", "one")
         second = core.start("sys", "two")
         core._pick_next_active()
-        assert core._active_cid == first.cid
-        assert panel.cid in core._dormant_cids
+        assert core.active_conversation_id() == first.cid
+        assert panel.cid in core.dormant_ids()
         return core, panel, first, second
 
     def test_switch_preempts_active_into_ready_front(self):
@@ -166,40 +166,40 @@ class TestDispatch:
             "type": "operator", "target": panel.cid, "action": "switch",
             "preempted": first.cid, "payload": None,
         }]
-        assert core._active_cid == panel.cid
-        assert core._ready_cids == [first.cid, second.cid]
+        assert core.active_conversation_id() == panel.cid
+        assert core.ready_ids() == [first.cid, second.cid]
 
     def test_switch_takes_target_out_of_waiting_queues(self):
         """目标若仍留在休眠队列里，本轮结束会被当成"自己让出"而立刻交出执行权。"""
         core, panel, first, second = self._three_way()
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert panel.cid not in core._dormant_cids
-        assert panel.cid not in core._ready_cids
+        assert panel.cid not in core.dormant_ids()
+        assert panel.cid not in core.ready_ids()
 
     def test_switch_resets_instruction_budget_chain(self):
         """中断是调用链断开：与 _pick_next_active 取新对话时同样重新给满预算。"""
         core, panel, first, second = self._three_way()
-        core._activation_instructions = 7
+        core.set_activation_instructions(7)
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert core._activation_instructions == 0
+        assert core.activation_instructions == 0
 
     def test_noop_when_target_already_active(self):
         core, panel, first, second = self._three_way()
-        core._active_cid = panel.cid
+        core.set_active(panel.cid)
         core.interrupts.raise_("operator")
         records = core.interrupts.dispatch()
         assert records[0]["action"] == "noop"
-        assert core._active_cid == panel.cid
-        assert core._ready_cids == [second.cid]
+        assert core.active_conversation_id() == panel.cid
+        assert core.ready_ids() == [second.cid]
 
     def test_dropped_when_no_vector(self, capsys):
         core, panel, first, second = self._three_way()
         core.interrupts.raise_("nobody")
         records = core.interrupts.dispatch()
         assert records[0]["action"] == "dropped"
-        assert core._active_cid == first.cid
+        assert core.active_conversation_id() == first.cid
         assert "丢弃" in capsys.readouterr().err
 
     def test_dropped_when_target_closed(self, capsys):
@@ -208,8 +208,8 @@ class TestDispatch:
         core.interrupts.raise_("operator")
         records = core.interrupts.dispatch()
         assert records[0]["action"] == "dropped"
-        assert core._active_cid == first.cid
-        assert core._ready_cids == [second.cid]
+        assert core.active_conversation_id() == first.cid
+        assert core.ready_ids() == [second.cid]
         assert "丢弃" in capsys.readouterr().err
 
     def test_last_dispatch_is_kept_for_inspection(self):
@@ -236,8 +236,8 @@ class TestPauseAndResume:
         thread = threading.Thread(target=core.run, daemon=True)
         thread.start()
         try:
-            assert wait_for(lambda: core._active_cid == panel.cid), "面板没有取得执行权"
-            assert core._ready_cids == [second.cid]
+            assert wait_for(lambda: core.active_conversation_id() == panel.cid), "面板没有取得执行权"
+            assert core.ready_ids() == [second.cid]
 
             channel.submit({"end": True})
             thread.join(timeout=5)
@@ -245,9 +245,9 @@ class TestPauseAndResume:
         finally:
             channel.submit({"end": True})  # 断言失败时也把执行器放出来
 
-        assert panel.cid in core._dormant_cids
+        assert panel.cid in core.dormant_ids()
         assert core.lmu.ran == [first.cid, second.cid]
-        assert core._active_cid is None
+        assert core.active_conversation_id() is None
 
     def test_run_without_vectors_behaves_as_before(self):
         """中断表为空时，run 的循环体多一次无副作用的派发。"""
@@ -256,8 +256,8 @@ class TestPauseAndResume:
         second = core.start("sys", "two")
         core.run()
         assert core.lmu.ran == [first.cid, second.cid]
-        assert core._active_cid is None
-        assert sorted(core._dormant_cids) == sorted([first.cid, second.cid])
+        assert core.active_conversation_id() is None
+        assert sorted(core.dormant_ids()) == sorted([first.cid, second.cid])
 
 
 class TestPayloadDelivery:
@@ -293,7 +293,7 @@ class TestPayloadDelivery:
         core, panel, *_ = self._setup()
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert core._active_cid == panel.cid
+        assert core.active_conversation_id() == panel.cid
 
         core.interrupts.raise_("operator", payload="第二条")
         records = core.interrupts.dispatch()
@@ -350,7 +350,7 @@ class TestDeferredDispatch:
         assert core.interrupts.pending_types() == ["shutdown"]
         assert core.interrupts.pending_count == 1
         assert conv.user_batch.user_contents == []
-        assert core._active_cid != conv.cid
+        assert core.active_conversation_id() != conv.cid
 
         conv.messages.append(ToolMessage(content="ok", tool_call_id="c1"))
         assert not core.is_waiting_for_return(conv)
@@ -358,7 +358,7 @@ class TestDeferredDispatch:
 
         assert records[-1]["action"] == "switch"
         assert conv.user_batch.user_contents == ["yield from shutdown()"]
-        assert core._active_cid == conv.cid
+        assert core.active_conversation_id() == conv.cid
         assert core.interrupts.pending_types() == []
         assert core.interrupts.pending_count == 0
 

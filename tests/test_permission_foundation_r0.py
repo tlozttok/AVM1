@@ -35,7 +35,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core._active_cid = root.cid
+    core.set_active(root.cid)
     return core, root
 
 
@@ -178,7 +178,7 @@ class TestB7NotifyRestriction:
         user, lid = self._user_listener(core, root)
         from avm.core import _build_conversation
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(sink.cid)
+        core.add_dormant(sink.cid)
         target = "$MEM." + ".".join(user.caps.roots["work"] + ("x",))
         text = _write(core, root, target, "v")
         assert text.startswith("Error:") and "用户态监听器" in text
@@ -218,7 +218,7 @@ class TestB9CloseRestriction:
         user = _user_conv(core, root)
         from avm.core import _build_conversation
         other = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._dormant_cids.append(other.cid)
+        core.add_dormant(other.cid)
         other.caps = Capability(mode="user", roots={}, tools=list(ALL_TOOL_NAMES))
         user.user_batch.tool_responses.clear()
         CloseInstruction("cl", user.cid, {"uid": other.uid}).execute(core, user)

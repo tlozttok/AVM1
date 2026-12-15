@@ -29,7 +29,7 @@ def load_core():
     core = load_image(Core(), BASE_IMAGE)
     core.lmu = NoLMU()
     # boot 在就绪队列里；这些用例只跑构造器对话，先清空，避免调度到 boot。
-    core._ready_cids.clear()
+    core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
     return core
 
 
@@ -50,13 +50,13 @@ def send(core, conv, spec):
     """投递一条规格，跑到构造器对话休眠；返回 (摘要, 回合数)。"""
     content = spec if isinstance(spec, str) else json.dumps(spec, ensure_ascii=False)
     conv.append_user_message(content)
-    if conv.cid in core._dormant_cids:
-        core._dormant_cids.remove(conv.cid)
+    if conv.cid in core.dormant_ids():
+        core.remove_dormant(conv.cid)
     rounds = 0
-    while conv.cid not in core._dormant_cids:
+    while conv.cid not in core.dormant_ids():
         if rounds >= 500:
             raise AssertionError("构造器对话没有在回合上限内休眠")
-        core._active_cid = conv.cid
+        core.set_active(conv.cid)
         core.advance_conversation()
         rounds += 1
     return json.loads(conv.messages[-1].content), rounds
@@ -265,13 +265,13 @@ def test_invalid_spec_returns_error_without_tool_calls(bad):
     core = load_core()
     conv = builder_conversation(core)
     conv.append_user_message(bad if isinstance(bad, str) else json.dumps(bad, ensure_ascii=False))
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     core.advance_conversation()
 
     # 一条用户消息 + 一条错误回执，没有 assistant 工具调用，也没有工具消息。
     assert [message.role for message in conv.messages] == ["system", "user", "assistant"]
     assert conv.messages[-1].content.startswith("错误: builder:")
-    assert conv.cid in core._dormant_cids
+    assert conv.cid in core.dormant_ids()
     # 规格非法时不执行任何指令：目标路径没有被建出来。
     assert "x" not in core.unwrap("$MEM.sys", for_llm=False)
 
@@ -329,6 +329,6 @@ def test_builder_can_create_a_runnable_command_program():
     )
     assert child.is_python is True
     child.append_user_message("hi")
-    core._active_cid = child.cid
+    core.set_active(child.cid)
     core.advance_conversation()
     assert child.messages[-1].content == "echo:hi"

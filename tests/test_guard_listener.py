@@ -31,7 +31,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core._active_cid = root.cid
+    core.set_active(root.cid)
     core.mem.make("$MEM", "box", "dict")
     core.mem.make("$MEM.box", "x", "str")
     return core, root
@@ -112,7 +112,7 @@ class TestListenBeforePayload:
         user = core.start("sys", "u2")
         user.caps = Capability(mode="user", roots={"uh": ("uh",)},
                                tools=list(ALL_TOOL_NAMES))
-        core._active_cid = user.cid
+        core.set_active(user.cid)
         core.mem["uh"] = _handler({"preset": "self.lifecycle"})
         seen = []
         core.events.add_observer(seen.append)
@@ -164,7 +164,7 @@ class TestGuardListener:
         user = core.start("sys", "u2")
         user.caps = Capability(mode="user", roots={"uh": ("uh",)},
                                tools=list(ALL_TOOL_NAMES))
-        core._active_cid = user.cid
+        core.set_active(user.cid)
         core.mem["uh"] = _handler({"preset": "self.lifecycle"})
         guard_id = _add_guard(core, (
             "def handle(event):\n"

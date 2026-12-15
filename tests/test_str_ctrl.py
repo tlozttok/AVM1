@@ -75,7 +75,7 @@ class TestMemoryStrCtrl:
     def test_edit_metadata_on_str(self):
         core = Core()
         conv = core.start("sys", "user")
-        core._active_cid = conv.cid
+        core.set_active(conv.cid)
         core.mem.make("$MEM", "s", "str")
         conv.user_batch.tool_responses.clear()
         core._process_return_calls([{
@@ -148,7 +148,7 @@ class TestRemovedOwnNodesPreset:
         core = Core()
         core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         parent = core.start("sys", "parent", para_ref="$MEM.model_params")
-        core._active_cid = parent.cid
+        core.set_active(parent.cid)
         prog = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
         prog["caps"] = _caps_node({"mode": "user"})
         core.mem["prog"] = prog
@@ -158,7 +158,7 @@ class TestRemovedOwnNodesPreset:
             "args": {"system_ref": "$MEM.prog", "para_ref": "$MEM.model_params"},
         }], parent)
         child = core.get_conversation(int(parent.user_batch.tool_responses[-1].content.split("=")[-1]))
-        core._active_cid = child.cid
+        core.set_active(child.cid)
         # 工作目录由软件建、根动态授予（内核不再分配工作空间）
         core.mem["ws"] = MetaDict(data={})
         core.set_conversation_roots(child.cid, {"work": ["ws"]})

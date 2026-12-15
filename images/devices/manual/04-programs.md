@@ -144,7 +144,8 @@ $MEM.model_catalog.plm                      # PLM 列表，每项有 name / para
         "groups": {"kind": "list", "value": [{"kind": "str", "value": "worker"}]},
         "roots": {"kind": "list", "value": [{"kind": "str", "value": "lib"}]},
         "tools": {"kind": "list", "value": [{"kind": "str", "value": "memory_read"}]},
-        "imports": {"kind": "list", "value": [{"kind": "str", "value": "itertools"}]}
+        "imports": {"kind": "list", "value": [{"kind": "str", "value": "itertools"}]},
+        "whoami_fields": {"kind": "list", "value": [{"kind": "str", "value": "cid"}]}
       }
     }
   }
@@ -158,10 +159,11 @@ $MEM.model_catalog.plm                      # PLM 列表，每项有 name / para
 - `roots`：根注册表里的名字列表；只有内核态父能授予；同域创建（亚对话、用户态父子）只能沿用父根表。
 - `tools`：必须是父工具集的子集；未知名字报错。
 - `imports`：必须是父白名单的子集，且名字在宿主模块目录的可授予集合里；基线 `math`/`json`/`re` 不能声明（本来就可用）。
+- `whoami_fields`：`$whoami` 允许披露的字段名列表；缺省继承父集合，显式值必须是父集合的子集。未知字段名报错；空列表允许。
 - `groups`：缺省继承；用户态父只能给子对话父已有的组。
 - `workspace` **已移除**：声明 `value.caps.workspace` 会得到“已移除”错误。内核不分配工作目录；目录用 `memory_make` 建，根用 `$MEM.control` 动态加。
 - 没有 `caps` 的程序继承父能力。
-- 能力在创建时计算；创建后 `mode` / `tools` / `imports` 只读。组、根、自由元数据可经 `$MEM.control` 运行期改。
+- 能力在创建时计算；创建后 `mode` / `tools` / `imports` / `whoami_fields` 不再改变。组、根、自由元数据可经 `$MEM.control` 运行期改。
 
 ## 创建对话的两种方式
 

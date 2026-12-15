@@ -200,7 +200,7 @@ class TestLoadImage:
         assert conv.cid == 0
         assert conv.messages[0].content == "sys"
         assert conv.messages[1].content == "hello"
-        assert 0 in core._ready_cids
+        assert 0 in core.ready_ids()
 
         assert core.unwrap("$MEM.inputs") == "dummy:io"
 
@@ -229,12 +229,12 @@ class TestLoadImage:
         assert conv.is_root is True
         assert conv.messages[0].content == COMMAND_PROGRAM
         assert conv.messages[1].content == "hello"
-        assert core._ready_cids == [0]
+        assert core.ready_ids() == [0]
 
         # 跑到底：镜像里没有 LLM 对话，这一跑不碰 API
         core.run()
         assert conv.messages[-1].content == "echo: hello"
-        assert 0 in core._dormant_cids
+        assert 0 in core.dormant_ids()
 
     def test_init_python_requires_para_ref(self, tmp_path):
         """python 入口没有 para 引用：早报错，不拿顶层 LLM para 去撞命名空间校验。"""
@@ -289,7 +289,7 @@ class TestLoadImage:
         lmu = MockLMU([("done", [], None)])
         core.lmu = lmu
         core.run()
-        assert core._active_cid is None
+        assert core.active_conversation_id() is None
         assert lmu.calls[0].get("model") == "test-model"
 
     def test_device_class_must_inherit_memorydevice(self, tmp_path):
@@ -435,7 +435,7 @@ class TestLoadImage:
         assert len(core._conv_by_cid) == 1  # init 被跳过，只有恢复的对话
         restored = core.get_conversation(0)
         assert restored.name == "init"
-        assert restored.cid in core._ready_cids
+        assert restored.cid in core.ready_ids()
         assert restored.to_api_messages()[-1]["content"] == "done"
 
     def test_checkpoint_in_missing_file(self, tmp_path):

@@ -37,7 +37,7 @@ def _core():
     core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "user", para_ref="$MEM.model_params")
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     return core, conv
 
 

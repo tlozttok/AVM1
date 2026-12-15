@@ -140,7 +140,7 @@ def check_access(current, key: str, path: list, shown: Optional[str] = None):
         if key == "-1":
             raise IllegalOperationError(f"字典里不能用 -1（-1 只表示列表追加位置）：{partial}")
         if key not in current:
-            raise MemoryKeyNotFoundError(f"键 {key!r} 不存在：{partial}（可用 memory_make 创建）")
+            raise MemoryKeyNotFoundError(f"键 {key!r} 不存在：{partial}")
     elif isinstance(current, (list, MetaList)):
         try:
             idx = int(key)

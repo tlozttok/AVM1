@@ -61,28 +61,31 @@ $work.lib.greeting        用户态：根名 work 被授予时才存在
 
 - 必须以 `$` 开头；不以 `$` 开头不是内存引用，`Illegal: ref 必须是 $ 开头的内存引用`。
 - 不能有空段（`$MEM..x`）；最多 64 段。
-- 第一段是根名，按当前对话的根表精确匹配。内核态有 `MEM`；用户态只有被授予的根与只读 `caps`。
+- 第一段是根名，按当前对话的根表精确匹配。内核态有 `MEM`；用户态只有被授予的根与只读 `caps`；两种模式都含固定的 `whoami`。
 - 用户态根名不在根表：统一 `Error: 引用根不可用：'x'（本对话根表不含该根）`，拼错与未授权同一句。
-- 内核态只认 `MEM` 根与已挂载设备路径简写；两者都不是的前缀：`Illegal: 无法识别的引用前缀：'x'（引用 $x…）；只允许已声明的根或已挂载设备路径`。
+- 内核态保留 `MEM` 根、固定的 `whoami` 根与已挂载设备路径简写；前缀既不在根表也不是已挂载设备：`Illegal: 无法识别的引用前缀：'x'（引用 $x…）；只允许已声明的根或已挂载设备路径`。
 - 根名存在但目标路径缺失：`Error: 引用根无效：'x'（目标不存在）`。
 - 键名不能含点号（点号是分隔符）；带点的键建得出来也读不回来，`memory_make` 直接拒绝。
-- 根名是保留命名空间：`MEM` / `conv` / `batch` / `caps` 不能被新根占用。
+- 根名是保留命名空间：`MEM` / `conv` / `batch` / `caps` / `whoami` 不能被新根占用。
 - 设备子路径用命名子键，不用数字下标（数字下标只用于列表式设备的内容读取，非负）。设备没有 `-1` 语义。
 
 ## 根与能力
 
 - **内核态**根表固定含 `MEM`，因此能命名整棵树与设备。
-- **用户态**根表来自创建时的 `value.caps.roots`（根注册表里的名字）与 Core 绑定的只读 `caps` 根。用户态没有默认工作目录：目录由软件 `memory_make` 建，根由 `$MEM.control` 的 `set_conversation_roots` 动态授予。
+- **用户态**根表来自创建时的 `value.caps.roots`（根注册表里的名字）、Core 绑定的只读 `caps` 根与固定的 `whoami` 根。用户态没有默认工作目录：目录由软件 `memory_make` 建，根由 `$MEM.control` 的 `set_conversation_roots` 动态授予。
+- **所有对话**另有 Core 固定的 `whoami` 自述根，不能由程序声明或动态授予改名；`whoami` 根由创建时设定的 `whoami_fields` 决定可读字段。
 - 根注册表在镜像 `security.roots` 声明，运行期可经 `$MEM.control` 的 `replace_root_registry` / `set_root` 改。注册表内目标必须两两前缀无关（相同也算冲突）；不同对话的根表可以共享同一目标。目标不能指向内核保留设备。
-- 授予根是**整体替换**该对话的非 core 根表：省略某个根就是撤销，不是合并。`caps` 自述根由 Core 保留，不可覆盖。
+- 授予根是**整体替换**该对话的非 core 根表：省略某个根就是撤销，不是合并。`caps` 与 `whoami` 自述根由 Core 保留，不可覆盖。
 
-用户态对话读自己的根：
+对话读自己的基础信息（字段取决于创建时的 `whoami_fields`）：
 
 ```text
-$caps                  → JSON：cid / identity / name / mode / groups / roots / tools / imports
-$caps.mode             → "user"
-$caps.roots            → {"lib": {"core": false}, ...}
+$whoami                → JSON：cid / uid / identity / name / mode / groups / roots / tools / imports
+$whoami.cid            → 自己的 cid
+$whoami.roots          → {"lib": {"core": false}, ...}
 ```
+
+旧 `$caps` 根仍然保留。它读自己时使用同一字段集合；字段集合中的 `uid` 不在旧 `$caps` 摘要中。
 
 ## 链接与挂载
 
@@ -222,7 +225,7 @@ edit_metadata {ref: "$MEM.sys.programs.foo", type: "del", key: "type"}
 
 | 返回 | 原因 | 处理 |
 |---|---|---|
-| `Error: 引用根不可用：'x'（本对话根表不含该根）` | 根名拼错或未授予 | 读 `$caps.roots`；向有权限的对话申请授予 |
+| `Error: 引用根不可用：'x'（本对话根表不含该根）` | 根名拼错或未授予 | 读 `$whoami.roots`；向有权限的对话申请授予 |
 | `Error: 引用根无效：'x'（目标不存在）` | 根注册了但目标路径没建 | 先建目标，或修根注册表 |
 | `Error: 键 'x' 不存在：$MEM.a（可用 memory_make 创建）` | 读不存在的子键 | 先 `memory_make` |
 | `Error: 路径不存在：…memory_write 不建节点` | 写不存在的末段/中间段 | 先 `memory_make` |

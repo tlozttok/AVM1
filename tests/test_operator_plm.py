@@ -167,7 +167,7 @@ class TestThroughCore:
         core.interrupts.register("operator", panel.cid)
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert core._active_cid == panel.cid
+        assert core.active_conversation_id() == panel.cid
         return core, panel, channel
 
     def test_panel_conversation_is_an_ordinary_participant(self):
@@ -183,8 +183,8 @@ class TestThroughCore:
         core = Core()
         channel = RecordingChannel()
         panel = core.bind_console_conversation(channel)
-        assert panel.cid in core._dormant_cids
-        assert panel.cid not in core._ready_cids
+        assert panel.cid in core.dormant_ids()
+        assert panel.cid not in core.ready_ids()
 
     def test_panel_cannot_be_checkpointed(self):
         core, panel, channel = self._panel()
@@ -199,12 +199,12 @@ class TestThroughCore:
         _seed(core.mem, "$MEM.x", "")
         core.advance_conversation()
         assert core.mem["x"] == "hi"
-        assert core._active_cid == panel.cid, "有工具返回时对话保持活跃"
-        assert core._activation_instructions == 1
+        assert core.active_conversation_id() == panel.cid, "有工具返回时对话保持活跃"
+        assert core.activation_instructions == 1
 
         core.advance_conversation()
-        assert core._active_cid is None, "结束动作让出执行权"
-        assert panel.cid in core._dormant_cids
+        assert core.active_conversation_id() is None, "结束动作让出执行权"
+        assert panel.cid in core.dormant_ids()
 
         assert channel.kinds() == ["tool_call", "tool_result"]
         assert "$MEM.x" in channel.of("tool_result")[0]["content"]
@@ -233,7 +233,7 @@ class TestThroughCore:
             {"end": True},
         ])
         core.advance_conversation()
-        assert core._active_cid == panel.cid, "有工具调用，对话保持活跃"
+        assert core.active_conversation_id() == panel.cid, "有工具调用，对话保持活跃"
         assert channel.kinds() == ["tool_call"], "本轮没有工具响应回到操作员手里"
         assert [(r.content, r.tool_call_id) for r in panel.user_batch.tool_responses] == [
             ("（该工具调用未执行）", "op-1")

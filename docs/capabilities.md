@@ -10,8 +10,8 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 
 | 层 | 提供什么 | 不做什么 |
 | --- | --- | --- |
-| Core（机制层） | 每对话根表与地址空间、能力数据（模式/组/根/工具集）、工具面裁剪、10 条指令的 before/after 事件、载荷分级、监听器 priority/tier/决策动作、canonical 目标、内核设备控制面 | 不判断"谁可以访问哪个节点"、不做节点所有权判定、不内置 ACL 语法、不预置保护监听器、不强制引导顺序 |
-| 镜像层（策略层） | 初始 Python 程序建立内核态安全对话；安全对话注册监听器（含裁决监听注册的 Guard）、在节点 `ctrl` 里放权限数据、按事件载荷做 allow/replace；运行期用控制面调整组/根/监听器 | 不修改 Core 代码、不假定内置规则、不依赖设备授权接口拿调用者身份 |
+| Core（机制层） | 每对话根表与地址空间、能力数据（模式/组/根/工具集/自述字段集合）、工具面裁剪、10 条指令的 before/after 事件、载荷分级、监听器 priority/tier/决策动作、canonical 目标、内核设备控制面 | 不判断"谁可以访问哪个节点"、不做节点所有权判定、不内置 ACL 语法、不预置保护监听器、不强制引导顺序 |
+| 镜像层（策略层） | 初始 Python 程序建立内核态安全对话；安全对话注册监听器（含裁决监听注册的 Guard）、在节点 `ctrl` 里放权限数据、按事件载荷做 allow/replace；运行期用控制面调整组/根/监听器 | 不修改 Core 代码、不假定内置规则、不把设备读上下文当权限裁决依据 |
 
 这条边界对应设计稿的"内核只提供可查、可拦、可分级的工具调用事件"。镜像作者写策略；Core 保证策略拿得到信息、拦得住操作。
 
@@ -23,11 +23,12 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 | --- | --- |
 | `mode` | `kernel`：持有真实 `MEM` 根、默认全部工具；`user`：只有自己的根表，看不到 `MEM`、设备路径简写与 `$conv`/`$batch` |
 | `groups` | 组标签（字符串元组），进事件载荷 `source.conversation.groups`，供 ACL 规则使用 |
-| `roots` | 根表：根名 → `$MEM` 之后的真实段序列；解析引用时第一段按根表匹配 |
+| `roots` | 根表：根名 → `$MEM` 之后的真实段序列；解析引用时第一段按根表匹配；所有模式都含固定的 `whoami` 根 |
 | `tools` | 工具集：本对话可调用的指令名集合 |
 | `imports` | 模块导入白名单：本对话额外可 import 的模块名（宿主模块目录的子集；基线 `math`/`json`/`re` 不可裁剪、不需要声明） |
+| `whoami_fields` | `$whoami` 允许披露的字段集合；缺省为固定基础字段，创建时可由程序节点收窄 |
 
-宿主侧创建（`Core.start`、操作员对话）默认内核态全能力：`MEM` 根 + 全部 10 条工具 + 模块目录全部可授予项（目录实时，运行期注册后新建对话即包含）。检查点保存 `caps` 与 `attrs`；旧检查点的 caps 没有 `imports` 字段时按空集恢复（基线模块仍可用，不静默扩权）。
+宿主侧创建（`Core.start`、操作员对话）默认内核态全能力：`MEM` 与 `whoami` 根 + 全部 10 条工具 + 模块目录全部可授予项（目录实时，运行期注册后新建对话即包含）。检查点保存 `caps` 与 `attrs`；旧检查点的 caps 没有 `imports` 字段时按空集恢复（基线模块仍可用，不静默扩权），没有 `whoami_fields` 时按固定缺省字段集合恢复。
 
 ### 2.1 创建时委托：程序节点的 `value.caps`
 
@@ -46,7 +47,8 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
         "groups":    {"kind": "list", "value": [{"kind": "str", "value": "worker"}]},
         "roots":     {"kind": "list", "value": [{"kind": "str", "value": "lib"}]},
         "tools":     {"kind": "list", "value": [{"kind": "str", "value": "memory_read"}]},
-        "imports":   {"kind": "list", "value": [{"kind": "str", "value": "itertools"}]}
+        "imports":   {"kind": "list", "value": [{"kind": "str", "value": "itertools"}]},
+        "whoami_fields": {"kind": "list", "value": [{"kind": "str", "value": "cid"}]}
       }
     }
   }
@@ -62,6 +64,7 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 - `imports` 缺省继承父白名单；显式声明必须 ⊆ 父白名单；名字必须在宿主模块目录的可授予集合里（目录外的名字在创建对话时失败；基线模块名声明即报错——它们不可裁剪、也不需要声明）。
 - `groups` 缺省继承父组；用户态父对话只能给子对话父已有的组（内核态父对话可以指定任意组，这是策略权限）。
 - `roots` 是镜像 `security.roots` 注册表里的**名字列表**，只有内核态父对话能授予；同域创建（亚对话、用户态父建子对话）只能沿用父根表，不能新增根。
+- `whoami_fields` 是 `$whoami` 的字段名列表；缺省继承父对话允许的集合，没有父对话时使用固定缺省集合（`cid`、`uid`、`identity`、`name`、`mode`、`groups`、`roots`、`tools`、`imports`）。显式声明必须是父集合的子集；未知字段名或越权字段会拒绝。空列表允许；以后新增的自述字段不自动加入缺省集合。
 - `workspace` 已移除：程序声明它会报错。内核不分配工作目录，目录由软件用 `memory_make` 建、根由控制面动态加（见 3.3）。
 - 没有 `caps` 的程序继承父能力（旧镜像行为不变）。
 
@@ -106,9 +109,9 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 
 ### 3.3 动态授予根（`$MEM.control` 的 `set_conversation_roots`）
 
-- 用户态对话创建时只有 `caps.roots` 声明的根与只读 `caps` 自述根，没有默认目录。目录由软件用 `memory_make` 建。
+- 用户态对话创建时只有 `caps.roots` 声明的根、只读 `caps` 自述根与 Core 固定的 `whoami` 自述根，没有默认工作目录。目录由软件用 `memory_make` 建。
 - 授予/撤销走 `$MEM.control` 的 `set_conversation_roots`：`roots` 是 `{"<根名>": "$MEM.<路径>", ...}`，**整体替换该对话的非 core 根表**——省略某个根即撤销，不是合并。
-- Core 自述根 `caps` 保留、不可覆盖；内核态对话的 `MEM` 根表不能通过控制面改写。
+- Core 自述根 `caps` 与固定的 `whoami` 保留、不可覆盖；内核态对话的 `MEM` 根表不能通过控制面改写。
 - 校验：根名规则、目标非空且不是 `$MEM` 根本身、不落在内核控制面设备路径（显式授予设备本身允许）、与其他存活对话根及根注册表两两前缀无关（相同目标允许共享）。
 - 成功写入记日志效果 `conversation_roots`（cid + 完整非 core 根表），随日志重放；`reboot` 丢弃对话态效果，由 init 里的软件重新授予。
 - 整棵子树删除与自动回收未实现：软件自己删节点/撤根。
@@ -179,12 +182,13 @@ def handle(event):
 | --- | --- | --- |
 | 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots` | 读运行时状态；写入返回 `Error:` |
 | 控制 | `$MEM.control` | 唯一控制写入口；一条 JSON 命令、一个动作、默认拒绝 |
-| 能力自述（只读） | `$MEM.caps` | 用户态经保留根 `caps` 读自己的能力摘要（含 `imports` 的基线与授予面） |
+| 能力自述（只读） | `$MEM.caps` | 用户态经保留根 `caps` 读自己的能力摘要（含 `imports` 的基线与授予面）；自己读取时按 `whoami_fields` 过滤 |
+| 自述（只读） | `$MEM.whoami` | 按读取上下文的调用者返回对话基础信息摘要；`$whoami` 根固定指向它，字段由 `whoami_fields` 决定 |
 | 目录（只读） | `$MEM.module_catalog` | 宿主挂载的模块目录：基线/可授予模块、导出名；内核态直接读，用户态要授根 |
 | 注册入口（命令） | `$MEM.module_loader` | 写 JSON 命令注册新模块；单一用途，不并入 `control` |
 | 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核设备分开 |
 
-`conversations` / `listeners` / `roots` / `caps` / `control` / `module_loader` 是内核保留设备，不能作为普通根授予；镜像 `security.roots`、运行期 `set_conversation_roots` 与 `replace_root_registry` 都校验这一点。
+`conversations` / `listeners` / `roots` / `caps` / `whoami` / `control` / `module_loader` 是内核保留设备，不能作为普通根授予；镜像 `security.roots`、运行期 `set_conversation_roots` 与 `replace_root_registry` 都校验这一点。
 
 ### 6.1 `$MEM.control`
 
@@ -193,7 +197,7 @@ def handle(event):
 | action | 字段 | 语义 |
 | --- | --- | --- |
 | `set_conversation_groups` | `cid`, `groups` | 整体替换组（JSON 字符串数组） |
-| `set_conversation_roots` | `cid`, `roots` | 整体替换非 core 根表；Core 自述根 `caps` 保留并标 `core: true`；记 `conversation_roots` |
+| `set_conversation_roots` | `cid`, `roots` | 整体替换非 core 根表；Core 自述根 `caps` 与固定的 `whoami` 保留并标 `core: true`；记 `conversation_roots` |
 | `set_conversation_meta` | `cid`, `meta` | 整体替换自由元数据进 `Conversation.attrs`；记 `conversation_attrs` |
 | `set_conversation_meta_key` | `cid`, `key`, `value` | 单键写入自由元数据；记 `conversation_attrs` |
 | `set_listener_priority` | `listener_id`, `priority` | 非负整数，上限 10000；记 `listener_modify` |
@@ -283,7 +287,7 @@ after 处理器失败不改变结果、只记录 `error_count`/`last_error` 与 
 
 ## 8. 当前边界（未实现）
 
-- `mode` / `tools` / `imports` 运行期写入（控制面只读）。
+- `mode` / `tools` / `imports` / `whoami_fields` 运行期写入（前者控制面只读，`whoami_fields` 只在创建时由父能力与程序节点确定）。
 - 监听器 `.handler_ref` 控制面写入（用 `listen_event action=modify`）。
 - 节点级内存访问权限（密码、访问回调等）未实现；设备 `authorize_access` 不做。
 - 整棵子树删除、授予根的自动回收；事件持久化、条件触发、定时器。

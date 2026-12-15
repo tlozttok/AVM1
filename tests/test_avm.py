@@ -52,9 +52,9 @@ def make_core(responses=None):
 
 def _state(core):
     return {
-        "active": core._active_cid,
-        "ready": list(core._ready_cids),
-        "dormant": list(core._dormant_cids),
+        "active": core.active_conversation_id(),
+        "ready": list(core.ready_ids()),
+        "dormant": list(core.dormant_ids()),
         "total": len(core._conv_by_cid),
     }
 
@@ -95,8 +95,8 @@ class TestConversationStart:
     def test_start_adds_to_ready(self):
         core = make_core()
         conv = _new_root(core)
-        assert conv.cid in core._ready_cids
-        assert core._active_cid is None
+        assert conv.cid in core.ready_ids()
+        assert core.active_conversation_id() is None
 
     def test_registry_contains_all_instructions(self):
         reg = _instruction_registry()
@@ -125,7 +125,7 @@ class TestMemoryOpsThroughScheduling:
         ])
         _new_root(core)
         core.mem["data"] = "stored_value"
-        core._active_cid = core._ready_cids.pop(0)  # manually start
+        core._pick_next_active()  # manually start
 
         core.advance_conversation()
 
@@ -136,7 +136,7 @@ class TestMemoryOpsThroughScheduling:
             (None, [{"call_id": "tc1", "cmd_type": "memory_read", "args": {"ref": "$MEM.missing"}}], None),
         ])
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()
         content, call_id = _batch(core, 0)[0]
         assert "Error" in content
@@ -147,7 +147,7 @@ class TestMemoryOpsThroughScheduling:
         ])
         _seed(core.mem, "$MEM.out", "")
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()
         assert core.mem["out"] == "written"
 
@@ -157,7 +157,7 @@ class TestMemoryOpsThroughScheduling:
         ])
         _new_root(core)
         core.mem["base"] = {}
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()
         assert core.mem["base"]["child"] == ""
 
@@ -173,18 +173,18 @@ class TestMemoryOpsThroughScheduling:
         _seed(core.mem, "$MEM.a", "")
         _seed(core.mem, "$MEM.b", "")
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         # first advance: process two memory_write
         core.advance_conversation()
         # conv stays active (no create/sub_create)
-        assert core._active_cid == 0
+        assert core.active_conversation_id() == 0
         assert core.mem["a"] == "1"
         assert core.mem["b"] == "2"
 
         # second advance: done
         core.advance_conversation()
-        assert core._active_cid is None
+        assert core.active_conversation_id() is None
 
 
 # ------------------------------------------------------------------
@@ -202,7 +202,7 @@ class TestCreateChild:
         _new_root(core)
         core.mem["sys2"] = _settingup("child_sys")
         core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
@@ -222,7 +222,7 @@ class TestCreateChild:
         _new_root(core)
         core.mem["sys2"] = _settingup("child_sys")
         core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()
 
         child = core._conv_by_cid[1]
@@ -237,7 +237,7 @@ class TestCreateChild:
         _new_root(core)
         core.mem["prog"] = MetaDict(data={"name": "Analyzer", "content": "prog"}, ctrl={"type": "settingup"})
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
         child = core._conv_by_cid[1]
@@ -253,7 +253,7 @@ class TestCreateChild:
         _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()
 
         child = core._conv_by_cid[1]
@@ -269,14 +269,14 @@ class TestCreateChild:
         _new_root(core)
         core.mem["s"] = "not_a_program"
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
         content, call_id = _batch(core, 0)[0]
         assert "Error" in content and "settingup" in content
         assert call_id == "ctc"
-        assert core._active_cid == 0          # 父保持活跃，可自纠
+        assert core.active_conversation_id() == 0          # 父保持活跃，可自纠
         assert len(core._conv_by_cid) == 1    # 未创建子对话
 
     def test_create_cmd_rejects_untyped_dict(self):
@@ -287,7 +287,7 @@ class TestCreateChild:
         _new_root(core)
         core.mem["manual"] = MetaDict(data={"overview": "..."})
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
@@ -303,14 +303,14 @@ class TestCreateChild:
         _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["p"] = _settingup("not_para")  # 程序节点不是参数节点
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
         content, call_id = _batch(core, 0)[0]
         assert "Error" in content and "para" in content
         assert call_id == "ctc"
-        assert core._active_cid == 0
+        assert core.active_conversation_id() == 0
         assert len(core._conv_by_cid) == 1
 
 
@@ -323,7 +323,7 @@ class TestSendInstruction:
         root = _new_root(core)
         core.mem["s"] = _settingup("child_sys")
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()  # root: create_cmd → 子休眠，root 活跃
         child = core._conv_by_cid[1]
         return core, root, child
@@ -370,26 +370,26 @@ class TestSendInstruction:
         ])
 
         core.advance_conversation()  # root: 投递
-        assert core._active_cid == root.cid
-        assert root.cid not in core._dormant_cids
-        assert child.cid in core._ready_cids
+        assert core.active_conversation_id() == root.cid
+        assert root.cid not in core.dormant_ids()
+        assert child.cid in core.ready_ids()
 
         core.advance_conversation()  # root: 继续 → 休眠，child 被调度
-        assert core._active_cid == child.cid
-        assert root.cid in core._dormant_cids
+        assert core.active_conversation_id() == child.cid
+        assert root.cid in core.dormant_ids()
 
     def test_send_instruction_unknown_cid(self, capsys):
         core = make_core([
             (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"cid": 99, "content": "x"}}], None),
         ])
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
         content, _ = _batch(core, 0)[0]
         assert "不存在" in content
         assert "不存在" in capsys.readouterr().err
-        assert core._active_cid == 0  # 仍活跃
+        assert core.active_conversation_id() == 0  # 仍活跃
 
     def test_send_instruction_multicast(self):
         """多播：每个目标各收一条原样消息，统一返回确认，发起者不等待"""
@@ -406,10 +406,10 @@ class TestSendInstruction:
         for t in (child, child2):
             assert t.user_batch.user_contents[-1] == "broadcast"
         assert ("已投递到 cid=[1, 2]", "ms") in _batch(core, root.cid)
-        assert root.cid not in core._dormant_cids
-        assert core._active_cid == root.cid
-        assert child.cid in core._ready_cids
-        assert child2.cid in core._ready_cids
+        assert root.cid not in core.dormant_ids()
+        assert core.active_conversation_id() == root.cid
+        assert child.cid in core.ready_ids()
+        assert child2.cid in core.ready_ids()
 
 
 class TestCreateSub:
@@ -424,7 +424,7 @@ class TestCreateSub:
         core.mem["s"] = _settingup("sub_sys")
         core.mem["u"] = "sub_usr"
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
@@ -442,14 +442,14 @@ class TestCreateSub:
         core.mem["s"] = "not_a_program"
         core.mem["u"] = "sub_usr"
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
         content, call_id = _batch(core, 0)[0]
         assert "Error" in content and "settingup" in content
         assert call_id == "cs"
-        assert core._active_cid == 0          # 父保持活跃，可自纠
+        assert core.active_conversation_id() == 0          # 父保持活跃，可自纠
         assert len(core._conv_by_cid) == 1    # 未创建亚对话
 
     def test_create_sub_requires_para_node(self):
@@ -461,7 +461,7 @@ class TestCreateSub:
         core.mem["s"] = _settingup("x")
         core.mem["u"] = "sub_usr"
         core.mem["p"] = "not_a_para_node"
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
@@ -482,7 +482,7 @@ class TestCreateSub:
         core.mem["s"] = _settingup("x")
         core.mem["u"] = "x"
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         # advance root: create sub
         core.advance_conversation()
@@ -513,7 +513,7 @@ class TestCreateSub:
         core.mem["s"] = _settingup("x")
         core.mem["u"] = "x"
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()
 
         sub = core._conv_by_cid[1]
@@ -532,12 +532,12 @@ class TestSchedulingState:
             ("final_answer", [], None),
         ])
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
-        assert core._active_cid is None
-        assert core._ready_cids == []
+        assert core.active_conversation_id() is None
+        assert core.ready_ids() == []
 
     def test_user_batch_cleared_after_advance(self):
         core = make_core([
@@ -546,7 +546,7 @@ class TestSchedulingState:
         _new_root(core)
         conv = core._conv_by_cid[0]
         conv.user_batch.add_tool_response("stale", "old_tc")
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
@@ -557,13 +557,13 @@ class TestSchedulingState:
             ("direct_answer", [], None),
         ])
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
         # real LMU.exec appends assistant; mock returns canned response
         # without modifying conversation — test just that advance runs
-        assert core._active_cid is None  # conversation finished
+        assert core.active_conversation_id() is None  # conversation finished
 
 
 # ------------------------------------------------------------------
@@ -583,7 +583,7 @@ class TestLMUExecCalled:
         core.lmu = RecordingLMU()
         _new_root(core)
         core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "gpt-4o"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
@@ -607,7 +607,7 @@ class TestLMUExecCalled:
         _new_root(core)
         conv = core._conv_by_cid[0]
         conv.user_batch.add_tool_response("tool_result", "tc1")
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
@@ -664,15 +664,15 @@ class TestToolCallErrorFeedback:
             ("recovered", [], None),
         ])
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
-        assert core._active_cid == 0  # 仍活跃
+        assert core.active_conversation_id() == 0  # 仍活跃
         assert _batch(core, 0) == [("（该工具调用未执行）", "tc1")]  # 只有中性占位
         assert "不是合法 JSON" in capsys.readouterr().err
 
         core.advance_conversation()
-        assert core._active_cid is None
+        assert core.active_conversation_id() is None
 
 
 class TestQueueSchedulingAndInterrupt:
@@ -685,19 +685,19 @@ class TestQueueSchedulingAndInterrupt:
                 {"call_id": "w3", "cmd_type": "memory_write", "args": {"ref": "$MEM.c", "content": "3"}},
             ], None),
         ])
-        core._instruction_budget = 2
+        core.set_instruction_budget(2)
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         other = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._ready_cids.clear()
-        core._ready_cids.append(other.cid)
-        core._active_cid = root.cid
+        core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
+        core.add_ready(other.cid)
+        core.set_active(root.cid)
 
         core.advance_conversation()
 
-        assert core._active_cid == other.cid  # 中断后轮到 other
-        assert root.cid in core._ready_cids   # root 进就绪队尾
+        assert core.active_conversation_id() == other.cid  # 中断后轮到 other
+        assert root.cid in core.ready_ids()   # root 进就绪队尾
         assert len(_batch(core, root.cid)) == 3  # 工具返回已加入 batch，状态完整
 
     def test_sub_inherits_parent_budget(self):
@@ -714,26 +714,26 @@ class TestQueueSchedulingAndInterrupt:
                 {"call_id": "s3", "cmd_type": "memory_write", "args": {"ref": "$MEM.e", "content": "5"}},
             ], None),
         ])
-        core._instruction_budget = 5
+        core.set_instruction_budget(5)
         root = _new_root(core)
         core.mem["s"] = _settingup("x")
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core.mem["sub_sys"] = _settingup("sub")
         core.mem["sub_p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         other = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core._ready_cids.clear()
-        core._ready_cids.append(other.cid)
-        core._active_cid = root.cid
+        core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
+        core.add_ready(other.cid)
+        core.set_active(root.cid)
 
         # root: 2 条写入 + create_sub（亚对话前插）→ 计数 3，亚对话活跃（同链不重置）
         core.advance_conversation()
-        assert core._active_cid == 2  # 亚对话（other 占 cid 1）
-        assert core._activation_instructions == 3  # 继承了父的计数
+        assert core.active_conversation_id() == 2  # 亚对话（other 占 cid 1）
+        assert core.activation_instructions == 3  # 继承了父的计数
 
         # 亚对话: 3 条写入 → 链总计数 6 ≥ 5 → 中断，亚对话进队尾，无关对话 other 被选中
         core.advance_conversation()
-        assert core._active_cid == other.cid
-        assert 2 in core._ready_cids
+        assert core.active_conversation_id() == other.cid
+        assert 2 in core.ready_ids()
         assert len(_batch(core, 2)) == 3  # 工具返回已加入，状态完整
 
 
@@ -838,9 +838,9 @@ class TestCloseInstruction:
         """关闭自身：按 uid 关闭、移出运行期表、cid 留在终结集合、选择下一个活跃对话"""
         core = make_core()
         root, other, _ = self._root_with_two(core)
-        core._ready_cids.clear()
-        core._ready_cids.append(other.cid)
-        core._active_cid = root.cid
+        core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
+        core.add_ready(other.cid)
+        core.set_active(root.cid)
         core.lmu = MockLMU([
             (None, [{"call_id": "cl", "cmd_type": "close_conversation",
                      "args": {"uid": root.uid}}], None),
@@ -851,8 +851,8 @@ class TestCloseInstruction:
         assert root.cid in core._finished
         assert core.get_conversation(root.cid) is None
         assert core.get_conversation_by_uid(root.uid) is None
-        assert core._active_cid == other.cid
-        assert root.cid not in core._ready_cids and root.cid not in core._dormant_cids
+        assert core.active_conversation_id() == other.cid
+        assert root.cid not in core.ready_ids() and root.cid not in core.dormant_ids()
         content = root.user_batch.tool_responses[0].content
         assert "已关闭" in content and root.uid in content
 
@@ -865,8 +865,8 @@ class TestCloseInstruction:
         child = _build_conversation(core, "$MEM.prog", "$MEM.p", parent=root, is_sub=False)
         core._get_executor(child, core._get_para(child))
         assert child.cid in core._executors
-        core._dormant_cids.append(child.cid)
-        core._active_cid = root.cid
+        core.add_dormant(child.cid)
+        core.set_active(root.cid)
         core.lmu = MockLMU([
             (None, [{"call_id": "cl", "cmd_type": "close_conversation",
                      "args": {"uid": child.uid}}], None),
@@ -876,13 +876,13 @@ class TestCloseInstruction:
 
         assert child.cid in core._finished
         assert child.cid not in core._conv_by_cid
-        assert child.cid not in core._dormant_cids
+        assert child.cid not in core.dormant_ids()
         assert child.cid not in core._executors
 
     def test_close_nonexistent_errors(self):
         core = make_core()
         root = _new_root(core)
-        core._active_cid = root.cid
+        core.set_active(root.cid)
         core.lmu = MockLMU([
             (None, [{"call_id": "cl", "cmd_type": "close_conversation",
                      "args": {"uid": "u1-999"}}], None),
@@ -898,7 +898,7 @@ class TestCloseInstruction:
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._close_conversation(child.cid)
-        core._active_cid = root.cid
+        core.set_active(root.cid)
         core.lmu = MockLMU([
             (None, [{"call_id": "cl", "cmd_type": "close_conversation",
                      "args": {"uid": child.uid}}], None),
@@ -914,7 +914,7 @@ class TestCloseInstruction:
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         child = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
         core._close_conversation(child.cid)
-        core._active_cid = root.cid
+        core.set_active(root.cid)
         core.lmu = MockLMU([
             (None, [{"call_id": "si", "cmd_type": "send_instruction",
                      "args": {"cid": child.cid, "content": "x"}}], None),
@@ -922,7 +922,7 @@ class TestCloseInstruction:
         core.advance_conversation()
         content = root.user_batch.tool_responses[0].content
         assert "不存在" in content
-        assert core._active_cid == 0
+        assert core.active_conversation_id() == 0
 
 
 class TestEditMetadata:
@@ -1032,12 +1032,12 @@ class TestEditMetadata:
         ])
         _new_root(core)
         core.mem["a"] = MetaDict(data={})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 
         assert core.mem["a"].get_ctrl() == {"type": "settingup"}
-        assert core._active_cid == 0
+        assert core.active_conversation_id() == 0
 
 
 class TestParaTypeCheck:

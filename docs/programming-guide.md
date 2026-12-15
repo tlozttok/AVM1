@@ -26,7 +26,8 @@ base 不再预置统一命令入口 shell：命令台/命令分发由作者在�
              "mode": {"kind": "str", "value": "user"},
              "groups": {"kind": "list", "value": [{"kind": "str", "value": "worker"}]},
              "roots": {"kind": "list", "value": [{"kind": "str", "value": "lib"}]},
-             "tools": {"kind": "list", "value": [{"kind": "str", "value": "memory_read"}]}}}}}
+             "tools": {"kind": "list", "value": [{"kind": "str", "value": "memory_read"}]},
+             "whoami_fields": {"kind": "list", "value": [{"kind": "str", "value": "cid"}]}}}}}
 ```
 
 `ctrl.caps` 不再支持；能力属于数据，`ctrl` 只描述节点类型与数据组织。
@@ -34,7 +35,8 @@ base 不再预置统一命令入口 shell：命令台/命令分发由作者在�
 - `mode` 缺省继承父对话。内核态父对话可以创建内核态或用户态子对话；用户态父对话只能创建用户态子对话，亚对话不能跨模式。
 - `roots` 是镜像 `security.roots` 注册表里的名字列表，只由内核态父对话授予；用户态对话拿到的是根名到真实子树/设备的绑定，自己看不到真实路径。
 - `tools` 缺省继承父工具集；显式声明时只能是父工具集的子集。模型看到的工具表、PLM 注入的函数与 Core 实际接受三处一致。
-- `workspace` 已移除：内核不分配工作目录。程序创建出用户态对话后，由软件用 `memory_make` 建目录，再用 `$MEM.control` 的 `set_conversation_roots` 授予根（`roots` 是「根名 → `$MEM` 路径」的完整映射，整体替换，省略即撤销；Core 的 `caps` 自述根不可覆盖）。
+- `whoami_fields` 是 `$whoami` 可读字段名的列表；省略继承父对话允许的集合，显式声明必须是父集合的子集。它只限制自述入口，不改变实际授予的根、工具或导入。
+- `workspace` 已移除：内核不分配工作目录。程序创建出用户态对话后，由软件用 `memory_make` 建目录，再用 `$MEM.control` 的 `set_conversation_roots` 授予根（`roots` 是「根名 → `$MEM` 路径」的完整映射，整体替换，省略即撤销；Core 的 `caps` 与固定的 `whoami` 自述根不可覆盖）。
 - 没有 `caps` 的程序继承父能力（旧镜像行为不变）。
 
 写用户态程序时：提示词只使用软件授予的根名（例如 `$lib`），不要写 `$MEM`；工具集按需要声明得尽量小；需要长期个体时由内核态对话创建（用户态是否能用 `create_cmd` 取决于工具集）。写内核态程序时：它持有 `$MEM` 与默认全部工具，负责建立权限层、建目录并授予根、注册程序。

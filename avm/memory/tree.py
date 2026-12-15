@@ -7,7 +7,7 @@ from ..types import MetaList, MetaDict, LinkNode, StrNode
 from ..exceptions import (VMMemoryError, IllegalOperationError, MemoryKeyNotFoundError, MemoryIndexOutOfRangeError,
                           MemoryTypeError, MemoryCircularReferenceError, MemoryLinkBrokenError)
 from ..capabilities import AddressSpace, MEM_ROOT_NAME
-from ..memory_device import MemoryDevice
+from ..memory_device import MemoryDevice, DeviceContext
 
 
 _MAX_PATH_SEGMENTS = 64  # 单条引用的段数上限（戊4）
@@ -192,7 +192,7 @@ class Memory:
         parts = ref[1:].split(".")
         if any(part == "" for part in parts):
             if all(part == "" for part in parts):
-                raise IllegalOperationError(f"引用不能为空：{ref!r}（至少要写 $MEM）")
+                raise IllegalOperationError(f"引用不能为空：{ref!r}（$ 后缺少根名）")
             raise IllegalOperationError(f"引用不能有空段：{ref!r}")
         if len(parts) > _MAX_PATH_SEGMENTS:
             raise IllegalOperationError(f"引用段数超过上限 {_MAX_PATH_SEGMENTS}：{ref!r}")
@@ -227,12 +227,18 @@ class Memory:
             # 读侧与写侧用同一套语法：空段是语法错误，不是"键 '' 不存在"
             shown = nodes.show_path(path)
             if all(seg == "" for seg in path):
-                raise IllegalOperationError(f"引用不能为空：{shown!r}（至少要写 $MEM）")
+                raise IllegalOperationError(f"引用不能为空：{shown!r}（$ 后缺少根名）")
             raise IllegalOperationError(f"引用不能有空段：{shown}")
         if not path:
             return self._convert_for_llm(self._data, for_llm)
 
         kind, real, display = self._expand_ref_parts(list(path), space)
+        # 设备读上下文只来自调用者的空间；宿主/无调用者的解析保持旧的路径语义。
+        context = (
+            DeviceContext(caller_cid=space.caller_cid)
+            if space is not None and space.caller_cid is not None
+            else None
+        )
         # 根别名：目标本身缺失时报"根无效"（不通过别名路径的错误表达目标位置）
         if space is not None and kind == "memory" and path[0] != MEM_ROOT_NAME:
             target = space.root(path[0])
@@ -244,7 +250,9 @@ class Memory:
                 if prefix_str in self._devices:
                     device = self._devices[prefix_str]
                     remaining = list(real[i + 1:])
-                    result = self._resolve_device(device, remaining, seen_links, prefix_str)
+                    result = self._resolve_device(
+                        device, remaining, seen_links, prefix_str, context=context
+                    )
                     return self._convert_for_llm(result, for_llm)
             shown = nodes.show_path(display)
             raise IllegalOperationError(
@@ -253,9 +261,13 @@ class Memory:
 
         if not real:
             return self._convert_for_llm(self._data, for_llm)
-        return self._resolve_mem_path(real, for_llm=for_llm, seen_links=seen_links, display=display)
+        return self._resolve_mem_path(
+            real, for_llm=for_llm, seen_links=seen_links, display=display, context=context
+        )
 
-    def _resolve_device(self, device, remaining: list, seen_links: list, prefix: Optional[str] = None):
+    def _resolve_device(self, device, remaining: list, seen_links: list,
+                        prefix: Optional[str] = None,
+                        context: Optional[DeviceContext] = None):
         """解析设备命中。LinkDevice 即使 remaining 为空也透明跟随目标。"""
         if getattr(device, "is_link", False):
             if prefix is not None and prefix in seen_links:
@@ -264,12 +276,15 @@ class Memory:
             if prefix is not None:
                 seen_links.append(prefix)
             return device.resolve_path(remaining or [], seen_links or ([prefix] if prefix else []))
+        if context is not None:
+            return device.resolve_path_with_context(remaining, context)
         if remaining:
             return device.resolve_path(remaining)
         return device
 
     def _resolve_mem_path(self, path: list, for_llm: bool, seen_links: Optional[list] = None,
-                          display: Optional[list] = None) -> Any:
+                          display: Optional[list] = None,
+                          context: Optional[DeviceContext] = None) -> Any:
         """按内存树逐段解析；遇到 LinkNode 就进入 target 指向的地址。
 
         链接 target 以 `$` 开头 → 内存树地址；否则 → 设备唯一标识符。
@@ -291,7 +306,9 @@ class Memory:
                     remainder = list(path[index:])
                     # 当前这一跳已记入 seen_links，交给设备命中逻辑时不让它重复计数
                     device_seen = [x for x in seen_links if x != address]
-                    resolved = self._resolve_device(device, remainder, device_seen, address)
+                    resolved = self._resolve_device(
+                        device, remainder, device_seen, address, context=context
+                    )
                     return self._convert_for_llm(resolved, for_llm)
                 # 内存树地址：拼上剩余段，从根重新解析（访问集合继续累积）
                 # 内存目标必须完整存在：目标消失时链接保留但访问报"链接无效"
@@ -586,7 +603,7 @@ class Memory:
             if not exists:
                 raise MemoryKeyNotFoundError(
                     f"路径不存在：{nodes.show_path(display)}"
-                    "——memory_write 不建节点，先用 memory_make 创建"
+                    "（写入不会创建缺失节点）"
                 )
             node = child
 
@@ -594,7 +611,7 @@ class Memory:
         if not exists:
             raise MemoryKeyNotFoundError(
                 f"键 {path[-1]!r} 不存在：{nodes.show_path(display)}"
-                "——memory_write 不建节点，先用 memory_make 创建"
+                "（写入不会创建缺失节点）"
             )
         nodes.assign(node, path[-1], _wrap_value(value), display, len(path) - 1)
 
@@ -634,9 +651,7 @@ class Memory:
         split = self.split_path(ref, space=space)
         if split[0] == "device":
             if not split[2]:
-                raise IllegalOperationError(
-                    f"{ref} 是设备挂载点，不能删除（挂载点请用 unmount/mount）"
-                )
+                raise IllegalOperationError(f"{ref} 是设备挂载点，不能删除")
             raise IllegalOperationError(f"{ref} 落在设备上：不能在设备空间删除节点（设备内容由设备自己管理）")
         followed = self.follow_links(list(segments[:-1]))
         if followed[0] == "device":
@@ -674,7 +689,7 @@ class Memory:
         """判定节点可删并返回类型名；设备链接与非空容器在这里拒绝。"""
         if isinstance(node, LinkNode):
             if real_address in self._devices or not node.target.startswith("$MEM"):
-                raise IllegalOperationError(f"{ref} 是设备挂载点或指向设备的链接，不能删除（挂载点请用 unmount/mount）")
+                raise IllegalOperationError(f"{ref} 是设备挂载点或指向设备的链接，不能删除")
             return "link"
         if isinstance(node, (dict, MetaDict)):
             size = len(node.to_dict()) if isinstance(node, MetaDict) else len(node)

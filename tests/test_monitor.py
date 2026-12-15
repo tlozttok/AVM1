@@ -81,7 +81,7 @@ class TestFrameSequence:
         ])
         _seed(core.mem, "$MEM.out", "")
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -107,7 +107,7 @@ class TestFrameSequence:
         _new_root(core)
         core.mem["s"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -122,7 +122,7 @@ class TestQuery:
     def test_trail(self):
         core = make_core([("done", [], None)])
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
@@ -135,7 +135,7 @@ class TestQuery:
         ])
         _seed(core.mem, "$MEM.out", "")
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
@@ -160,7 +160,7 @@ class TestQuery:
         core = make_core([("ok", [], None)])
         _with_last_call(core, result="answer", tool_calls=[{"cmd_type": "memory_read", "call_id": "tc1", "args": {"ref": "$MEM.x"}}])
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
@@ -176,7 +176,7 @@ class TestTruncation:
         _with_last_call(core, result="x" * 500)
         core.monitor = Monitor(max_item_len=10)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
@@ -189,7 +189,7 @@ class TestTruncation:
         _seed(core.mem, "$MEM.out", "")
         core.monitor = Monitor(max_item_len=8)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
@@ -206,7 +206,7 @@ class TestExceptionPath:
         core = make_core()
         core.lmu = BoomLMU()
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         with pytest.raises(RuntimeError):
@@ -240,7 +240,7 @@ class TestExceptionPath:
         core = make_core()
         core.lmu = lmu
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -277,7 +277,7 @@ class TestExceptionPath:
         core.lmu = lmu
         core.monitor = Monitor(max_item_len=8)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -293,8 +293,8 @@ class TestExceptionPath:
         core.mem["p"] = MetaDict(data={"model": "plm.simple"}, ctrl={"type": "para"})
         root = _build_conversation(core, "$MEM.prog", "$MEM.p", parent=None, is_sub=False)
         root.append_user_message("6 * 7")
-        core._ready_cids.append(root.cid)
-        core._active_cid = root.cid
+        core.add_ready(root.cid)
+        core.set_active(root.cid)
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -315,7 +315,7 @@ class TestTranscript:
         )
         core.monitor = Monitor(transcript_path=path)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
@@ -330,7 +330,7 @@ class TestTranscript:
         _with_last_call(core, result=None, error="APIConnectionError: boom")
         core.monitor = Monitor(transcript_path=path)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
@@ -346,7 +346,7 @@ class TestTranscript:
         ])
         core.monitor = Monitor(transcript_path=path)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         for i in range(2):
@@ -363,7 +363,7 @@ class TestTranscript:
         core = make_core([("ok", [], None)])
         core.monitor = Monitor(transcript_path=path)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.advance_conversation()
 
         assert not os.path.exists(path)
@@ -380,7 +380,7 @@ class TestTranscript:
         core = make_core([("ok", [], None)])
         core.monitor = Monitor(transcript_path=path)
         _new_root(core)
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         core.monitor.record_baseline(core)
 
         # object() 不能 JSON 序列化，用来命中 messages 那一次 dumps 的降级分支

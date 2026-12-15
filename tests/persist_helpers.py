@@ -118,18 +118,18 @@ def run_turns(core, count):
 
     与 Core.run 的差别：不派发中断、不记监测基线；活跃对话保持时连续推进。
     """
-    if core._active_cid is None:
+    if core.active_conversation_id() is None:
         core._pick_next_active()
     for _ in range(count):
-        if core._active_cid is None:
+        if core.active_conversation_id() is None:
             break
         core.advance_conversation()
 
 
 def run_core(core):
-    if core._active_cid is None:
+    if core.active_conversation_id() is None:
         core._pick_next_active()
-    while core._active_cid is not None:
+    while core.active_conversation_id() is not None:
         core.advance_conversation()
 
 

@@ -15,7 +15,7 @@ def _core(responses=None):
     if responses is not None:
         core.lmu = ScriptedLMU(responses)
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core._active_cid = root.cid
+    core.set_active(root.cid)
     return core, root
 
 
@@ -70,7 +70,7 @@ class TestLastTurnEvents:
                 raise APIError("boom")
 
         core.lmu = _Fail()
-        core._active_cid = root.cid
+        core.set_active(root.cid)
         core.advance_conversation()
         assert root.last_turn_events == [{"marker": 1}]
         assert core.paused is True
@@ -90,7 +90,7 @@ class TestLastTurnEvents:
 class TestSchedulerSetSemantics:
     def test_ready_is_sorted_set(self):
         core, root = _core()
-        core._ready_cids = [2, 0]
+        core.restore_schedule(core.active_conversation_id(), [2, 0], core.dormant_ids())
         assert core.unwrap("$MEM.scheduler.ready", for_llm=False) == [0, 2]
         text = core.unwrap("$MEM.scheduler")
         assert "ready=[0, 2]" in text
@@ -98,5 +98,5 @@ class TestSchedulerSetSemantics:
 
     def test_dormant_is_sorted_set(self):
         core, root = _core()
-        core._dormant_cids = [3, 1]
+        core.restore_schedule(core.active_conversation_id(), core.ready_ids(), [3, 1])
         assert core.unwrap("$MEM.scheduler.dormant", for_llm=False) == [1, 3]

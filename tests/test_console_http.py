@@ -58,11 +58,11 @@ def _advance_panel(core, console):
     "本轮自己让出"，不再跑工具响应那一步。Core.run 的循环会连续推进同一
     活跃对话，这里照做：直到保留对话让出执行权（`end` 动作结束本轮）。
     """
-    if console.panel.cid in core._dormant_cids:
-        core._dormant_cids.remove(console.panel.cid)
-    core._active_cid = console.panel.cid
+    if console.panel.cid in core.dormant_ids():
+        core.remove_dormant(console.panel.cid)
+    core.set_active(console.panel.cid)
     for _ in range(10):  # 输入路径每回合只有 memory_write + end 两步
-        if core._active_cid != console.panel.cid:
+        if core.active_conversation_id() != console.panel.cid:
             return
         core.advance_conversation()
 
@@ -444,7 +444,7 @@ class TestInterventionFlow:
             assert code == 200
             assert body["requested"] is True
 
-            assert wait_for(lambda: core._active_cid == console.panel.cid), "面板没有取得执行权"
+            assert wait_for(lambda: core.active_conversation_id() == console.panel.cid), "面板没有取得执行权"
             code, state = request(base, "GET", "/api/state")
             assert state["panel"]["active"] is True
             assert state["schedule"]["ready"][0] == second.cid
@@ -460,7 +460,7 @@ class TestInterventionFlow:
             # 等"写入落地"而不是"键存在"：from_panel 上面被种成空串，键一开始就在，
             # 用 `in` 判断等于不等——动作是异步执行的，会偶发断言到空串。
             assert wait_for(lambda: core.mem.get("from_panel") == "v"), "面板动作应当被执行"
-            assert core._active_cid == console.panel.cid
+            assert core.active_conversation_id() == console.panel.cid
 
             code, body = request(base, "POST", "/api/action",
                                  {"tool": "nope", "arguments": {}})
@@ -473,7 +473,7 @@ class TestInterventionFlow:
             # 两个对话都收尾后系统空闲：执行权再次交给面板（阻塞等操作员），
             # Core 停在面板的推理里不返回；面板只是系统空闲态的承载者。
             assert wait_for(
-                lambda: second_ran.is_set() and core._active_cid == console.panel.cid
+                lambda: second_ran.is_set() and core.active_conversation_id() == console.panel.cid
             ), "收尾后没有回到面板空闲态"
             assert thread.is_alive(), "面板阻塞保持活跃，Core 不应返回"
         finally:
@@ -482,7 +482,7 @@ class TestInterventionFlow:
             thread.join(timeout=5)
             assert not thread.is_alive()
 
-        assert core._active_cid is None
+        assert core.active_conversation_id() is None
 
     def test_pause_delivers_a_message_to_the_panel(self, env):
         """暂停中断给面板投一条「已暂停」；面板执行器把它 publish 成 user_message。"""
@@ -521,10 +521,10 @@ class TestInterventionFlow:
         thread = threading.Thread(target=core.run, daemon=True)
         thread.start()
         try:
-            assert wait_for(lambda: core._active_cid == console.panel.cid)
+            assert wait_for(lambda: core.active_conversation_id() == console.panel.cid)
             request(base, "POST", "/api/resume")
 
-            assert wait_for(lambda: core._active_cid == second.cid), "被打断的对话应当先跑"
+            assert wait_for(lambda: core.active_conversation_id() == second.cid), "被打断的对话应当先跑"
             code, body = request(base, "POST", "/api/action", {
                 "tool": "memory_write",
                 "arguments": {"ref": "$MEM.auto", "content": "v"},

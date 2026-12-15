@@ -80,7 +80,7 @@ class TestInsufficientBalance:
         assert core.lmu.n_calls == 1, "余额不足不重试"
         assert [m.content for m in conv.messages] == ["sys", "user"], "失败回合不提交"
         assert conv.cid not in core._finished, "暂停不关闭对话"
-        assert core._active_cid == conv.cid
+        assert core.active_conversation_id() == conv.cid
 
     def test_clear_pause_allows_continue(self):
         core = Core()
@@ -110,8 +110,8 @@ class TestContextLimit:
         assert core.paused is False
         assert core.lmu.n_calls == 2, "上下文超限不重试"
         assert first.cid not in core._finished, "跳过不是关闭：对话个体保留"
-        assert first.cid not in core._ready_cids, "跳过不立刻重跑"
-        assert first.cid in core._dormant_cids, "跳过回休眠，等软件回收/再次唤醒"
+        assert first.cid not in core.ready_ids(), "跳过不立刻重跑"
+        assert first.cid in core.dormant_ids(), "跳过回休眠，等软件回收/再次唤醒"
         assert [m.content for m in second.messages] == ["sys", "two", "done"]
         assert first.last_api_error["category"] == "context_limit"
         assert first.last_api_error["context_limit"] == 128000
@@ -177,7 +177,7 @@ class TestOtherErrors:
         core = Core()
         core.lmu = ScriptedLMU({0: [OTHER, OTHER, None]})
         conv = core.start("sys", "user")
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
 
         core.advance_conversation()
 

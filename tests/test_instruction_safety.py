@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from avm.capabilities import Capability
 from avm.core import Core
 from avm.exceptions import APIError, KernelPanic, RunnerStop, VMMemoryError
 from avm.image import ImageError, load_image
@@ -20,7 +21,7 @@ from avm.types import AssistantMessage, LinkNode, MetaDict, MetaList, ToolMessag
 def _core():
     core = Core()
     conv = core.start("sys", "user")
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     return core, conv
 
 
@@ -205,7 +206,7 @@ class TestApiErrorPolicy:
         core = Core()
         core.lmu = StubLMU(fail_times)
         conv = core.start("sys", "user")
-        core._active_cid = core._ready_cids.pop(0)
+        core._pick_next_active()
         return core, conv
 
     def test_retry_reruns_the_same_turn(self):
@@ -322,6 +323,7 @@ class TestMemoryDelete:
         _call(core, conv, "memory_delete", {"ref": "$MEM.dev.x"})
         assert "根节点" in _responses(conv)[-3][0]
         assert "挂载点" in _responses(conv)[-2][0]
+        assert "unmount" not in _responses(conv)[-2][0]
         assert "设备" in _responses(conv)[-1][0]
 
     def test_link_node_is_deleted_but_target_survives(self):
@@ -380,7 +382,7 @@ class TestSubClosedBeforeReturn:
                          "arguments": _json.dumps({"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                                    "para_ref": "$MEM.para"})},
         }])
-        core._active_cid = parent.cid
+        core.set_active(parent.cid)
         core._process_return_calls([{"cmd_type": "create_sub", "call_id": "call_sub",
                                      "args": {"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                               "para_ref": "$MEM.para"}}], parent)
@@ -391,14 +393,14 @@ class TestSubClosedBeforeReturn:
         core, parent, other, sub = self._parent_with_sub()
         assert parent.user_batch.tool_responses == []  # 父在等亚对话返回
 
-        core._active_cid = other.cid
+        core.set_active(other.cid)
         core._process_return_calls(
             [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"uid": sub.uid}}], other
         )
         resp = parent.user_batch.tool_responses
         assert len(resp) == 1 and resp[0].tool_call_id == "call_sub"
         assert resp[0].content.startswith("Error:") and "被关闭" in resp[0].content
-        assert parent.cid in core._ready_cids, "父应当被唤醒"
+        assert parent.cid in core.ready_ids(), "父应当被唤醒"
         assert sub.metadata.get("returned") is True
 
         # 模拟父下一轮推理：批次写进历史，再追加一条无工具调用的 assistant
@@ -412,7 +414,7 @@ class TestSubClosedBeforeReturn:
         """亚对话已经正常返回过：关闭它不再补第二条响应。"""
         core, parent, other, sub = self._parent_with_sub()
         sub.metadata["returned"] = True  # 模拟已写回
-        core._active_cid = other.cid
+        core.set_active(other.cid)
         core._process_return_calls(
             [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"uid": sub.uid}}], other
         )
@@ -535,6 +537,27 @@ class TestSendAndCloseMessages:
         content = _responses(conv)[-1][0]
         assert "已关闭（finished）" in content and "丢弃" not in content
 
+    @pytest.mark.parametrize("mode, read, journal, show_path", [
+        ("user", True, True, False), ("kernel", False, True, False),
+        ("kernel", True, False, False), ("kernel", True, True, True),
+    ])
+    def test_closed_uid_only_suggests_accessible_history(self, tmp_path, mode, read, journal, show_path):
+        core, conv = _core()
+        if journal:
+            core.attach_journal(str(tmp_path / "journal.jsonl"))
+        _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
+        (child,) = self._children(core, conv, 1)
+        uid = core.get_conversation(child).uid
+        _call(core, conv, "close_conversation", {"uid": uid})
+        conv.caps = Capability(
+            mode=mode, roots={"MEM": ()} if mode == "kernel" else {},
+            tools=["close_conversation", "memory_read"] if read else ["close_conversation"],
+        )
+        _call(core, conv, "close_conversation", {"uid": uid})
+        reply = _responses(conv)[-1][0]
+        assert "已结束" in reply and uid in reply
+        assert ("$MEM.history" in reply) == show_path
+
     def test_closed_target_wording_consistent(self):
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
@@ -655,6 +678,20 @@ class TestErrorTiers:
 # ----------------------------------------------------------------------
 
 class TestWriteDoesNotCreate:
+    @pytest.mark.parametrize("tool", ["memory_read", "memory_write"])
+    @pytest.mark.parametrize("ref", ["$work.missing", "$work.missing.child"])
+    def test_missing_key_does_not_recommend_unavailable_creation(self, tool, ref):
+        core, conv = _core()
+        core.mem["ws"] = MetaDict(data={})
+        conv.caps = Capability(mode="user", roots={"work": ("ws",)}, tools=[tool])
+        args = {"ref": ref}
+        if tool == "memory_write":
+            args["content"] = "v"
+        _call(core, conv, tool, args)
+        reply = _responses(conv)[-1][0]
+        assert reply.startswith("Error:") and "$work.missing" in reply
+        assert "memory_make" not in reply
+
     def test_write_to_missing_path_errors_with_hint(self):
         core, conv = _core()
         _call(core, conv, "memory_write", {"ref": "$MEM.missing", "content": "v"})
@@ -847,8 +884,8 @@ class TestSingleResponsePerCall:
         core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
         core.mem["u"] = "任务"
-        core._ready_cids.remove(parent.cid)
-        core._active_cid = parent.cid
+        core.remove_ready(parent.cid)
+        core.set_active(parent.cid)
         _call(core, parent, "create_sub",
               {"system_ref": "$MEM.prog", "user_ref": "$MEM.u", "para_ref": "$MEM.model_params"})
         sub = [c for c in core._conv_by_cid.values() if c.is_sub][0]
@@ -859,11 +896,11 @@ class TestSingleResponsePerCall:
                 return "子结果", [], conversation
 
         core._executors[sub_cid] = _Done()
-        core._active_cid = sub_cid
+        core.set_active(sub_cid)
         core.advance_conversation()
 
         assert sub_cid not in core._conv_by_cid, "亚对话完成后应当被删除"
-        assert sub_cid not in core._dormant_cids
+        assert sub_cid not in core.dormant_ids()
         assert [r.tool_call_id for r in parent.user_batch.tool_responses] == ["c1"]
         assert parent.user_batch.tool_responses[0].content == "子结果"
         Core._check_pairing(parent)  # 不抛
@@ -1017,19 +1054,19 @@ class TestImageStartupValidation:
 class TestInvariants:
     def test_scheduling_mutex(self):
         core, conv = _core()
-        core._ready_cids.extend([conv.cid, conv.cid])
+        core.restore_schedule(core.active_conversation_id(), [conv.cid, conv.cid], core.dormant_ids())
         with pytest.raises(KernelPanic):
             core.check_invariants()
 
     def test_budget_counter(self):
         core, _conv = _core()
-        core._activation_instructions = -1
+        core.set_activation_instructions(-1)
         with pytest.raises(KernelPanic):
             core.check_invariants()
 
     def test_active_has_a_source(self):
         core, _conv = _core()
-        core._active_cid = 999
+        core.set_active(999)
         with pytest.raises(KernelPanic):
             core.check_invariants()
 

@@ -31,7 +31,7 @@ $MEM.scheduler                    # 活跃/就绪/休眠、预算余量
 $MEM.model_catalog.summary        # 有哪些模型接口、provider、PLM
 ```
 
-如果你有明确的 `$` 根（用户态对话），只能读被授予的根与只读 `caps` 根；上面的 `$MEM` 路径对你不存在。先读 `$caps` 看自己有什么：`mode`、`groups`、`roots`、`tools`、`imports`、`identity`。
+如果你只有用户态根，上面的 `$MEM` 路径对你不存在（读取会报根不可用）。先读 `$whoami` 看自己的 `cid`、`uid`、身份、模式与可用根/工具；可读字段由创建时的 `whoami_fields` 决定。只在有 `MEM` 根或相应授予根时才读其他对话、控制面和设备路径。
 
 ## 三条硬规则
 

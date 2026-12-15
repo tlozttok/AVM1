@@ -652,6 +652,10 @@ class Conversation:
             parent_name = self.parent.name or str(self.parent.cid)
             return f"{parent_name}#{self.cid}"
         return str(self.cid)
+
+    def space(self):
+        """本对话的地址空间：根表加调用者 cid，供设备按调用者回答读取。"""
+        return self.caps.space(caller_cid=self.cid)
     
     
 

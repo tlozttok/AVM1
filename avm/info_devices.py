@@ -1,7 +1,7 @@
 """内核信息与控制设备。
 
 观测面：$MEM.conversations / scheduler / memory / monitor / history / listeners /
-roots / caps / module_catalog（只读）。
+roots / caps / whoami / module_catalog（只读）。
 控制面：$MEM.control 是唯一写入口（命令设备：一条 JSON 命令、一个动作、默认拒绝）；
 conversations / listeners / roots 的旧字段写路径已关闭，写入返回 Error。
 设备只做结构校验，授权由镜像层事件监听器承担。
@@ -52,6 +52,17 @@ def _get_conversation_for_device(core, cid):
     """设备侧取存活对话：不存在/已关闭/隐藏都按不可见处理。"""
     conv = core.get_conversation(cid)
     if conv is None or core.is_hidden_cid(cid):
+        uid = core.closed_uid(cid)
+        if uid:
+            raise VMMemoryError(f"对话 {cid} 已关闭（uid={uid}）")
+        raise VMMemoryError(f"对话 {cid} 不存在")
+    return conv
+
+
+def _get_conversation_for_caller(core, cid):
+    """按调用者 cid 取对话；由上下文指定自身，不按查询目标的隐藏规则过滤。"""
+    conv = core.get_conversation(cid)
+    if conv is None:
         uid = core.closed_uid(cid)
         if uid:
             raise VMMemoryError(f"对话 {cid} 已关闭（uid={uid}）")
@@ -136,9 +147,8 @@ class ConversationsDevice(MemoryDevice):
             raise VMMemoryError(f"cid 必须是数字: {raw}")
 
     def core_roots(self, conv):
-        """Core 拥有的根（目前只有能力自述根 caps）：控制面不可覆盖。"""
-        target = conv.caps.roots.get("caps")
-        return {"caps": tuple(target)} if target is not None else {}
+        """Core 拥有的根：能力自述根 caps 与固定的 `$whoami`。"""
+        return self._core.core_roots(conv)
 
     def _read_roots_json(self, conv) -> str:
         core_roots = self.core_roots(conv)
@@ -713,6 +723,10 @@ class ControlDevice(MemoryDevice):
 class CapsDevice(MemoryDevice):
     """$MEM.caps：只读能力自述。用户态对话经保留根 `caps` 绑定到 $MEM.caps.<cid>。"""
 
+    _FIELD_NAMES = frozenset({
+        "cid", "identity", "name", "mode", "groups", "roots", "tools", "imports",
+    })
+
     def __init__(self, core):
         self._core = core
 
@@ -726,11 +740,12 @@ class CapsDevice(MemoryDevice):
         return conv
 
     def _summary(self, conv) -> dict:
+        core_roots = self._core.core_roots(conv)
         roots = {}
         for name, target in conv.caps.roots.items():
             if name == "MEM":
                 continue
-            roots[name] = {"core": name == "caps"}
+            roots[name] = {"core": name in core_roots}
         return {
             "cid": conv.cid,
             "identity": conv.identity,
@@ -750,7 +765,7 @@ class CapsDevice(MemoryDevice):
                 if not self._core.is_hidden_cid(cid)]
         return "能力自述：读 $MEM.caps.<cid> 查询（可用 cid：" + str(cids) + "）"
 
-    def resolve_path(self, path):
+    def _resolve(self, path, allowed_fields):
         if not path:
             return self.to_llm_string()
         try:
@@ -758,24 +773,105 @@ class CapsDevice(MemoryDevice):
         except (TypeError, ValueError):
             raise VMMemoryError(f"cid 必须是数字: {path[0]}")
         conv = self._conv(cid)
+        data = self._summary(conv)
+        if allowed_fields is not None:
+            data = {name: value for name, value in data.items() if name in allowed_fields}
         if len(path) == 1:
-            return json.dumps(self._summary(conv), ensure_ascii=False, sort_keys=True)
+            return json.dumps(data, ensure_ascii=False, sort_keys=True)
         if len(path) == 2:
-            data = self._summary(conv)
-            if path[1] in data:
-                value = data[path[1]]
+            key = path[1]
+            if key in data:
+                value = data[key]
                 return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
-            if path[1] in conv.caps.roots and path[1] != "MEM":
-                return "$" + path[1]
-            raise VMMemoryError(
-                "$MEM.caps.<cid> 支持 mode/groups/roots/tools/imports/identity/name"
-            )
+            if key in self._FIELD_NAMES:
+                raise VMMemoryError(f"能力自述没有字段 {key!r}")
+            if "roots" in data and key in conv.caps.roots and key != "MEM":
+                return "$" + key
+            raise VMMemoryError(f"能力自述没有字段 {key!r}")
         if len(path) == 3 and path[1] == "roots":
             name = path[2]
+            if "roots" not in data:
+                raise VMMemoryError("能力自述没有字段 'roots'")
             if name in conv.caps.roots and name != "MEM":
                 return "$" + name
             raise VMMemoryError(f"对话没有根 {name!r}")
-        raise VMMemoryError("$MEM.caps 支持 <cid>、<cid>.<字段>、<cid>.roots.<根名>")
+        raise VMMemoryError("能力自述只支持单个字段或 roots.<根名>")
+
+    def resolve_path(self, path):
+        return self._resolve(path, None)
+
+    def resolve_path_with_context(self, path, context):
+        if not path:
+            return self
+        try:
+            cid = int(path[0])
+        except (TypeError, ValueError):
+            raise VMMemoryError(f"cid 必须是数字: {path[0]}")
+        allowed = None
+        if context is not None and context.caller_cid == cid:
+            allowed = self._conv(cid).caps.whoami_fields
+        return self._resolve(path, allowed)
+
+    def authorize_listener(self, event_type, remainder, owner_cid):
+        return _caller_is_kernel(self._core, owner_cid)
+
+
+class WhoamiDevice(MemoryDevice):
+    """$MEM.whoami：只读自述设备，按读取上下文的调用者回答自己的摘要。"""
+
+    def __init__(self, core):
+        self._core = core
+
+    def pretend_as_type(self):
+        return "str"
+
+    def _conv(self, caller_cid: int):
+        return _get_conversation_for_caller(self._core, caller_cid)
+
+    def _summary(self, conv) -> dict:
+        core_roots = self._core.core_roots(conv)
+        roots = {}
+        for name, target in conv.caps.roots.items():
+            if name == "MEM":
+                continue
+            roots[name] = {"core": name in core_roots}
+        return {
+            "cid": conv.cid,
+            "uid": conv.uid or "",
+            "identity": conv.identity,
+            "name": conv.name or "",
+            "mode": conv.caps.mode,
+            "groups": list(conv.caps.groups),
+            "roots": roots,
+            "tools": sorted(conv.caps.tools),
+            "imports": {
+                "base": list(BASE_MODULES),
+                "granted": sorted(conv.caps.imports),
+            },
+        }
+
+    def to_llm_string(self):
+        return "只读自述设备：对话经自己的 `$whoami` 根读取基础信息摘要。"
+
+    def resolve_path(self, path):
+        raise VMMemoryError("$whoami 的读取需要对话上下文")
+
+    def resolve_path_with_context(self, path, context):
+        if context is None or context.caller_cid is None:
+            raise VMMemoryError("$whoami 的读取需要对话上下文")
+        conv = self._conv(context.caller_cid)
+        allowed = conv.caps.whoami_fields
+        data = self._summary(conv)
+        data = {name: value for name, value in data.items() if name in allowed}
+        if not path:
+            return json.dumps(data, ensure_ascii=False, sort_keys=True)
+        if len(path) == 1:
+            field = path[0]
+            if field not in data:
+                raise VMMemoryError(f"对话自述没有可查询字段 {field!r}")
+            value = data[field]
+            return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
+        raise VMMemoryError("对话自述只支持单个字段")
 
     def authorize_listener(self, event_type, remainder, owner_cid):
         return _caller_is_kernel(self._core, owner_cid)

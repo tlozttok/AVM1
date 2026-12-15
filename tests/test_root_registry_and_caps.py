@@ -23,7 +23,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core._active_cid = root.cid
+    core.set_active(root.cid)
     return core, root
 
 
@@ -166,6 +166,17 @@ class TestRuntimeRootRegistry:
 
 
 class TestCapsSelfDescription:
+    def test_invalid_references_do_not_suggest_the_kernel_root(self):
+        core, root = _core()
+        user = _user_conv(core, root)
+        for reply in (_read(core, user, "$"), _write(core, user, "$", "x")):
+            assert reply.startswith("Illegal:") and "根名" in reply
+            assert "$MEM" not in reply
+        for ref in ("$caps.unknown", "$caps.mode.unknown"):
+            reply = _read(core, user, ref)
+            assert reply.startswith("Error:") and "$MEM" not in reply
+        assert "引用根不可用" in _read(core, user, "$MEM")
+
     def test_user_conversation_has_caps_root(self):
         core, root = _core()
         user = _user_conv(core, root)

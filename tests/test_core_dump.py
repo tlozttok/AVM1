@@ -21,7 +21,7 @@ def _read(path):
 def _core():
     core = Core()
     conv = core.start("sys", "hello")
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     return core, conv
 
 
@@ -111,7 +111,7 @@ class TestDeathPath:
     def test_kernel_panic_from_run_is_dumpable(self, tmp_path):
         """走 run() 的死亡路径：不变量被破坏 → KernelPanic → 宿主落一份转储。"""
         core, _conv = _core()
-        core._ready_cids[:] = [999]  # 就绪队列里放一个不存在的 cid → 活跃 cid 不在对话表里
+        core.restore_schedule(999, [999], core.dormant_ids())  # 活跃 cid 不在对话表里
         path = str(tmp_path / "panic.core.json")
         try:
             core.run()

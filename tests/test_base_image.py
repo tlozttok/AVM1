@@ -114,23 +114,23 @@ def boot_cold(core):
     每个 `advance_conversation` 只执行程序里的一次工具调用，boot 程序有很多次
     （读状态、建服务、写报告、写 outbox），所以要一直推进到没有活跃对话为止。
     """
-    if core._active_cid is None:
+    if core.active_conversation_id() is None:
         core._pick_next_active()
     for _ in range(500):
-        if core._active_cid is None:
+        if core.active_conversation_id() is None:
             break
         core.advance_conversation()
-    assert core._active_cid is None, "冷启动程序没有在合理回合内结束"
+    assert core.active_conversation_id() is None, "冷启动程序没有在合理回合内结束"
 
 
 def _panel_actions(core, channel, panel, actions):
     """让保留对话把一批动作跑完（批里要带 end，否则它会阻塞等下一个动作）。"""
     channel.submit_actions(actions)
-    if panel.cid in core._dormant_cids:
-        core._dormant_cids.remove(panel.cid)
-    core._active_cid = panel.cid
+    if panel.cid in core.dormant_ids():
+        core.remove_dormant(panel.cid)
+    core.set_active(panel.cid)
     for _ in range(20):
-        if core._active_cid != panel.cid:
+        if core.active_conversation_id() != panel.cid:
             return
         core.advance_conversation()
     raise AssertionError("保留对话没有让出执行权")
@@ -149,7 +149,7 @@ def test_cold_boot_and_idle_is_panel_blocking():
     console = Console(core, mount_io_devices=True)
     thread, errors = start_run(core)
     try:
-        wait_for(lambda: core._active_cid == console.panel.cid,
+        wait_for(lambda: core.active_conversation_id() == console.panel.cid,
                  message="空闲时执行权没有交给面板对话")
         assert thread.is_alive(), "面板对话阻塞保持活跃，宿主应保持运行"
         assert not errors
@@ -168,7 +168,7 @@ def test_cold_boot_and_idle_is_panel_blocking():
         assert "idle" not in core.guest_roles
         assert core.interrupts.vectors["idle"] == console.panel.cid
         assert core.interrupts.vectors["shutdown"] == 2
-        assert 0 in core._dormant_cids
+        assert 0 in core.dormant_ids()
         # init 冷启动登记了 AVMRepo 访问监听（只放行 maintainer）。
         assert len(core.events.listeners) == 1
         assert core.events.listeners[0]["event_type"] == "memory_read"

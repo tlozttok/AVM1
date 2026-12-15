@@ -219,7 +219,7 @@ def test_core_pauses_on_executor_failure():
     conv.is_python = True
     core.mem["para"] = MetaDict(data={"model": "plm.python"}, ctrl={"type": "para"})
     conv.para_ref = "$MEM.para"
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
 
     core.advance_conversation()
 
@@ -319,7 +319,7 @@ def _python_core(model="plm.simple", timeout=5):
     conv.is_python = True
     core.mem["para"] = MetaDict(data={"model": model}, ctrl={"type": "para"})
     conv.para_ref = "$MEM.para"
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     return core, conv
 
 
@@ -346,10 +346,10 @@ def test_repeated_failed_starts_still_retry_initial_input():
         _kill_worker(executor)
         core.advance_conversation()
         assert core.paused is True
-        core._active_cid = conv.cid
+        core.set_active(conv.cid)
         core.clear_api_pause()
 
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     core.advance_conversation()
     assert conv.messages[-1].role == "assistant"
     assert conv.messages[-1].content == "2"
@@ -361,12 +361,12 @@ def test_completed_input_not_replayed_after_later_failure():
     assert conv.messages[-1].content == "2"
 
     conv.user_batch.add_user_content("2+2")
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     _kill_worker(core._executors[conv.cid])
     core.advance_conversation()
     assert core.paused is True
 
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     core.clear_api_pause()
     core.advance_conversation()
     assert conv.messages[-1].content == "4"
@@ -390,20 +390,20 @@ def test_lost_tool_continuation_is_reported_and_skipped(tmp_path):
     before = len(conv.messages)
 
     _kill_worker(core._executors[conv.cid])
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     core.advance_conversation()
     assert core.paused is True
     assert core.pause_category == "executor_failed"
     core.clear_api_pause()
 
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     core.advance_conversation()
 
     assert conv.last_api_error["category"] == "executor_interrupted"
     assert len(conv.messages) == before
     assert conv.user_batch.tool_responses
     assert conv.cid not in core._executors
-    assert conv.cid not in core._ready_cids
+    assert conv.cid not in core.ready_ids()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="SIGSTOP 仅 POSIX")

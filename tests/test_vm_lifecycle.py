@@ -216,9 +216,9 @@ class TestResume:
         assert resumed.mem["src"] == "tail"
         assert [listener.get("listener_id") for listener in resumed.events.listeners] == \
             [listener.get("listener_id") for listener in mine.events.listeners]
-        assert resumed._active_cid == mine._active_cid
-        assert resumed._ready_cids == mine._ready_cids
-        assert resumed._dormant_cids == mine._dormant_cids
+        assert resumed.active_conversation_id() == mine.active_conversation_id()
+        assert resumed.ready_ids() == mine.ready_ids()
+        assert resumed.dormant_ids() == mine.dormant_ids()
         assert resumed._next_cid == mine._next_cid
         assert resumed._journal_seq == mine._journal_seq == 4
         assert resumed.journal.last_seq() == 4
@@ -527,8 +527,8 @@ class TestGuestPrograms:
             assert conv.attrs["guest_role"] == role
             assert conv.is_python
             assert conv.name == f"guest-{role}"
-        assert 1 in core._dormant_cids, "resume 角色冷启动不主动运行"
-        assert 2 in core._dormant_cids and 3 in core._dormant_cids
+        assert 1 in core.dormant_ids(), "resume 角色冷启动不主动运行"
+        assert 2 in core.dormant_ids() and 3 in core.dormant_ids()
         assert core.recovery["guest_programs"] == {"resume": 1, "idle": 2, "shutdown": 3}
 
     def test_closing_role_revokes_vector_and_shutdown_budget(self, tmp_path):
@@ -643,9 +643,9 @@ class TestIdleIsFatal:
     def test_panel_active_is_not_idle(self):
         core = Core()
         core.ensure_operator_conversation()   # 面板等待输入：休眠、由中断唤醒
-        core._active_cid = PANEL_CID          # 面板回合进行中
+        core.set_active(PANEL_CID)          # 面板回合进行中
         assert not core._idle_now(), "活跃对话（含面板等待输入）不算空闲"
-        core._active_cid = None
+        core.set_active(None)
         assert core._idle_now(), "没有活跃/就绪/待派发中断才是空闲"
 
     def test_embedded_host_without_guest_programs_returns_when_idle(self, tmp_path):
@@ -654,7 +654,7 @@ class TestIdleIsFatal:
         core = load_core(image, [("done", [])])
         assert core.strict_scheduler is False
         core.run()
-        assert core._active_cid is None
+        assert core.active_conversation_id() is None
 
 
 class TestShutdownInterrupt:
@@ -679,7 +679,7 @@ class TestShutdownInterrupt:
             assert any(record["type"] == "shutdown"
                        for record in core.interrupts.last_dispatch or [])
             # 监督程序跑完这一轮后系统回到空闲：执行权交给面板并阻塞。
-            _wait_for(lambda: core._active_cid == console.panel.cid,
+            _wait_for(lambda: core.active_conversation_id() == console.panel.cid,
                       message="监督程序结束后没有回到面板空闲态")
             assert thread.is_alive() and not errors
         finally:
@@ -700,7 +700,7 @@ class TestShutdownInterrupt:
 
         thread, errors = _run_in_thread(core)
         try:
-            _wait_for(lambda: core._active_cid == console.panel.cid,
+            _wait_for(lambda: core.active_conversation_id() == console.panel.cid,
                       message="没有 shutdown 角色时应停在面板空闲态")
             assert thread.is_alive(), "没有 shutdown 角色时不自行断电"
             assert not errors
@@ -783,9 +783,9 @@ class TestConsoleShutdownRequest:
         assert core.interrupts.pending_types() == ["shutdown"]
 
         core.interrupts.dispatch()
-        assert core._active_cid == core.guest_roles["shutdown"]["cid"]
+        assert core.active_conversation_id() == core.guest_roles["shutdown"]["cid"]
         for _ in range(20):
-            if core._active_cid is None:
+            if core.active_conversation_id() is None:
                 break
             core.advance_conversation()
         assert core.mem["markers"]["shutdown_ran"] == "1"
@@ -796,7 +796,7 @@ class TestConsoleShutdownRequest:
     def test_panel_blocked_gets_end_action_on_shutdown(self, tmp_path):
         """空闲态面板阻塞在操作员通道上：关机要结束它这一轮才能派发中断。"""
         core, console = self._console(tmp_path)
-        core._active_cid = console.panel.cid
+        core.set_active(console.panel.cid)
         response = console.request_shutdown()
 
         assert response["interrupt"] == "shutdown"

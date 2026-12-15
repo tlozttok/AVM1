@@ -19,7 +19,7 @@ from avm.types import MetaDict, MetaList
 def _core():
     core = Core()
     conv = core.start("sys", "user")
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     return core, conv
 
 
@@ -517,7 +517,7 @@ class TestNamespaceCheck:
         core = _core_with_interfaces(
             responses=FakeAdapter({"object": "list", "data": [{"id": "resp-model"}]}))
         conv = core.start("sys", "user")
-        core._active_cid = conv.cid
+        core.set_active(conv.cid)
         _with_nodes(core)
         core.refresh_model_catalog()
         core.mem["para_resp"] = MetaDict(

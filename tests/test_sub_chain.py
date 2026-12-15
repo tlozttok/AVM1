@@ -23,8 +23,8 @@ def _parent_with_sub():
                      "arguments": json.dumps({"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                               "para_ref": "$MEM.para"})},
     }])
-    core._ready_cids.remove(parent.cid)  # 父对话已激活（start 只是先排进就绪）
-    core._active_cid = parent.cid
+    core.remove_ready(parent.cid)  # 父对话已激活（start 只是先排进就绪）
+    core.set_active(parent.cid)
     core._process_return_calls([{"cmd_type": "create_sub", "call_id": "call_sub",
                                  "args": {"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                           "para_ref": "$MEM.para"}}], parent)
@@ -47,7 +47,7 @@ def _finish(core, conv, result="结果"):
             return result, [], conversation
 
     core._executors[conv.cid] = _Done()
-    core._active_cid = conv.cid
+    core.set_active(conv.cid)
     core.advance_conversation()
 
 
@@ -56,26 +56,26 @@ class TestWaitingParentIsNotWoken:
         core, parent, other, sub = _parent_with_sub()
         core.events.deliver_notifies({"notify": [{"cid": parent.cid, "content": "事件消息"}]})
         assert parent.user_batch.user_contents == ["事件消息"]
-        assert parent.cid in core._dormant_cids, "等待返回的父对话不能被 notify 唤醒"
-        assert parent.cid not in core._ready_cids
+        assert parent.cid in core.dormant_ids(), "等待返回的父对话不能被 notify 唤醒"
+        assert parent.cid not in core.ready_ids()
 
     def test_send_only_queues_while_waiting(self):
         core, parent, other, sub = _parent_with_sub()
-        core._active_cid = other.cid
+        core.set_active(other.cid)
         core._process_return_calls(
             [{"cmd_type": "send_instruction", "call_id": "c2",
               "args": {"cid": parent.cid, "content": "投递消息"}}], other)
         assert parent.user_batch.user_contents == ["投递消息"]
-        assert parent.cid in core._dormant_cids
-        assert parent.cid not in core._ready_cids
+        assert parent.cid in core.dormant_ids()
+        assert parent.cid not in core.ready_ids()
 
     def test_scheduler_skips_waiting_conversation(self):
         core, parent, other, sub = _parent_with_sub()
-        core._dormant_cids.remove(parent.cid)
-        core._ready_cids.insert(0, parent.cid)  # 有人硬塞进就绪队列
+        core.remove_dormant(parent.cid)
+        core.prioritize(parent.cid)  # 有人硬塞进就绪队列
         core._pick_next_active()
-        assert core._active_cid != parent.cid
-        assert parent.cid in core._dormant_cids, "被跳过时应退回休眠，而不是运行"
+        assert core.active_conversation_id() != parent.cid
+        assert parent.cid in core.dormant_ids(), "被跳过时应退回休眠，而不是运行"
 
 
 class TestStrictOrdering:
@@ -92,22 +92,22 @@ class TestStrictOrdering:
                          "arguments": json.dumps({"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                                   "para_ref": "$MEM.para"})},
         }])
-        core._ready_cids.remove(parent.cid)
-        core._active_cid = parent.cid
+        core.remove_ready(parent.cid)
+        core.set_active(parent.cid)
         core._process_return_calls([{"cmd_type": "create_sub", "call_id": "call_sub",
                                      "args": {"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                               "para_ref": "$MEM.para"}}], parent)
         sub = [c for c in core._conv_by_cid.values() if c.is_sub][0]
-        assert core._ready_cids[0] == sub.cid, "亚对话应排在最前（父子之间没有其他对话）"
+        assert core.ready_ids()[0] == sub.cid, "亚对话应排在最前（父子之间没有其他对话）"
         _finish(core, sub)
-        assert core._active_cid == parent.cid, "亚对话结束后父对话应立即运行"
+        assert core.active_conversation_id() == parent.cid, "亚对话结束后父对话应立即运行"
         assert not core.is_waiting_for_return(parent), "返回已写回，父不再等待"
 
 
 class TestSubCannotSendToParent:
     def test_sub_send_to_parent_is_illegal(self):
         core, parent, other, sub = _parent_with_sub()
-        core._active_cid = sub.cid
+        core.set_active(sub.cid)
         before = len(parent.user_batch.user_contents)
         core._process_return_calls(
             [{"cmd_type": "send_instruction", "call_id": "c3",
@@ -125,14 +125,14 @@ class TestSubLifecycle:
         sub_cid = sub.cid
         _finish(core, sub)
         assert sub_cid not in core._conv_by_cid, "亚对话完成后应当被删除"
-        assert sub_cid not in core._dormant_cids
+        assert sub_cid not in core.dormant_ids()
         assert parent.user_batch.tool_responses[0].content == "结果"
 
     def test_send_to_deleted_sub_reports_missing(self):
         core, parent, other, sub = _parent_with_sub()
         sub_cid = sub.cid
         _finish(core, sub)
-        core._active_cid = other.cid
+        core.set_active(other.cid)
         core._process_return_calls(
             [{"cmd_type": "send_instruction", "call_id": "c9",
               "args": {"cid": sub_cid, "content": "hi"}}], other)
@@ -141,7 +141,7 @@ class TestSubLifecycle:
 
     def test_sub_cannot_close_its_parent(self):
         core, parent, other, sub = _parent_with_sub()
-        core._active_cid = sub.cid
+        core.set_active(sub.cid)
         core._process_return_calls(
             [{"cmd_type": "close_conversation", "call_id": "c4", "args": {"uid": parent.uid}}], sub)
         resp = sub.user_batch.tool_responses[-1]
@@ -153,15 +153,15 @@ class TestSubLifecycle:
         # sub 自己再创建一个亚对话（sub2）并等待返回
         core.mem["prog2"] = MetaDict(data={"content": "y"}, ctrl={"type": "settingup"})
         core.mem["para2"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
-        core._ready_cids.remove(sub.cid)
-        core._active_cid = sub.cid
+        core.remove_ready(sub.cid)
+        core.set_active(sub.cid)
         core._process_return_calls(
             [{"cmd_type": "create_sub", "call_id": "call_sub2",
               "args": {"system_ref": "$MEM.prog2", "user_ref": "$MEM.u", "para_ref": "$MEM.para2"}}], sub)
         sub2 = [c for c in core._conv_by_cid.values() if c.is_sub and c.parent is sub][0]
         sub_cid, sub2_cid, sub_uid = sub.cid, sub2.cid, sub.uid
 
-        core._active_cid = other.cid
+        core.set_active(other.cid)
         core._process_return_calls(
             [{"cmd_type": "close_conversation", "call_id": "c5", "args": {"uid": sub_uid}}], other)
 
@@ -180,7 +180,7 @@ class TestMultipleSubsInOneTurn:
         core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
         core.mem["para"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core.mem["u"] = "任务"
-        core._ready_cids.remove(parent.cid)
+        core.remove_ready(parent.cid)
         parent.append_assistant_message("", tool_calls=[
             {"id": "call_a", "type": "function",
              "function": {"name": "create_sub", "arguments": json.dumps(
@@ -189,7 +189,7 @@ class TestMultipleSubsInOneTurn:
              "function": {"name": "create_sub", "arguments": json.dumps(
                  {"system_ref": "$MEM.prog", "user_ref": "$MEM.u", "para_ref": "$MEM.para"})}},
         ])
-        core._active_cid = parent.cid
+        core.set_active(parent.cid)
         core._process_return_calls([
             {"cmd_type": "create_sub", "call_id": "call_a",
              "args": {"system_ref": "$MEM.prog", "user_ref": "$MEM.u", "para_ref": "$MEM.para"}},
@@ -206,17 +206,17 @@ class TestMultipleSubsInOneTurn:
         core._executors[sub_a.cid] = _Done("A")
         core._executors[sub_b.cid] = _Done("B")
 
-        core._active_cid = sub_a.cid
+        core.set_active(sub_a.cid)
         core.advance_conversation()
         # 第一个子完成：父还在等第二个，不能成为活跃对话；活跃指针不能留在已删个体上
-        assert core._active_cid != sub_a.cid
-        assert core._active_cid in (None, sub_b.cid)
+        assert core.active_conversation_id() != sub_a.cid
+        assert core.active_conversation_id() in (None, sub_b.cid)
         assert core.is_waiting_for_return(parent)
         assert sub_a.cid not in core._conv_by_cid
 
-        core._active_cid = sub_b.cid
+        core.set_active(sub_b.cid)
         core.advance_conversation()
-        assert core._active_cid == parent.cid
+        assert core.active_conversation_id() == parent.cid
         assert not core.is_waiting_for_return(parent)
         assert [r.tool_call_id for r in parent.user_batch.tool_responses] == ["call_a", "call_b"]
 

@@ -312,8 +312,8 @@ def _setup_core(program_content, model):
     core.mem["params"] = MetaDict(data={"provider": "default", "model": model}, ctrl={"type": "para"})
     root = core.start("sys", "hello", "$MEM.model_params")
     root.name = "init"
-    core._ready_cids.clear()
-    core._active_cid = root.cid
+    core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
+    core.set_active(root.cid)
     return core, root
 
 

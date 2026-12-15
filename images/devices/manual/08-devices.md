@@ -34,12 +34,13 @@
 | `$MEM.history` | 只读 | 按 UID 查已结束对话的历史（日志为权威） |
 | `$MEM.listeners` | 只读 | 监听器列表与字段 |
 | `$MEM.roots` | 只读 | 根注册表 |
-| `$MEM.caps` | 只读 | 能力自述（用户态经 `$caps` 根读自己） |
+| `$MEM.caps` | 只读 | 能力自述（用户态经 `$caps` 根读自己；自己读取时按字段名单过滤） |
+| `$MEM.whoami` | 只读 | 按读取上下文的调用者返回基础信息；`$whoami` 根固定指向它 |
 | `$MEM.module_catalog` | 只读 | 宿主模块目录（模块名、导出名） |
 | `$MEM.module_loader` | 命令 | 运行期注册模块 |
 | `$MEM.control` | 命令 | 唯一控制写入口 |
 
-`conversations` / `listeners` / `roots` / `caps` / `control` / `module_loader` 是**内核保留设备**：镜像 `security.roots`、运行期授予根、`caps.roots` 都不能指向它们；它们也不可作为普通根授予。
+`conversations` / `listeners` / `roots` / `caps` / `whoami` / `control` / `module_loader` 是**内核保留设备**：镜像 `security.roots`、运行期授予根、`caps.roots` 都不能指向它们；它们也不可作为普通根授予。
 
 ### `$MEM.conversations`
 
@@ -100,7 +101,7 @@ $MEM.listeners.<id>.<字段>   # priority / enabled / event_type / target / phas
 
 显示字段是摘要：条件有多个事件时 `event_type="*"`，`cid_owner`/`self_lifecycle` 的 `target="*"`；真实条件读 handler 节点。有错误时附 `error_count` / `last_error`。
 
-### `$MEM.roots` / `$MEM.caps`
+### `$MEM.roots` / `$MEM.caps` / `$MEM.whoami`
 
 ```text
 $MEM.roots                # {"lib": "$MEM.lib", ...}
@@ -110,6 +111,8 @@ $MEM.caps.<cid>.roots.<name>
 ```
 
 用户态对话通过保留根读自己：`$caps`、`$caps.mode`、`$caps.roots`、`$caps.tools`、`$caps.imports`。
+
+`$whoami` 是所有对话的只读自述根，固定指向 `$MEM.whoami`。设备按读取上下文的调用者返回摘要，字段为 `cid`、`uid`、`identity`、`name`、`mode`、`groups`、`roots`、`tools`、`imports`，由创建时的 `whoami_fields` 决定可读子集；`$whoami.<字段>` 读单个顶层字段。设备不接受 cid 参数，不能拿来查其他对话。旧 `$caps` 的自身读取使用同一字段集，内核按 cid 读取别人仍得到完整摘要。
 
 ### `$MEM.control`
 
