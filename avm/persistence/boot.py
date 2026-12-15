@@ -257,6 +257,8 @@ def _new_recovery(mode: str, last_exit: str) -> dict:
         "generation": 1,
         "replayed": 0,
         "world_effects": 0,
+        "journal_sync": "each",
+        "durable_seq": 0,
         "restored": {},
         "next_cid": 0,
         "guest_programs": {},
@@ -274,6 +276,10 @@ def _finish_recovery(core: Core, recovery: dict) -> dict:
         role: info["cid"] for role, info in (core.guest_roles or {}).items()
     }
     recovery["interrupt_vectors"] = dict(core.interrupts.vectors)
+    recovery["journal_sync"] = getattr(core, "journal_sync", "each")
+    recovery["durable_seq"] = (
+        core.journal.durable_seq() if getattr(core, "journal", None) is not None else 0
+    )
     core.recovery = recovery
     core.mark_snapshot_taken()
     _print_recovery(recovery)
@@ -289,6 +295,8 @@ def _print_recovery(recovery: dict) -> None:
         line += f"（世界效果 {recovery['world_effects']} 条）"
     line += (
         f" 代际={recovery['generation']} next_cid={recovery['next_cid']} "
+        f"日志同步={recovery.get('journal_sync', 'each')} "
+        f"已同步seq={recovery.get('durable_seq', 0)} "
         f"上次退出={recovery['last_exit']}"
     )
     print(line, file=sys.stderr)

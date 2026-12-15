@@ -54,6 +54,15 @@ def _run(image, responses, snapshot_after=None):
 
 
 class TestSnapshotRoundtrip:
+    def test_snapshot_file_is_compact_json(self, tmp_path):
+        image = write_image(tmp_path)
+        core = _run(image, TWO_TURNS)
+        path = tmp_path / "snap.json"
+        core.snapshot_to(str(path))
+        text = path.read_text(encoding="utf-8")
+        assert "\n" not in text
+        assert json.loads(text)["format"] == "avm.snapshot"
+
     def test_roundtrip_reproduces_state(self, tmp_path):
         image = write_image(tmp_path)
         mine = _run(image, TWO_TURNS)

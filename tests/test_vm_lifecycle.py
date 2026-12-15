@@ -734,9 +734,12 @@ class TestPowerBoundary:
         report = resumed.recovery
         for key in ("mode", "world_source", "snapshot_seq", "replayed",
                     "generation", "next_cid", "guest_programs",
-                    "interrupt_vectors", "last_exit"):
+                    "interrupt_vectors", "last_exit", "journal_sync",
+                    "durable_seq"):
             assert key in report
         assert report["last_exit"] == "normal"
+        assert report["journal_sync"] == "each"
+        assert report["durable_seq"] == report["snapshot_seq"]
 
 
 # ----------------------------------------------------------------------

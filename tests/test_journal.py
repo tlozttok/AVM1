@@ -727,3 +727,98 @@ class TestConversationRootsReplay:
         assert "work" not in replayed._conv_by_cid[1].caps.roots
         assert replayed._conv_by_cid[1].caps.roots["caps"][0] == "caps"
         assert_same_state(mine, replayed)
+
+
+class TestJournalSyncPolicy:
+    def test_default_syncs_each_append(self, tmp_path, monkeypatch):
+        path = str(tmp_path / "j.jsonl")
+        journal = Journal(path)
+        calls = []
+        monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+        assert journal.append({"cid": 0}) == 1
+        assert journal.append({"cid": 0}) == 2
+        assert len(calls) == 2
+        assert journal.last_seq() == 2
+        assert journal.durable_seq() == 2
+
+    def test_batch_syncs_every_n_appends(self, tmp_path, monkeypatch):
+        path = str(tmp_path / "j.jsonl")
+        journal = Journal(path, sync="batch", sync_turns=3)
+        calls = []
+        monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+        for _ in range(7):
+            journal.append({"cid": 0})
+        assert len(calls) == 2  # 第 3、6 次
+        assert journal.last_seq() == 7
+        assert journal.durable_seq() == 6
+        journal.sync()
+        assert len(calls) == 3
+        assert journal.durable_seq() == 7
+
+    def test_batch_sync_tail_is_readable_after_reopen(self, tmp_path):
+        path = str(tmp_path / "j.jsonl")
+        journal = Journal(path, sync="batch", sync_turns=10)
+        for _ in range(3):
+            journal.append({"cid": 0})
+        reopened = Journal(path)
+        assert reopened.last_seq() == 3
+        assert [record["seq"] for record in reopened.read()] == [1, 2, 3]
+
+    def test_snapshot_to_syncs_batch_journal_first(self, tmp_path):
+        from avm.persistence.snapshot import read_snapshot
+
+        image = write_image(tmp_path)
+        core = load_core(image, THREE_TURNS)
+        core.journal_sync = "batch"
+        core.journal_sync_turns = 10
+        core.attach_journal(core.journal_path)
+        run_turns(core, 1)
+        assert core.journal.last_seq() == 1
+        assert core.journal.durable_seq() == 0
+        target = str(tmp_path / "snap.json")
+        core.snapshot_to(target)
+        assert core.journal.durable_seq() == 1
+        assert read_snapshot(target)["seq"] == 1
+
+    def test_snapshot_is_not_written_when_batch_sync_fails(self, tmp_path, monkeypatch):
+        image = write_image(tmp_path)
+        core = load_core(image, THREE_TURNS)
+        core.journal_sync = "batch"
+        core.journal_sync_turns = 10
+        core.attach_journal(core.journal_path)
+        run_turns(core, 1)
+        target = tmp_path / "snap.json"
+
+        def fail_sync(fd):
+            raise OSError("sync failed")
+
+        monkeypatch.setattr(os, "fsync", fail_sync)
+        with pytest.raises(OSError, match="sync failed"):
+            core.snapshot_to(str(target))
+        assert not target.exists()
+
+    def test_record_at_reads_one_record(self, tmp_path):
+        journal = Journal(str(tmp_path / "j.jsonl"))
+        for index in range(3):
+            journal.append({"cid": 0, "marker": index})
+        assert journal.record_at(2)["marker"] == 1
+        assert journal.record_at(1)["marker"] == 0
+        assert journal.record_at(0) is None
+        assert journal.record_at(4) is None
+
+    def test_iter_records_after_seq_reads_only_tail(self, tmp_path, monkeypatch):
+        path = str(tmp_path / "j.jsonl")
+        journal = Journal(path)
+        for index in range(3):
+            journal.append({"cid": 0, "marker": index})
+        calls = []
+        real_loads = json.loads
+
+        def counting_loads(value):
+            calls.append(value)
+            return real_loads(value)
+
+        monkeypatch.setattr("avm.persistence.journal.json.loads", counting_loads)
+        assert [record["marker"] for record in journal.iter_records(2)] == [2]
+        assert len(calls) == 1
+        assert [record["marker"] for record in journal.iter_records(0)] == [0, 1, 2]

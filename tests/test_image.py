@@ -615,3 +615,32 @@ class TestImagePlms:
         path = _write(tmp_path, image, devices_code=DEVICE_CODE)
         with pytest.raises(ImageError, match="plms 段必须是数组"):
             load_image(Core(), path)
+
+
+class TestJournalSyncMeta:
+    def test_batch_sync_fields_are_loaded(self, tmp_path):
+        image = _sample_image()
+        image["meta"]["journal_sync"] = "batch"
+        image["meta"]["journal_sync_turns"] = 5
+        core = load_image(Core(), _write(tmp_path, image, devices_code=DEVICE_CODE))
+        assert core.journal_sync == "batch"
+        assert core.journal_sync_turns == 5
+
+    def test_default_sync_is_each(self, tmp_path):
+        core = load_image(Core(), _write(tmp_path, _sample_image(), devices_code=DEVICE_CODE))
+        assert core.journal_sync == "each"
+        assert core.journal_sync_turns == 1
+
+    def test_invalid_sync_mode_is_rejected(self, tmp_path):
+        image = _sample_image()
+        image["meta"]["journal_sync"] = "sometimes"
+        with pytest.raises(ImageError, match="meta.journal_sync"):
+            load_image(Core(), _write(tmp_path, image, devices_code=DEVICE_CODE))
+
+    @pytest.mark.parametrize("value", [0, -1, True, "5"])
+    def test_invalid_sync_turns_is_rejected(self, tmp_path, value):
+        image = _sample_image()
+        image["meta"]["journal_sync"] = "batch"
+        image["meta"]["journal_sync_turns"] = value
+        with pytest.raises(ImageError, match="meta.journal_sync_turns"):
+            load_image(Core(), _write(tmp_path, image, devices_code=DEVICE_CODE))

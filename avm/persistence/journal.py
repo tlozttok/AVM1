@@ -6,10 +6,10 @@
 关闭结束对话，关闭是真实状态变化，单独提交一条只含关闭效果与调度增量的记录
 （记录挂在还活着的对话上；亚对话删除时挂到父对话）。
 
-记录是**有序变化序列**（v3），不是按字段分组的快照：
+记录是**有序变化序列**（v5），不是按字段分组的快照：
 
 ```json
-{"v": 3, "generation": 1, "seq": 3, "cid": 0, "at": "2026-11-09T21:00:00+0800",
+{"v": 5, "generation": 1, "seq": 3, "cid": 0, "at": "2026-11-09T21:00:00+0800",
  "changes": [
    {"kind": "message", "message": {"role": "tool", "content": "...", "tool_call_id": "c1"}},
    {"kind": "message", "message": {"role": "assistant", "content": "", "tool_calls": [...]}},
@@ -31,7 +31,7 @@
   的状态差算出，保证不漏。
 
 旧格式（带 `history` / `call` / `batch` / `scheduler` / `effects` 字段、没有 `v`）
-以及任何 `v != 3` 的记录都不读取：`apply` / `apply_world_record` 直接报错，提示用
+以及任何 `v != 5` 的记录都不读取：`apply` / `apply_world_record` 直接报错，提示用
 `boot(mode="reset")` 重建世界。格式不迁移。
 
 设备写审计（计划"待定夺"第 3 项的默认选择）以 `device_write` 效果出现，重放时跳过。
@@ -46,6 +46,7 @@ Journal 是纯追加的 JSONL：临时想丢弃日志尾部用 `truncate(seq)`�
 import json
 import os
 import sys
+from array import array
 from typing import List, Optional
 
 from ..capabilities import AddressSpace
@@ -68,53 +69,75 @@ class JournalError(ValueError):
 class Journal:
     """一条 JSONL 日志。seq 是单调递增的提交序号，由本类分配。
 
-    append 每次打开、写一行、flush + fsync、关闭：崩溃最多丢最后半行，
-    读回时遇到解析失败的行就停在那里。损坏的后缀保留给宿主处理，禁止在它后面续写。
+    append 写一行并 flush；sync="each" 时每行 fsync，sync="batch" 时每
+    sync_turns 行 fsync 一次。崩溃最多丢最后半行；批同步还会丢最近一次同步
+    之后的完整记录。读回时遇到解析失败的行就停在那里，损坏的后缀保留给宿主
+    处理，禁止在它后面续写。
     """
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, sync: str = "each", sync_turns: int = 1):
         if not isinstance(path, str) or not path:
             raise ValueError("日志路径必须是非空字符串")
+        if sync not in ("each", "batch"):
+            raise ValueError(f"日志同步策略必须是 'each' 或 'batch'，得到 {sync!r}")
+        if (not isinstance(sync_turns, int) or isinstance(sync_turns, bool)
+                or sync_turns < 1):
+            raise ValueError("日志 sync_turns 必须是正整数")
         self.path = path
+        self.sync_mode = sync
+        self.sync_turns = sync_turns
         self._last_seq = 0
+        self._durable_seq = 0
+        self._pending_sync = 0
+        self._offsets = array("Q")
+        self._size = 0
         self._rescan()
 
     def _read_records(self):
-        """逐行返回 (记录, 是否有换行符)。坏行产出一次 None 作为损坏标记。
+        """逐行返回 (记录, 是否有换行符, 字节偏移)。坏行产出一次 None 作为损坏标记。
 
-        这是日志文件的读取契约，`_rescan`（找 last_seq）与 `iter_records`（重放）
-        都要遵守：一条解析不了的行意味着"上一代留下的内容或崩溃时的半行"，它后面
-        的东西不属于本次恢复。两处各写一遍时，改一处的停止条件很容易漏掉另一处。
-
-        文件不存在时什么都不产出。
+        这条读取契约同时服务 `_rescan`（建立最后序号与偏移表）和 `iter_records`
+        （重放）。一条解析不了的行意味着半截记录或旧代残留，它后面的内容不属于
+        本次恢复。偏移是记录在文件中的字节起点，供按 seq 定位尾部使用。
         """
         if not os.path.isfile(self.path):
             return
-        # 按字节分行，避免末行截断的多字节字符影响前面完整记录的解码。
         with open(self.path, "rb") as f:
-            for line in f:
+            while True:
+                offset = f.tell()
+                line = f.readline()
+                if not line:
+                    break
                 if not line.strip():
                     continue
                 try:
                     record = json.loads(line.decode("utf-8"))
                 except ValueError:
-                    yield None, False
+                    yield None, False, offset
                     return
-                yield record, line.endswith(b"\n")
+                yield record, line.endswith(b"\n"), offset
 
     def _rescan(self) -> None:
-        """记录可读前缀和物理文件尾是否一致。"""
+        """记录可读前缀、物理文件尾与每条记录偏移。"""
         last = 0
         self._append_error = None
         self._needs_newline = False
-        for record, terminated in self._read_records():
+        self._offsets = array("Q")
+        for record, terminated, offset in self._read_records():
             seq = record.get("seq") if isinstance(record, dict) else None
             if type(seq) is not int or seq != last + 1:
                 self._append_error = "后续内容损坏或序号不连续，请保留原件并检查后续内容"
                 break
             last = seq
+            self._offsets.append(offset)
             self._needs_newline = not terminated
         self._last_seq = last
+        self._durable_seq = last
+        self._pending_sync = 0
+        try:
+            self._size = os.path.getsize(self.path)
+        except OSError:
+            self._size = 0
 
     def require_appendable(self) -> None:
         """在恢复执行和追加之前检查，防止确认将来无法读到的提交。"""
@@ -133,30 +156,111 @@ class Journal:
         record["seq"] = seq
         directory = os.path.dirname(os.path.abspath(self.path))
         os.makedirs(directory, exist_ok=True)
-        line = json.dumps(record, ensure_ascii=False)
+        line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+        line_bytes = line.encode("utf-8")
+        prefix = b"\n" if self._needs_newline else b""
         # 写入中途失败时不能继续使用旧序号，必须重新打开并扫描。
         self._append_error = "上一次写入未确认，请重新打开日志检查提交位置"
-        with open(self.path, "a", encoding="utf-8") as f:
-            f.write(("\n" if self._needs_newline else "") + line + "\n")
+        with open(self.path, "ab") as f:
+            offset = f.tell() + len(prefix)
+            f.write(prefix + line_bytes + b"\n")
             f.flush()
-            os.fsync(f.fileno())
+            self._pending_sync += 1
+            if self.sync_mode == "each" or self._pending_sync >= self.sync_turns:
+                os.fsync(f.fileno())
+                self._durable_seq = seq
+                self._pending_sync = 0
         self._last_seq = seq
+        self._offsets.append(offset)
+        self._size = offset + len(line_bytes) + 1
         self._needs_newline = False
         self._append_error = None
         return seq
 
+    def sync(self) -> None:
+        """把已写入但尚未 fsync 的记录落盘；批同步在快照和正常退出前调用。"""
+        if self._pending_sync <= 0:
+            return
+        if self._append_error:
+            raise JournalError(
+                f"日志 {self.path} 不能同步（seq={self._last_seq}）。{self._append_error}。"
+            )
+        try:
+            with open(self.path, "ab") as f:
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            self._append_error = "同步失败，请重新打开日志检查提交位置"
+            raise
+        self._durable_seq = self._last_seq
+        self._pending_sync = 0
+
     def iter_records(self, after_seq: int = 0):
         """逐条读回 seq > after_seq 的记录；坏行处停止（半截日志的恢复语义）。
 
-        重放用这个接口：内存里只留一条记录，不把整段尾部读成列表。
+        重放用这个接口：内存里只留一条记录，不把整段尾部读成列表。记录偏移表
+        让 after_seq 之后的读取从对应字节开始，不再解析并跳过前面的全部记录。
         """
-        for record, _ in self._read_records():
-            seq = record.get("seq") if isinstance(record, dict) else None
-            if type(seq) is not int:
-                break
-            if seq <= after_seq:
-                continue
-            yield record
+        if type(after_seq) is not int or after_seq < 0:
+            after_seq = 0
+        if not os.path.isfile(self.path):
+            return
+        try:
+            file_size = os.path.getsize(self.path)
+        except OSError:
+            file_size = 0
+        if file_size == self._size:
+            if after_seq >= self._last_seq:
+                return
+            start = 0 if after_seq == 0 else self._offsets[after_seq]
+        else:
+            # 文件在 Journal 对象之外被追加或改写：偏移表不再可信，退回顺序扫描。
+            start = 0
+        with open(self.path, "rb") as f:
+            f.seek(start)
+            while True:
+                line = f.readline()
+                if not line:
+                    break
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line.decode("utf-8"))
+                except ValueError:
+                    return
+                seq = record.get("seq") if isinstance(record, dict) else None
+                if type(seq) is not int:
+                    return
+                if seq <= after_seq:
+                    continue
+                yield record
+
+    def record_at(self, seq: int) -> Optional[dict]:
+        """按序号读取单条记录；偏移表不可用或文件被外部改写时退化为顺序扫描。"""
+        if type(seq) is not int or seq < 1 or seq > self._last_seq:
+            return None
+        try:
+            file_size = os.path.getsize(self.path)
+        except OSError:
+            return None
+        if file_size != self._size:
+            for record in self.iter_records(seq - 1):
+                if record.get("seq") == seq:
+                    return record
+            return None
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self._offsets[seq - 1])
+                line = f.readline()
+        except OSError:
+            return None
+        if not line.strip():
+            return None
+        try:
+            record = json.loads(line.decode("utf-8"))
+        except ValueError:
+            return None
+        return record if isinstance(record, dict) and record.get("seq") == seq else None
 
     def generation(self) -> Optional[int]:
         """日志所属的代际 id（首条记录的 `generation` 字段）；空日志返回 None。"""
@@ -172,6 +276,13 @@ class Journal:
     def last_seq(self) -> int:
         return self._last_seq
 
+    def durable_seq(self) -> int:
+        """本进程最后一次确认 fsync 的位置；批同步下可能小于 last_seq()。
+
+        重新打开时以文件里可读的完整前缀为起点，_rescan 会把该前缀视为已确认。
+        """
+        return self._durable_seq
+
     def truncate(self, seq: int) -> None:
         """物理丢弃 seq 之后的记录（只保留 seq <= seq）。v1 由宿主手动调用。"""
         if not isinstance(seq, int) or seq < 0:
@@ -182,7 +293,7 @@ class Journal:
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             for record in records:
-                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                f.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
@@ -325,7 +436,7 @@ def _apply_change(core, change, cid: int, seq) -> None:
         message = change.get("message")
         if not isinstance(message, dict):
             raise JournalError(f"日志 seq={seq}: message 载荷必须是对象")
-        conv.messages.append(message_from_dict(message))
+        conv.append_message(message_from_dict(message))
         return
     if kind == "effect":
         _apply_effect(core, change.get("effect"), seq)
@@ -721,7 +832,7 @@ def _effect_device_mount(core, effect) -> None:
     sha256 = spec.get("sha256")
     if not isinstance(sha256, str) or not sha256:
         raise VMMemoryError(
-            f"device_mount {mount!r} 的记录缺少 sha256：v3 日志必须记录设备内容哈希，"
+            f"device_mount {mount!r} 的记录缺少 sha256：当前日志格式必须记录设备内容哈希，"
             "重放不重新计算"
         )
     dev = {

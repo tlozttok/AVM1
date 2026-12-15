@@ -596,6 +596,8 @@ class Core:
         self.journal: Optional[Journal] = None
         self.journal_path: Optional[str] = None   # 镜像 journal_to（load_image 解析后写入）
         self.snapshot_path: Optional[str] = None  # 镜像 snapshot_to（load_image 解析后写入）
+        self.journal_sync: str = "each"           # each / batch；镜像 meta.journal_sync 可覆盖
+        self.journal_sync_turns: int = 1          # batch 模式每 N 次追加同步一次
         self._journal_seq: int = 0                # 已提交/已重放到的日志位置
         # 日志代际：resume 续当前代际；reboot/reset 由宿主归档当前日志并开新代际（seq 归零）。
         self.journal_generation: int = 1
@@ -1233,7 +1235,9 @@ class Core:
     def attach_journal(self, path: str) -> "Journal":
         """挂上回合日志（后续回合从这里追加）。重放用 `replay_journal`。"""
         self.detach_journal()
-        self.journal = Journal(path)
+        self.journal = Journal(
+            path, sync=self.journal_sync, sync_turns=self.journal_sync_turns,
+        )
         # 调度增量的基线：从装载后的状态开始记，第一条记录覆盖 run 前的选择与回合内迁移。
         self._scheduler_committed = self._scheduler_state()
         self.refresh_journal_batch()
@@ -1346,6 +1350,8 @@ class Core:
         if delta is not None:
             changes.append(delta)
         self._scheduler_committed = self._scheduler_state()
+        if not changes:
+            return
         record = {
             "v": JOURNAL_RECORD_VERSION,
             "generation": int(self.journal_generation),
@@ -1399,6 +1405,8 @@ class Core:
         target = path or self.snapshot_path
         if not target:
             raise ValueError("没有快照路径：传 path 或让镜像声明 snapshot_to")
+        if self.journal is not None:
+            self.journal.sync()
         write_atomic(target, snapshot(self))
         self._last_snapshot_seq = self._journal_seq
         return target

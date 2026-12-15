@@ -621,6 +621,9 @@ class Conversation:
         self.last_api_error = None
         self.api_error_streak = 0
         self.last_turn_events = []
+        self._api_cache = None
+        self._api_cache_len = None
+        self._api_cache_last_id = None
         self.validate(require_last_assistant=False)
 
     @property
@@ -682,15 +685,35 @@ class Conversation:
         """
         转换为 OpenAI API 格式的消息列表
         自动合并 system 消息并验证格式
+
+        历史只在追加消息时变化，所以这里缓存投影结果。返回外层字典的浅拷贝：
+        调用方可以改自己拿到的字典，但不会写回缓存。消息数量或最后一条消息
+        对象变化时重新构建；直接改写已有消息内容不走缓存失效，当前代码没有
+        这种用法。
         """
         self.validate(require_last_assistant=False)
+        last_id = id(self.messages[-1]) if self.messages else None
+        if (self._api_cache is not None
+                and self._api_cache_len == len(self.messages)
+                and self._api_cache_last_id == last_id):
+            return [dict(message) for message in self._api_cache]
         merged = self.merge_system_messages()
         result = [message_to_api_dict(msg) for msg in merged]
-        return result
+        self._api_cache = result
+        self._api_cache_len = len(self.messages)
+        self._api_cache_last_id = last_id
+        return [dict(message) for message in result]
+
+    def append_message(self, message: Message) -> None:
+        """追加任意已构造的消息，并让 API 投影缓存失效。"""
+        self.messages.append(message)
+        self._api_cache = None
+        self._api_cache_len = None
+        self._api_cache_last_id = None
 
     def append_user_message(self, content: str) -> None:
         """添加用户消息"""
-        self.messages.append(UserMessage(role=Role.CMD.value, content=content))
+        self.append_message(UserMessage(role=Role.CMD.value, content=content))
 
     def append_assistant_message(
         self,
@@ -699,7 +722,7 @@ class Conversation:
         reasoning_content: Optional[str] = None,
     ) -> None:
         """添加助手消息"""
-        self.messages.append(AssistantMessage(
+        self.append_message(AssistantMessage(
             role=Role.ASSISTANT.value,
             content=content,
             tool_calls=tool_calls,
@@ -708,7 +731,7 @@ class Conversation:
 
     def append_tool_message(self, content: str, tool_call_id: str) -> None:
         """添加工具响应消息"""
-        self.messages.append(ToolMessage(
+        self.append_message(ToolMessage(
             role=Role.TOOL.value,
             content=content,
             tool_call_id=tool_call_id

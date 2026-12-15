@@ -1,6 +1,6 @@
 ---
 name: avm-doc
-description: 'Use when writing, classifying, archiving, rejecting, deleting, or auditing AVM1 development records — question sheets, discussion proposals, code design drafts, analysis-and-change plans, and change or test result reports. Owns the record substrate that every AVM1 document shares: frontmatter, lifecycle-by-location, the write-time supersession check, citation coordinates, the authority model, and calibration duties.'
+description: 'Use when writing, classifying, archiving, rejecting, deleting, or auditing AVM1 development records — question sheets, discussion proposals, code design drafts, analysis-and-change plans, review feedback, and change or test result reports. Owns the record substrate that every AVM1 document shares: frontmatter, lifecycle-by-location, the write-time supersession check, citation coordinates, the authority model, and calibration duties.'
 ---
 
 # AVM1 development records
@@ -54,7 +54,7 @@ The delete area is not readable by an agent. Never open, grep, cite, or summariz
 
 ## Record types
 
-**Write the document first.** Put a new discussion or plan directly in
+**Write the document first.** Put a new discussion, feedback record or plan directly in
 `docs/private/Agents/proposed/`. Do not ask for permission to draft, solicit ratings or present a
 menu in place of a document. State unknowns, their consequences and your recommendation in the
 record. Deliver a link and the key judgment in chat. Implementation approval is separate and
@@ -74,6 +74,7 @@ never requires copying an earlier argument.
   change the recommendation.
 - A **plan** explains why the proposed change addresses that problem, why its scope is warranted
   and how to tell if it worked. Include the problem context even when a discussion is linked.
+- **Feedback** (`feedback`) evaluates existing work. Give evidence, impact and a way to verify each finding. Feedback grants no implementation approval.
 - An **implementation report** (`report`) records actual changes, evidence, deviations and remaining
   work. Keep it separate. Preserve a plan's original rationale when implementation ends.
 
@@ -87,6 +88,7 @@ documentation check rejects a value outside this list.
 | `discussion` | `discussion-` | Explain the problem, competing judgments and reasons for a position |
 | `design` | `design-` | Specify the code design before implementation |
 | `plan` | `plan-` | Explain why a bounded change fits the problem and how to verify it |
+| `feedback` | `feedback-` | Assess existing work against expectations and identify what needs follow-up |
 | `report` | `report-` | Report what changed and what the tests showed |
 
 A record that genuinely spans two types is two records, or the dominant job wins. Do not invent a
@@ -106,7 +108,7 @@ description: "What this record decides, and when a future reader should open it.
 open it, in one or two sentences with searchable terms. It never restates the title, never claims
 importance, and never reports status.
 
-Draft types — `question`, `discussion`, and `design` before approval — also carry:
+In `proposed/`, include these draft fields for `question`, `discussion`, `design` and `feedback`.
 
 ```yaml
 owner: <who is responsible for this record reaching a conclusion>
@@ -125,7 +127,7 @@ free-text `**状态**` line is not machine-readable and is retired as records ar
 
 ```text
 docs/private/Agents/
-  proposed/      a live proposal; never archived
+  proposed/      a live proposal or open feedback
   implemented/   shipped, still earning its place
   rejected/      a losing option kept only as a guardrail
   archived/      complete and unlikely to guide future work; body frozen
@@ -263,7 +265,7 @@ known positive — see [references/calibration.md](references/calibration.md).
 
 ## Detailed references
 
-- [references/types.md](references/types.md) — the five types, their skeletons, and what each owes.
+- [references/types.md](references/types.md) — the six types, their skeletons, and what each owes.
 - [references/lifecycle.md](references/lifecycle.md) — classes, transitions, archive/reject/delete.
 - [references/citations.md](references/citations.md) — coordinates, sidecars, lagging and revival.
 - [references/calibration.md](references/calibration.md) — examples, reverse lists, borderline flow.

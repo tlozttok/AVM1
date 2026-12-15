@@ -73,3 +73,21 @@ def test_R4_l0_modules_do_not_import_openai():
                  "sandbox", "memory_device"):
         relative, top = _imports(AVM / f"{name}.py")
         assert "openai" not in top and "openai" not in relative, f"L0 模块 {name}.py 依赖 openai"
+
+
+# ----------------------------------------------------------------------
+# PLM 包边界（计划 plan-plm-package-boundary-2026-12-14）
+# ----------------------------------------------------------------------
+
+PLM = AVM / "plm"
+
+
+def test_R5_plm_package_does_not_import_kernel():
+    """实现层不得反向依赖内核；宿主环境只由 env.py 取得。"""
+    for path in PLM.rglob("*.py"):
+        relative, _ = _imports(path)
+        forbidden = {"core", "instructions", "persistence", "execution"} & relative
+        assert not forbidden, f"{path} 不得 import 内核模块：{sorted(forbidden)}"
+        if path.name != "env.py":
+            leaked = {"modules", "sandbox"} & relative
+            assert not leaked, f"{path} 只能经 env.py 访问宿主环境：{sorted(leaked)}"

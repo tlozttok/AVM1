@@ -1,16 +1,15 @@
 """PLM 服务（L4）：执行器适配、注册表门面、模型目录项与恢复预热。
 
-从 core.py 抽出（计划 plan-service-layer-2026-11-17 批次 S4）。PLM 实现仍在
-`python_server.py`；本模块只是服务层门面，Core 只通过它接触 PLM。
+从 core.py 抽出（计划 plan-service-layer-2026-11-17 批次 S4）。PLM 实现已在
+`avm.plm`（计划 plan-plm-package-boundary-2026-12-14）；本模块是服务层门面，
+Core 只通过它接触 PLM，注册表由构造参数注入。
 """
 
 from typing import Optional
 
 from .executor import assemble_messages, commit_round, parse_json_args
 from ..instructions import build_imports, build_tools
-from .python_server import (
-    HOST_ONLY_PLMS, PLM_REGISTRY, PLMServer, create_plm,
-)
+from ..plm import PLMRegistry, default_registry
 from ..types import Conversation, MetaDict
 
 _PLM_PARAMS_NOTE = "只有 model 有效；tools 由内核注入；LLM 参数无效"
@@ -82,26 +81,36 @@ class PLMExecutor:
 
 
 class PLMService:
-    """PLM 侧服务门面：可用名单、执行器创建、宿主独占判定、模型目录项。"""
+    """PLM 侧服务门面：可用名单、执行器创建、宿主独占判定、模型目录项。
+
+    注册表由构造参数注入；默认使用进程内建集合。镜像装载与模型目录都经这里查询，
+    不再直接读模块全局字典。
+    """
+
+    def __init__(self, registry: Optional[PLMRegistry] = None):
+        self.registry = registry if registry is not None else default_registry()
 
     def available(self, extra: Optional[dict] = None) -> list:
         """可用 PLM 名（内建注册表在前，镜像声明的按字典序附后）。"""
-        extra = extra or {}
-        return list(PLM_REGISTRY) + sorted(set(extra) - set(PLM_REGISTRY))
+        return self.registry.available(extra)
 
     def is_host_only(self, model) -> bool:
-        return isinstance(model, str) and model in HOST_ONLY_PLMS
+        return self.registry.is_host_only(model)
+
+    def has_builtin(self, model) -> bool:
+        """镜像装载判重用：该名字是否已被内建注册表占用。"""
+        return self.registry.has_builtin(model)
 
     def create_executor(self, model: str, extra: Optional[dict] = None, **kwargs) -> PLMExecutor:
-        return PLMExecutor(create_plm(model, extra=extra, **kwargs))
+        return PLMExecutor(self.registry.create(model, extra=extra, **kwargs))
 
     def catalog_entries(self, extra: Optional[dict] = None) -> list:
         """对话可见的 PLM 目录项：内建（除宿主独占）+ 镜像声明的。"""
         extra = extra or {}
-        entries = [_catalog_entry(name, cls) for name, cls in PLM_REGISTRY.items()
-                   if name not in HOST_ONLY_PLMS]
+        entries = [_catalog_entry(name, cls) for name, cls in self.registry.items()
+                   if not self.registry.is_host_only(name)]
         entries += [_catalog_entry(name, cls) for name, cls in extra.items()
-                    if name not in PLM_REGISTRY]
+                    if not self.registry.has_builtin(name)]
         return entries
 
 

@@ -784,7 +784,7 @@ class CapsDevice(MemoryDevice):
 class HistoryDevice(MemoryDevice):
     """$MEM.history：按 UID 查询本代际的对话历史；日志是权威存储。
 
-    不复制消息到内存树：每次按日志的已提交位置重建索引，再按需返回摘要或消息。
+    不复制消息到内存树：按日志的已提交位置维护索引，只处理新增记录，再按需返回摘要或消息。
     读根得到摘要；读 `.recent` 得到最近的 UID 列表；读 `.by_uid.<uid>` 得到 JSON
     摘要；读 `.by_uid.<uid>.messages` 得到消息 JSON。
     """
@@ -793,77 +793,98 @@ class HistoryDevice(MemoryDevice):
         self._core = core
         self._cache = None
         self._cache_seq = None
+        self._cache_journal = None
+        self._cid_uid = {}
+        self._closed_uids = []
 
     def pretend_as_type(self):
         return "str"
 
+    @staticmethod
+    def _item(index, uid, seq):
+        return index.setdefault(uid, {
+            "uid": uid, "cid": None, "cid_at_close": None, "name": None,
+            "parent_uid": None, "para_ref": None, "is_python": None,
+            "mode": None, "created_seq": seq, "closed_seq": None,
+            "end": None, "messages": [],
+        })
+
+    def _apply_record(self, index, cid_uid, closed_uids, record) -> None:
+        """把一条已提交记录并入索引；重建与增量更新共用同一份解释。"""
+        if not isinstance(record, dict):
+            return
+        seq = record.get("seq")
+        uid = record.get("uid")
+        for change in record.get("changes") or []:
+            if not isinstance(change, dict):
+                continue
+            kind = change.get("kind")
+            if kind == "message" and isinstance(uid, str):
+                self._item(index, uid, seq)["messages"].append(change.get("message"))
+            elif kind == "effect":
+                effect = change.get("effect") or {}
+                ekind = effect.get("kind")
+                if ekind == "conversation_create":
+                    doc = effect.get("conversation") or {}
+                    conv_uid = doc.get("uid") or uid
+                    if not isinstance(conv_uid, str):
+                        continue
+                    data = self._item(index, conv_uid, seq)
+                    data["cid"] = doc.get("cid")
+                    data["name"] = doc.get("name")
+                    data["parent_uid"] = doc.get("parent_uid")
+                    data["para_ref"] = doc.get("para_ref")
+                    data["is_python"] = doc.get("is_python")
+                    caps = doc.get("caps") or {}
+                    data["mode"] = caps.get("mode")
+                    data["messages"] = list(doc.get("messages") or [])
+                    if isinstance(doc.get("cid"), int):
+                        cid_uid[doc["cid"]] = conv_uid
+                elif ekind in ("conversation_close", "conversation_delete"):
+                    conv_uid = effect.get("uid") or cid_uid.get(effect.get("cid"))
+                    if not isinstance(conv_uid, str):
+                        continue
+                    data = self._item(index, conv_uid, seq)
+                    data["end"] = "closed" if ekind == "conversation_close" else "deleted"
+                    data["closed_seq"] = seq
+                    data["cid_at_close"] = effect.get("cid", data.get("cid"))
+                    if conv_uid in closed_uids:
+                        closed_uids.remove(conv_uid)
+                    closed_uids.append(conv_uid)
+
+    def _rebuild_index(self):
+        journal = self._core.journal
+        index = {}
+        cid_uid = {}
+        closed_uids = []
+        for record in journal.iter_records(0):
+            self._apply_record(index, cid_uid, closed_uids, record)
+        index["__recent__"] = list(reversed(closed_uids[-20:]))
+        self._cache = index
+        self._cache_seq = journal.last_seq()
+        self._cache_journal = journal
+        self._cid_uid = cid_uid
+        self._closed_uids = closed_uids
+        return index
+
     def _index(self):
         journal = self._core.journal
         if journal is None:
+            self._cache = None
+            self._cache_journal = None
             return None
         last = journal.last_seq()
-        if self._cache is not None and self._cache_seq == last:
-            return self._cache
-        index = {}
-        cid_uid = {}
-
-        def item(uid, seq):
-            data = index.setdefault(uid, {
-                "uid": uid, "cid": None, "cid_at_close": None, "name": None,
-                "parent_uid": None, "para_ref": None, "is_python": None,
-                "mode": None, "created_seq": seq, "closed_seq": None,
-                "end": None, "messages": [],
-            })
-            return data
-
-        for record in journal.iter_records(0):
-            if not isinstance(record, dict):
-                break
-            seq = record.get("seq")
-            uid = record.get("uid")
-            for change in record.get("changes") or []:
-                if not isinstance(change, dict):
-                    continue
-                kind = change.get("kind")
-                if kind == "message" and isinstance(uid, str):
-                    item(uid, seq)["messages"].append(change.get("message"))
-                elif kind == "effect":
-                    effect = change.get("effect") or {}
-                    ekind = effect.get("kind")
-                    if ekind == "conversation_create":
-                        doc = effect.get("conversation") or {}
-                        conv_uid = doc.get("uid") or uid
-                        if not isinstance(conv_uid, str):
-                            continue
-                        data = item(conv_uid, seq)
-                        data["cid"] = doc.get("cid")
-                        data["name"] = doc.get("name")
-                        data["parent_uid"] = doc.get("parent_uid")
-                        data["para_ref"] = doc.get("para_ref")
-                        data["is_python"] = doc.get("is_python")
-                        caps = doc.get("caps") or {}
-                        data["mode"] = caps.get("mode")
-                        data["messages"] = list(doc.get("messages") or [])
-                        if isinstance(doc.get("cid"), int):
-                            cid_uid[doc["cid"]] = conv_uid
-                    elif ekind in ("conversation_close", "conversation_delete"):
-                        conv_uid = effect.get("uid") or cid_uid.get(effect.get("cid"))
-                        if not isinstance(conv_uid, str):
-                            continue
-                        data = item(conv_uid, seq)
-                        data["end"] = "closed" if ekind == "conversation_close" else "deleted"
-                        data["closed_seq"] = seq
-                        data["cid_at_close"] = effect.get("cid", data.get("cid"))
-        # 最近：按创建序号倒序，取前 20
-        index["__recent__"] = sorted(
-            (uid for uid, data in index.items()
-             if uid != "__recent__" and data.get("end") is not None),
-            key=lambda u: (index[u].get("closed_seq") or 0),
-            reverse=True,
-        )[:20]
-        self._cache = index
-        self._cache_seq = last
-        return index
+        if (self._cache is None or self._cache_journal is not journal
+                or self._cache_seq is None or last < self._cache_seq):
+            return self._rebuild_index()
+        if last > self._cache_seq:
+            for record in journal.iter_records(after_seq=self._cache_seq):
+                self._apply_record(
+                    self._cache, self._cid_uid, self._closed_uids, record,
+                )
+            self._cache_seq = last
+            self._cache["__recent__"] = list(reversed(self._closed_uids[-20:]))
+        return self._cache
 
     def to_llm_string(self):
         index = self._index()

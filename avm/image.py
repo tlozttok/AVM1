@@ -24,7 +24,7 @@ from .core import Core, _build_conversation, _derive_child_caps
 from .capabilities import grant_target_segments
 from .exceptions import IllegalOperationError, ImageError, VMMemoryError
 from .memory_device import MemoryDevice, BUILTIN_DEVICE_CLASSES
-from .execution.python_server import PLM_REGISTRY, PLMServer
+from .plm import PLMServer
 from .types import MetaDict, MetaList, LinkNode, StrNode
 
 IMAGE_VERSION = 1
@@ -129,7 +129,7 @@ def _load_plms(core: Core, image_path: str, plms: list):
             raise ImageError(f"PLM {model}: 必须包含非空 file")
         if not isinstance(class_name, str) or not class_name:
             raise ImageError(f"PLM {model}: 必须包含非空 class")
-        if model in PLM_REGISTRY:
+        if core.services.plm.has_builtin(model):
             raise ImageError(f"PLM {model}: 与内建 PLM 重名，镜像不能覆盖宿主注册表")
         if model in seen:
             raise ImageError(f"PLM {model}: 同一个 plms 段里重复声明")
@@ -766,7 +766,7 @@ def _apply_host_facts(core: Core, image_path: str, host_flags: Optional[dict]) -
 
 
 def _apply_image_meta(core: Core, meta: dict) -> None:
-    """meta 段里三个改变内核运行方式的开关：指令预算、快照间隔、API 重试次数。"""
+    """meta 段里改变内核运行方式的开关：指令预算、快照间隔、日志同步与 API 重试。"""
     budget = meta.get("instruction_budget")
     if isinstance(budget, int) and budget > 0:
         core.set_instruction_budget(budget)
@@ -776,6 +776,26 @@ def _apply_image_meta(core: Core, meta: dict) -> None:
                 or snapshot_every < 0):
             raise ImageError("meta.snapshot_every 必须是非负整数")
         core.snapshot_every = snapshot_every or None
+    journal_sync = meta.get("journal_sync")
+    if journal_sync is not None:
+        if journal_sync not in ("each", "batch"):
+            raise ImageError("meta.journal_sync 必须是 'each' 或 'batch'")
+        core.journal_sync = journal_sync
+    journal_sync_turns = meta.get("journal_sync_turns")
+    if journal_sync_turns is not None:
+        if (not isinstance(journal_sync_turns, int)
+                or isinstance(journal_sync_turns, bool)
+                or journal_sync_turns < 1):
+            raise ImageError("meta.journal_sync_turns 必须是正整数")
+        if core.journal_sync == "batch":
+            core.journal_sync_turns = journal_sync_turns
+        else:
+            print(
+                "[AVM] meta.journal_sync_turns 只在 journal_sync='batch' 时生效，已忽略",
+                file=sys.stderr,
+            )
+    elif core.journal_sync == "batch":
+        core.journal_sync_turns = 10
     api_error = meta.get("api_error")
     if api_error is not None:
         if not isinstance(api_error, dict):

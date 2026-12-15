@@ -349,6 +349,8 @@ Python 程序与 LLM 对话对等：都是 AVM 中的一等执行单元，通过
 
 Python 对话的 `model` 必须是注册表（`PLM_REGISTRY`）中的名字，否则报错，不静默回退到 LLM。
 
+实现位于 `avm/plm/`：接口、内建实现、宿主环境与注册表分开。内核只经 `avm/execution/plm.py` 的 `PLMService` 查询可用名、创建执行器与生成目录项；`avm/execution/python_server.py` 保留为重导出的兼容路径，新代码直接从 `avm.plm` 导入。
+
 **恢复约定**：PLM 的命名空间不序列化。重启快照恢复后执行器重建，Core 会重放 system 消息（setup 代码）让程序重新进入可用状态，并把已有历史标记为已处理——历史里的 user/tool 消息不会被重新执行（副作用不能重复发生）。因此 **Python 程序的跨轮状态必须落在 `$MEM`**，不能只存在 PLM 命名空间的变量里；镜像里以命名空间存状态的程序在恢复后会丢状态。生成器挂起状态同样不序列化：崩溃或快照恢复发生在一次工具调用中途时，当前程序丢失。
 
 ### plm.function
@@ -714,20 +716,24 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 一轮 = 一次推理 + 该轮产生的全部指令。执行完回到 `Core.advance_conversation` 的安全点（`monitor.record` 之后）记一条记录；API 失败的重试/跳过回合与未捕获异常不提交，该回合视为未发生。
 
-一条记录是**有序变化序列**（`v=3`，完整形状见 `avm/persistence/journal.py` 模块 docstring）：`{"v": 3, "generation", "seq", "cid", "at", "changes": [...]}`。`changes` 按执行顺序列出：
+一条记录是**有序变化序列**（`v=5`，完整形状见 `avm/persistence/journal.py` 模块 docstring）：`{"v": 5, "generation", "seq", "cid", "at", "changes": [...]}`。`changes` 按执行顺序列出：
 
 - `message`：本轮真正追加进历史的消息（上一轮指令产生的 tool 响应、投递进来的 user 内容、assistant 消息）——按实际追加记，不按生成它的效果推导：before 事件处理器可以改写 payload，指令最终写入的值才是状态；
 - `effect`：语义效果——内存写/建/删、`edit_metadata`、对话创建/关闭/删除、投递、监听器注册/修改/取消、设备装卸。重放期间不调模型、不派发事件、不访问设备；设备写只记审计条目（`device_write`），重放时跳过；
 - `batch`：待发批次；只在相对上次提交有变化时写（带 `cid`，可能落在别的对话上——投递给目标加输入）；
 - `scheduler`：调度增量（活跃对话、就绪/休眠的增删、finished、预算计数、下一个 cid），只在有变化时写。增量基线是该对话上次提交后的调度状态；装载/快照恢复后对齐，所以第一次提交包含 `run()` 之前的活跃选择。
 
-记录格式显式版本化为 `v=3`。旧格式（带 `history` / `call` / `batch` / `scheduler` / `effects`、没有 `v`）与任何 `v != 3` 的记录都不读取也不迁移：启动时直接报错并提示 `reset` 重建世界。
+记录格式显式版本化为 `v=5`。旧格式（带 `history` / `call` / `batch` / `scheduler` / `effects`、没有 `v`）与任何 `v != 5` 的记录都不读取也不迁移：启动时直接报错并提示 `reset` 重建世界。
 
 **代际**：每条记录带 `generation`（本次启动所处的日志代际）；新代际从 `seq=0` 开始。`resume` 续用当前代际；`reboot` / `reset` 由宿主把当前日志改名为 `<base>.<generation><ext>` 归档，再开新代际。记录缺少代际按格式错误拒绝。
 
+**同步策略**：`meta.journal_sync` 取 `"each"`（缺省）时每条记录写完后立即 `fsync`；取 `"batch"` 时每 `meta.journal_sync_turns` 条记录（缺省 10）同步一次。`batch` 放弃最多 `journal_sync_turns - 1` 个回合的掉电持久性，进程崩溃但仍能读到页缓存时完整尾部可能保留；它不改变记录格式，也不改变快照语义。`Core.snapshot_to()` 在生成快照文档前先调用 `journal.sync()`，避免快照 seq 大于日志已同步位置。启动报告显示 `journal_sync` 与 `durable_seq`。
+
+**读取**：`Journal` 在内存中维护每条记录的字节偏移（按 `seq-1` 索引）。`iter_records(after_seq)` 从对应偏移开始读，重放和历史增量查询不再解析并跳过前面的全部记录；文件在 `Journal` 对象之外被改写时退回顺序扫描。偏移表不落盘，启动仍会扫描一次完整日志建立它。
+
 记录点：内存写入口在指令执行体里记（带调用者地址空间与事件处理后的真实值）；对话生命周期在 `_build_conversation` 的指令入口、`_close_conversation`、`_delete_conversation` 与亚对话返回/关闭时记投递；动态授予根记 `conversation_roots`；监听器在 `EventSystem.register/register_condition/modify/cancel/cancel_all_for_owner` 记。宿主侧特权操作（控制台屏蔽设备、就地编辑监听器）不记录。
 
-重放（`Core.replay_journal`）：按 seq 连续应用，不连续直接报错；流式逐条读、逐条应用（内存只留一条记录）；应用位置 `_journal_seq` 推进，同一段日志重放两次第二次是空操作（幂等）。日志是 JSONL，每行 flush+fsync；半行/坏行之后的内容按未提交处理——半截日志重放等于上一条提交后的状态。
+重放（`Core.replay_journal`）：按 seq 连续应用，不连续直接报错；流式逐条读、逐条应用（内存只留一条记录）；应用位置 `_journal_seq` 推进，同一段日志重放两次第二次是空操作（幂等）。日志是 JSONL，每条记录 flush；默认每条 `fsync`，`meta.journal_sync="batch"` 时按批同步。半行/坏行之后的内容按未提交处理——半截日志重放等于上一条提交后的状态。
 
 恢复路径另有断言：`resume` 重放结束的 seq 必须同时等于「快照 seq + 尾部条数」与日志末 seq；快照代际与日志代际不一致时拒绝重放，提示 `reboot` 或 `reset`。`reboot` 重放世界尾部时同样校验 seq 连续与代际一致。
 
@@ -735,7 +741,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 `avm/persistence/snapshot.py`；`format="avm.snapshot"`、`version=5`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、监听器、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 cid/parent_cid/待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
 
-`Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）。`Core.restore_from(path)` 顺序：清空调度/对话/监听器 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 cid 重建对话与父子引用 → 恢复监听器 → 安全配置/para_ref/下一个 cid → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
+`Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）；写盘使用紧凑 JSON（无缩进），快照格式版本仍为 5。`Core.restore_from(path)` 顺序：清空调度/对话/监听器 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 cid 重建对话与父子引用 → 恢复监听器 → 安全配置/para_ref/下一个 cid → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
 
 **设备哈希校验**：恢复文件型设备时用来源表记录的 `sha256` 重新核对设备文件，不一致拒绝恢复（`SnapshotError`，含设备名、路径与期望/实际哈希）；来源表缺少 `sha256` 的快照直接拒绝恢复并提示重新审批装载。快照里的 `approved_sha256` 只是历史审批事实，不参与本次核对。设备文件缺失同样明确失败。
 

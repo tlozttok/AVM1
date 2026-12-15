@@ -6,7 +6,7 @@ link in the same change.
 
 ```text
 docs/private/Agents/
-  proposed/      a live proposal; never archived
+  proposed/      a live proposal or open feedback
   implemented/   shipped, still earning its place
   rejected/      a losing option kept only as a guardrail
   archived/      complete and unlikely to guide future work; body frozen
@@ -18,7 +18,12 @@ cites, or summarizes anything under `.deleted/`.
 
 ## Classes
 
-### `proposed` — a live proposal
+### `proposed` — a live proposal or open feedback
+
+File new `feedback-` records here. The owner tracks each finding until it has a documented
+disposition. Link the decision or verification for each item and keep the record here while
+any item remains open. When all are resolved, apply the existing rules for shipped work or
+rejected options and repair inbound links. Preserve the original observations throughout.
 
 A proposal that is still worth pursuing stays here and is **never archived**. If it is no longer
 worth pursuing, it does not become `archived`; it is rejected with an honest reason.

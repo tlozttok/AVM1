@@ -70,6 +70,16 @@ goal — no more and no less.
 A plan never implements a design that conflicts with the existing architecture. A conflicting change
 waits until the developer authorises the removal of the old architecture.
 
+## `feedback` — review findings
+
+Use [the feedback template](../templates/feedback.md) to evaluate an existing design, implementation
+or observed behavior. Identify the reviewed version and scope. Distinguish a reproduction from a
+source inspection or an inferred risk. Give each finding an expectation and its basis, evidence,
+impact, a recommendation and a concrete check that would resolve it. State what was not verified.
+
+Link the reviewed work and preserve its original claims. Keep proposed implementation steps in a
+`plan` and evidence of actual fixes in a `report`. An open finding authorizes no code changes.
+
 ## `report` — change and test result report
 
 Job: report what changed and what the tests showed.

@@ -53,7 +53,7 @@ def commit_round(conversation: Conversation, result="", tool_calls=None,
     if user_content:
         conversation.append_user_message(user_content)
     if assistant is not None:
-        conversation.messages.append(assistant)
+        conversation.append_message(assistant)
         return
     conversation.append_assistant_message(
         result or "", tool_calls=tool_calls, reasoning_content=reasoning_content

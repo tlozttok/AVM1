@@ -14,7 +14,7 @@ python -m avm.image <image.json>
 
 | 键 | 必填 | 说明 |
 |---|---|---|
-| `meta` | 否 | 元信息：`version` 必须为 1；`instruction_budget` 可覆盖每轮指令预算（正整数，默认 50）；`snapshot_every` 为正整数时每 N 个已提交回合写一次定时快照（缺省不写）；`guest_programs` 声明 guest 角色程序（见 init 与启动流程）；`api_error.max_retries` 覆盖 API 其它类失败的重试上限（非负整数，默认 5） |
+| `meta` | 否 | 元信息：`version` 必须为 1；`instruction_budget` 可覆盖每轮指令预算（正整数，默认 50）；`snapshot_every` 为正整数时每 N 个已提交回合写一次定时快照（缺省不写）；`journal_sync` 取 `each`（缺省，每条日志立即 fsync）或 `batch`（每 `journal_sync_turns` 条同步一次，允许最多该数减一个回合的掉电丢失）；`journal_sync_turns` 为批同步间隔（正整数，`batch` 时缺省 10）；`guest_programs` 声明 guest 角色程序（见 init 与启动流程）；`api_error.max_retries` 覆盖 API 其它类失败的重试上限（非负整数，默认 5） |
 | `mem` | 是 | 内存树（对象，顶层键 → 显式节点） |
 | `para_ref` | 否 | para 节点路径，默认 `$MEM.model_params` |
 | `devices` | 否 | 设备挂载列表 |
@@ -22,7 +22,7 @@ python -m avm.image <image.json>
 | `security` | 否 | 权限段：只含根注册表 `roots`（见下文） |
 | `init` | 否 | 启动对话配置（缺省时不启动任何对话） |
 | `persist_to` | 否 | 运行结束后内存写回路径（相对镜像文件所在目录） |
-| `journal_to` | 否 | 回合级效果日志路径（JSONL；相对镜像文件所在目录）。声明后每个提交回合追加一条，是持久化的依据；启动时按启动模式重放（`resume` 续代际，`reboot`/`reset` 归档当前日志并开新代际）。记录格式显式版本化为 `v=3`，旧版本记录拒绝读取并提示 `reset` |
+| `journal_to` | 否 | 回合级效果日志路径（JSONL；相对镜像文件所在目录）。声明后每个提交回合追加一条紧凑 JSON 记录，是持久化的依据；启动时按启动模式重放（`resume` 续代际，`reboot`/`reset` 归档当前日志并开新代际）。同步策略由 `meta.journal_sync` / `meta.journal_sync_turns` 控制。记录格式显式版本化，旧版本记录拒绝读取并提示 `reset` |
 | `snapshot_to` | 否 | 重启快照路径（相对镜像文件所在目录）。正常退出（`run()` 返回或运行者选择退出）时写一份；启动时按启动模式读取或归档。快照格式 `version=5`，旧版本拒绝恢复并提示 `reset`。`resume`/`reboot` 没有可读快照时拒绝启动，不静默退回冷启动 |
 
 ## mem 节点格式

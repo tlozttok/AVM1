@@ -4,11 +4,11 @@
 检查 `docs/private/Agents` 下的开发记录：
 
 1. **frontmatter**：已分类的记录必须有 YAML frontmatter，且含 `type` 与 `description`。
-2. **type 合法**：`type` 必须在声明的五类之内。
+2. **type 合法**：`type` 必须在 TYPES 声明的类型之内。
 3. **前缀匹配**：文件名前缀必须与 `type` 对应。
 4. **位置匹配**：记录所在的生命周期目录必须与它的状态一致。
-5. **草稿字段**：位于 `proposed/` 的草稿类记录（question/discussion/design）必须含
-   owner/created/expires/promotes-to。批准之后这四个字段不再要求。
+5. **草稿字段**：位于 `proposed/` 的草稿类记录（question/discussion/design/feedback）必须含
+   owner/created/expires/promotes-to。
 6. **类别标记行**：`archived/` 必须有 `**归档**:` 行，`rejected/` 必须有 `**废弃**:` 行。
 7. **sidecar**：若存在 `.refs.yaml`，必须能解析且每条引用四要素齐全。
 8. **删除区**：`.deleted/` 不被读取——只统计数量，不打开文件。
@@ -35,10 +35,11 @@ TYPES = {
     "discussion": "discussion-",
     "design": "design-",
     "plan": "plan-",
+    "feedback": "feedback-",
     "report": "report-",
 }
 
-DRAFT_TYPES = {"question", "discussion", "design"}
+DRAFT_TYPES = {"question", "discussion", "design", "feedback"}
 DRAFT_FIELDS = ("owner", "created", "expires", "promotes-to")
 
 # 生命周期目录（.deleted 只统计不读取）
