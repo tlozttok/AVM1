@@ -5,26 +5,13 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import List, Optional, Protocol, runtime_checkable
+from typing import List, Optional
 
 from .env import host_env
 from ..types import (
     AssistantMessage, Message, SystemMessage, ToolMessage, UserMessage,
 )
 
-
-
-@runtime_checkable
-class PLMAdapter(Protocol):
-    """宿主看到的 PLM 实现形状：一次输入对应一次 OpenAI 兼容返回。
-
-    外部实现（跨进程的代理、其他解释器适配器）满足这个方法即可；镜像声明的类
-    仍按 `PLMServer` 校验。`restore_state(raw_messages, params=None)` 是可选能力，
-    `PLMExecutor.warm_restore` 用 `getattr` 探测。
-    """
-
-    def handle_messages(self, raw_messages, params) -> dict:
-        ...
 
 
 def message_list_from_api_dict(messages: List[dict]) -> List[Message]:

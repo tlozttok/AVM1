@@ -822,3 +822,61 @@ class TestJournalSyncPolicy:
         assert [record["marker"] for record in journal.iter_records(2)] == [2]
         assert len(calls) == 1
         assert [record["marker"] for record in journal.iter_records(0)] == [0, 1, 2]
+
+
+def test_writable_reopen_confirms_readable_prefix(tmp_path, monkeypatch):
+    path = str(tmp_path / "j.jsonl")
+    journal = Journal(path, sync="batch", sync_turns=10)
+    journal.append({"cid": 0})
+    journal.append({"cid": 0})
+    calls = []
+    monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+
+    reopened = Journal(path, sync="batch", sync_turns=10)
+
+    assert calls, "可写重开应先同步已有前缀"
+    assert reopened.last_seq() == 2
+    assert reopened.durable_seq() == 2
+
+
+def test_read_only_reopen_does_not_write(tmp_path, monkeypatch):
+    path = str(tmp_path / "j.jsonl")
+    Journal(path).append({"cid": 0})
+    calls = []
+    monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+
+    reader = Journal(path, writable=False)
+
+    assert calls == []
+    assert reader.durable_seq() == 1
+
+
+def test_reopen_sync_failure_keeps_durable_zero(tmp_path, monkeypatch):
+    path = str(tmp_path / "j.jsonl")
+    Journal(path, sync="batch", sync_turns=10).append({"cid": 0})
+
+    def fail(fd):
+        raise OSError("sync failed")
+
+    monkeypatch.setattr(os, "fsync", fail)
+    reopened = Journal(path, sync="batch", sync_turns=10)
+
+    assert reopened.durable_seq() == 0
+    with pytest.raises(JournalError, match="不能续写"):
+        reopened.append({"cid": 0})
+
+
+def test_normal_exit_syncs_journal_without_snapshot(tmp_path, monkeypatch):
+    from avm.core import Core
+    from avm.persistence.boot import write_snapshot
+
+    calls = []
+    core = Core()
+    core.journal = Journal(str(tmp_path / "j.jsonl"), sync="batch", sync_turns=10)
+    core.journal.append({"cid": 0})
+    assert core.journal.durable_seq() == 0
+    core.snapshot_path = None
+    monkeypatch.setattr(os, "fsync", lambda fd: calls.append(fd))
+
+    assert write_snapshot(core) is None
+    assert calls and core.journal.durable_seq() == 1

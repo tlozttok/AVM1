@@ -24,6 +24,10 @@ PLM_REGISTRY = {
 # 宿主独占的 PLM：需要宿主注入外部资源，对话既看不到（模型目录不列）也创建不了。
 HOST_ONLY_PLMS = frozenset({"plm.operator"})
 
+# 模块导入时的内建实现快照。worker 是独立进程，只能拿到这份表；运行期对
+# `PLM_REGISTRY` 的增改不会出现在 worker 里。外置时用它对比宿主注册表。
+_BUILTIN_PLM_CLASSES = dict(PLM_REGISTRY)
+
 
 class PLMRegistry:
     """内建 PLM 名字到实现类的映射。
@@ -50,6 +54,10 @@ class PLMRegistry:
 
     def has_builtin(self, model) -> bool:
         return model in self._mapping
+
+    def builtin_class(self, model):
+        """worker 会用的内建实现类（导入时快照，不含运行期改表）。"""
+        return _BUILTIN_PLM_CLASSES.get(model)
 
     def is_host_only(self, model) -> bool:
         return isinstance(model, str) and model in self._host_only

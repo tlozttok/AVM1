@@ -4,7 +4,7 @@
 import `avm.plm`。
 """
 
-from ..plm.base import PLMAdapter, PLMServer, message_list_from_api_dict
+from ..plm.base import PLMServer, message_list_from_api_dict
 from ..plm.builtin import (
     COMMAND_TOOLS,
     PYTHON_TOOL_SPECS,
@@ -18,7 +18,7 @@ from ..plm.builtin import (
 from ..plm.registry import HOST_ONLY_PLMS, PLM_REGISTRY, PLMRegistry, create_plm
 
 __all__ = [
-    "PLMAdapter", "PLMServer", "message_list_from_api_dict",
+    "PLMServer", "message_list_from_api_dict",
     "COMMAND_TOOLS", "PYTHON_TOOL_SPECS", "CommandPLM", "FunctionPLM",
     "OperatorPLM", "PythonPLM", "SimplePLM", "StateMachinePLM",
     "HOST_ONLY_PLMS", "PLM_REGISTRY", "PLMRegistry", "create_plm",

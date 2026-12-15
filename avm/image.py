@@ -783,13 +783,14 @@ def _apply_image_meta(core: Core, meta: dict) -> None:
         core.journal_sync = journal_sync
     journal_sync_turns = meta.get("journal_sync_turns")
     if journal_sync_turns is not None:
-        if (not isinstance(journal_sync_turns, int)
-                or isinstance(journal_sync_turns, bool)
-                or journal_sync_turns < 1):
-            raise ImageError("meta.journal_sync_turns 必须是正整数")
         if core.journal_sync == "batch":
+            if (not isinstance(journal_sync_turns, int)
+                    or isinstance(journal_sync_turns, bool)
+                    or journal_sync_turns < 1):
+                raise ImageError("meta.journal_sync_turns 必须是正整数")
             core.journal_sync_turns = journal_sync_turns
         else:
+            # 不参与运行的字段不阻止装载；值是正是零都只提示。
             print(
                 "[AVM] meta.journal_sync_turns 只在 journal_sync='batch' 时生效，已忽略",
                 file=sys.stderr,

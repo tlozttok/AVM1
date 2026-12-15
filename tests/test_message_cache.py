@@ -56,3 +56,23 @@ def test_commit_round_streaming_assistant_uses_append_message():
     after = conv.to_api_messages()
     assert len(after) == before + 1
     assert after[-1]["content"] == "streamed"
+
+
+def test_projection_copies_nested_tool_arguments():
+    conv = Conversation(messages=[
+        SystemMessage(content="sys"),
+        UserMessage(content="hi"),
+        AssistantMessage(content="", tool_calls=[{
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "memory_read", "arguments": '{"ref": "$MEM.x"}'},
+        }]),
+    ])
+    first = conv.to_api_messages()
+    call = first[-1]["tool_calls"][0]
+    call["id"] = "changed"
+    call["function"]["arguments"] = "tampered"
+
+    again = conv.to_api_messages()[-1]["tool_calls"][0]
+    assert again["id"] == "c1"
+    assert again["function"]["arguments"] == '{"ref": "$MEM.x"}'

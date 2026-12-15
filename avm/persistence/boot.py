@@ -85,11 +85,20 @@ def dump_on_death(core: Core, error, path: Optional[str] = None) -> Optional[str
 
 
 def write_snapshot(core: Core) -> Optional[str]:
-    """宿主在正常退出路径上调一次：镜像声明了 snapshot_to 就写重启快照。
+    """宿主在正常退出路径上调一次：同步日志，镜像声明了 snapshot_to 就写重启快照。
 
     只应在安全点调用（run 返回、运行者选择退出）：快照是重启的加速缓存，半截回合的
-    状态不能拍。写失败只记 stderr，不改变退出行为。快照丢失不影响数据：日志仍是依据。
+    状态不能拍。日志同步不依赖快照路径，只有日志的镜像也在退出前确认尾批；失败时
+    不写领先的快照。写失败只记 stderr，不改变退出行为。快照丢失不影响数据：日志
+    仍是依据。
     """
+    journal = getattr(core, "journal", None)
+    if journal is not None:
+        try:
+            journal.sync()
+        except Exception as e:
+            print(f"[AVM] 日志同步失败（{type(e).__name__}: {e}）", file=sys.stderr)
+            return None
     target = getattr(core, "snapshot_path", None)
     if not target:
         return None
@@ -204,7 +213,7 @@ def _last_exit_status(snapshot_path: Optional[str],
     journal_last = None
     journal_exists = bool(journal_path and os.path.isfile(journal_path))
     if journal_exists:
-        journal_last = Journal(journal_path).last_seq()
+        journal_last = Journal(journal_path, writable=False).last_seq()
     if doc is None:
         return "forced" if journal_last else "unknown"
     snapshot_seq = int(doc.get("seq", 0) or 0)
@@ -225,7 +234,7 @@ def _generation_hint(snapshot_path: Optional[str], journal_path: Optional[str]) 
         return _snapshot_generation(doc)
     if journal_path:
         if os.path.isfile(journal_path):
-            generation = Journal(journal_path).generation()
+            generation = Journal(journal_path, writable=False).generation()
             if isinstance(generation, int) and generation >= 1:
                 return generation
         base, ext = os.path.splitext(journal_path)
@@ -395,7 +404,7 @@ def _replay_world_tail(core: Core, journal_path: Optional[str], after_seq: int,
                 "请用 boot(mode='reset')"
             )
         return 0, 0, after_seq
-    journal = Journal(journal_path)
+    journal = Journal(journal_path, writable=False)
     last = journal.last_seq()
     if last < after_seq:
         raise JournalError(

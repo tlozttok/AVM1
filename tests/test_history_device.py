@@ -128,3 +128,33 @@ def test_closed_order_tracks_latest_close_or_delete(tmp_path):
         ]},
     ])
     assert json.loads(device.resolve_path(["recent"])) == ["u1-1", "u1-0"]
+
+
+def test_truncate_refill_to_same_length_rebuilds(tmp_path):
+    device, journal = _device(tmp_path, [
+        _create("u1-0", 0, name="a"),
+        _message("u1-0", 0, "assistant", "stale"),
+    ])
+    first = json.loads(device.resolve_path(["by_uid", "u1-0", "messages"]))
+    assert [m["content"] for m in first] == ["stale"]
+
+    journal.truncate(1)
+    journal.append(_message("u1-0", 0, "assistant", "replacement"))
+
+    messages = json.loads(device.resolve_path(["by_uid", "u1-0", "messages"]))
+    assert [m["content"] for m in messages] == ["replacement"]
+
+
+def test_truncate_refill_beyond_original_length_rebuilds(tmp_path):
+    device, journal = _device(tmp_path, [
+        _create("u1-0", 0, name="a"),
+        _message("u1-0", 0, "assistant", "stale"),
+    ])
+    device.resolve_path(["by_uid", "u1-0", "messages"])
+
+    journal.truncate(1)
+    journal.append(_message("u1-0", 0, "assistant", "replacement"))
+    journal.append(_message("u1-0", 0, "assistant", "third"))
+
+    messages = json.loads(device.resolve_path(["by_uid", "u1-0", "messages"]))
+    assert [m["content"] for m in messages] == ["replacement", "third"]

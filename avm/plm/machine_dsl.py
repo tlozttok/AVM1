@@ -249,4 +249,3 @@ class MachineParser:
             reason = self.check_tool(tool["name"])
             if reason:
                 raise MachineParseError(f"第 {lineno} 行: {reason}")
-

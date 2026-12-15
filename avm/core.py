@@ -1286,15 +1286,8 @@ class Core:
         """标记该对话的 Python 执行器需要预热（日志/快照恢复出来的对话）。"""
         self._warmup_needed.add(cid)
 
-    def drop_executor(self, cid) -> None:
-        """丢掉该对话的执行器并关闭它（对话关闭/删除时释放 PLM 状态）。
-
-        进程型执行器在这里回收 worker；关闭失败不能阻断关闭流程，只写 stderr。
-        """
-        executor = self._executors.pop(cid, None)
-        self._warmup_needed.discard(cid)
-        if executor is None:
-            return
+    def _close_executor(self, cid, executor) -> None:
+        """关闭一个执行器；失败只写 stderr，不影响其余回收。"""
         close = getattr(executor, "close", None)
         if not callable(close):
             return
@@ -1303,18 +1296,19 @@ class Core:
         except Exception as exc:
             print(f"[AVM] 关闭执行器失败 cid={cid}: {exc}", file=sys.stderr)
 
+    def drop_executor(self, cid) -> None:
+        """丢掉该对话的执行器并关闭它（对话关闭/删除时释放 PLM 状态）。"""
+        executor = self._executors.pop(cid, None)
+        self._warmup_needed.discard(cid)
+        if executor is not None:
+            self._close_executor(cid, executor)
+
     def clear_executors(self) -> None:
         """清空全部执行器（快照重建时）；进程型实现一并回收。"""
         executors, self._executors = self._executors, {}
         self._warmup_needed = set()
         for cid, executor in executors.items():
-            close = getattr(executor, "close", None)
-            if not callable(close):
-                continue
-            try:
-                close()
-            except Exception as exc:
-                print(f"[AVM] 关闭执行器失败 cid={cid}: {exc}", file=sys.stderr)
+            self._close_executor(cid, executor)
 
     def note_turn_event(self, summary: dict) -> None:
         """记一条本回合的事件摘要（监测帧用）。事件系统每派发完一条就调一次。"""
@@ -1590,6 +1584,19 @@ class Core:
             self._ready_cids.remove(cid)
         self._active_cid = cid
 
+    def _forget_guest_binding(self, cid: int) -> None:
+        """个体结束后撤销它的角色绑定。
+
+        保守语义：角色不自动移交给复用同一 cid 的新对话。撤销中断向量、角色表项，
+        若它正是关机预算指向的对话则一并退出预算模式。
+        """
+        self.interrupts.forget_cid(cid)
+        for role, info in list(self.guest_roles.items()):
+            if info.get("cid") == cid:
+                del self.guest_roles[role]
+        if self._shutdown_cid == cid:
+            self.end_shutdown_budget()
+
     def _close_conversation(self, cid: int) -> None:
         """内核级关闭：对话个体结束，不需要被关闭对话的回应。
 
@@ -1620,6 +1627,7 @@ class Core:
         if cid in self._dormant_cids:
             self._dormant_cids.remove(cid)
         self.events.cancel_all_for_owner(cid)
+        self._forget_guest_binding(cid)
         self.drop_executor(cid)  # 释放 PLM 状态（命名空间等）
         # 关闭即释放 cid：个体离开运行期表，历史身份留在 uid；cid 可被新对话复用。
         self._conv_by_cid.pop(cid, None)
@@ -1648,6 +1656,7 @@ class Core:
                 queue.remove(cid)
         self._finished.discard(cid)
         self.events.cancel_all_for_owner(cid)
+        self._forget_guest_binding(cid)
         self.drop_executor(cid)
         self._journal_batch.pop(cid, None)
 
@@ -1724,6 +1733,15 @@ class Core:
                 # 取 para 与选执行器也放进 try：它们会因为配置错配抛错，
                 # 原先在 try 之外，逃出去连监测帧都没有（问题 1）。
                 para = self._get_para(conv)
+                # 新执行器没有挂起的程序；把待答工具回应交给它只会得到空串并提交成功。
+                # 没有新输入时报告中断并跳过，由宿主决定关闭或另起任务。批次里另有
+                # 新用户内容时，那份输入可以重新开始工作，孤儿回执随批次交给新执行器
+                # （它不会执行它），历史里的调用配对保持完整。
+                if (conv.is_python and conv.cid not in self._executors
+                        and conv.user_batch.tool_responses
+                        and not conv.user_batch.user_contents):
+                    self._report_lost_continuation(conv)
+                    return
                 executor = self._get_executor(conv, para)
                 before_count = len(conv.messages)
                 result, return_calls, _ = executor.exec(conv, para)
@@ -1843,17 +1861,37 @@ class Core:
             conv.api_error_streak = 0
 
     def _skip_conversation_for_context_limit(self, conv: Conversation) -> None:
-        """上下文超限：本轮跳过该对话（不关闭、不重试、不消费输入），继续调度其他对话。
+        self._skip_conversation(conv, reason="上下文超限，已跳过该亚对话")
 
-        跳过不是结束：错误信息挂在对话运行态（`$MEM.conversations.<cid>.context`），
-        回收/总结是软件任务，由 OS 软件读设备信息后决定（裁剪上下文、总结、或关闭）。
-        普通对话回休眠等待再次被唤醒；亚对话不能留在等待链外——给父补一条
-        Error 响应后按"用完即删"删除个体。
+    def _report_lost_continuation(self, conv: Conversation) -> None:
+        """执行器在工具调用中途失去续接位置：报告中断并跳过，不消费该回应。
+
+        错误挂在对话运行态（`$MEM.conversations.<cid>.context` 的 `last_error`），
+        宿主或机内软件据此关闭对话或另起任务。待处理批次保留供查看。
+        """
+        message = (
+            "执行器在等待工具回应时中断，程序状态已丢失；"
+            "本次工作未完成，已发生的效果未知"
+        )
+        remember_failure(conv, {
+            "category": "executor_interrupted",
+            "message": message,
+            "status_code": None,
+            "context_limit": None,
+        })
+        self._skip_conversation(conv, reason="执行器中断，工作未完成，已跳过该亚对话")
+
+    def _skip_conversation(self, conv: Conversation, *, reason: str) -> None:
+        """本轮跳过该对话（不关闭、不重试、不消费输入），继续调度其他对话。
+
+        跳过不是结束：错误信息挂在对话运行态，回收/总结是软件任务，由 OS 软件读
+        设备信息后决定（裁剪上下文、总结、或关闭）。普通对话回休眠等待再次被唤醒；
+        亚对话不能留在等待链外——给父补一条 Error 响应后按"用完即删"删除个体。
         """
         cid = conv.cid
         conv.api_error_streak = 0
         if conv.is_sub:
-            self._answer_parent_on_sub_close(conv, reason="上下文超限，已跳过该亚对话")
+            self._answer_parent_on_sub_close(conv, reason=reason)
             self._delete_conversation(cid)
             if self._active_cid == cid:
                 self._active_cid = None
@@ -1899,7 +1937,25 @@ class Core:
             return
         self._warmup_needed.discard(conv.cid)
         messages = conv.to_api_messages()
-        executor.warm_restore(messages, {"tools": _build_tools(conv), "imports": _build_imports(conv)})
+        processed = self._python_processed_prefix(messages)
+        executor.warm_restore(processed, {"tools": _build_tools(conv), "imports": _build_imports(conv)})
+
+    @staticmethod
+    def _python_processed_prefix(messages) -> list:
+        """恢复预热时要标为已处理的前缀。
+
+        历史里已有 assistant/tool 消息说明至少完成过一轮，整个历史都已处理；
+        否则只有开头的 system 消息算处理过——新建对话把初始 user 直接放进历史，
+        它要等第一次成功执行后才算。
+        """
+        if any(message.get("role") in ("assistant", "tool") for message in messages):
+            return messages
+        prefix = []
+        for message in messages:
+            if message.get("role") != "system":
+                break
+            prefix.append(message)
+        return prefix
 
     def _get_para(self, conv: Conversation):
         """按对话自己的 para_ref 读取模型调用参数（缺省用 Core.para_ref）"""

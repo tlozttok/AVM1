@@ -794,6 +794,7 @@ class HistoryDevice(MemoryDevice):
         self._cache = None
         self._cache_seq = None
         self._cache_journal = None
+        self._cache_version = None
         self._cid_uid = {}
         self._closed_uids = []
 
@@ -863,6 +864,7 @@ class HistoryDevice(MemoryDevice):
         self._cache = index
         self._cache_seq = journal.last_seq()
         self._cache_journal = journal
+        self._cache_version = journal.version() if hasattr(journal, "version") else None
         self._cid_uid = cid_uid
         self._closed_uids = closed_uids
         return index
@@ -872,10 +874,13 @@ class HistoryDevice(MemoryDevice):
         if journal is None:
             self._cache = None
             self._cache_journal = None
+            self._cache_version = None
             return None
         last = journal.last_seq()
+        version = journal.version() if hasattr(journal, "version") else None
         if (self._cache is None or self._cache_journal is not journal
-                or self._cache_seq is None or last < self._cache_seq):
+                or self._cache_seq is None or last < self._cache_seq
+                or version != self._cache_version):
             return self._rebuild_index()
         if last > self._cache_seq:
             for record in journal.iter_records(after_seq=self._cache_seq):

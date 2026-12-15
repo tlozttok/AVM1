@@ -11,6 +11,7 @@ import time
 import pytest
 
 from avm.core import Core
+from avm.types import AssistantMessage, ToolMessage
 
 
 class RecordingChannel:
@@ -324,3 +325,102 @@ class TestPayloadDelivery:
         core.interrupts.dispatch()   # 目标是活跃对话：noop 路径，但照样投递
         core.advance_conversation()  # 跑一轮，执行器在清空 batch 之前看得到正文
         assert (target.cid, "中断正文") in seen
+
+
+class TestDeferredDispatch:
+    def _waiting_conversation(self, core):
+        conv = core.start("sys", "one")
+        conv.messages.append(AssistantMessage(content="", tool_calls=[{
+            "id": "c1",
+            "type": "function",
+            "function": {"name": "memory_read", "arguments": "{}"},
+        }]))
+        return conv
+
+    def test_waiting_target_defers_then_delivers(self):
+        core = Core()
+        conv = self._waiting_conversation(core)
+        assert core.is_waiting_for_return(conv)
+        core.interrupts.register("shutdown", conv.cid)
+        core.interrupts.raise_("shutdown", "yield from shutdown()")
+
+        records = core.interrupts.dispatch()
+
+        assert records[-1]["action"] == "deferred"
+        assert core.interrupts.pending_types() == ["shutdown"]
+        assert core.interrupts.pending_count == 1
+        assert conv.user_batch.user_contents == []
+        assert core._active_cid != conv.cid
+
+        conv.messages.append(ToolMessage(content="ok", tool_call_id="c1"))
+        assert not core.is_waiting_for_return(conv)
+        records = core.interrupts.dispatch()
+
+        assert records[-1]["action"] == "switch"
+        assert conv.user_batch.user_contents == ["yield from shutdown()"]
+        assert core._active_cid == conv.cid
+        assert core.interrupts.pending_types() == []
+        assert core.interrupts.pending_count == 0
+
+    def test_deferred_interrupt_dropped_when_target_closes(self):
+        core = Core()
+        conv = self._waiting_conversation(core)
+        core.interrupts.register("shutdown", conv.cid)
+        core.interrupts.raise_("shutdown", "x")
+        assert core.interrupts.dispatch()[-1]["action"] == "deferred"
+
+        core._close_conversation(conv.cid)
+
+        assert "shutdown" not in core.interrupts.vectors
+        assert core.interrupts.pending_types() == []
+        assert core.interrupts.dispatch() == []
+
+
+class TestPendingLifecycle:
+    def test_close_purges_queued_interrupt_before_cid_reuse(self):
+        core = Core()
+        first = core.start("sys", "one")
+        core.interrupts.register("shutdown", first.cid)
+        core.interrupts.raise_("shutdown", "old")
+
+        core._close_conversation(first.cid)
+        assert core.interrupts.pending_types() == []
+        replacement = core.start("sys", "two")
+        core.interrupts.register("shutdown", replacement.cid)
+
+        records = core.interrupts.dispatch()
+        assert records == []
+        assert replacement.user_batch.user_contents == []
+
+    def test_register_retarget_purges_queued_interrupt(self):
+        core = Core()
+        first = core.start("sys", "one")
+        second = core.start("sys", "two")
+        core.interrupts.register("shutdown", first.cid)
+        core.interrupts.raise_("shutdown", "old")
+
+        core.interrupts.register("shutdown", second.cid)
+
+        assert core.interrupts.dispatch() == []
+        assert second.user_batch.user_contents == []
+
+    def test_raise_during_dispatch_is_not_lost(self, monkeypatch):
+        core = Core()
+        target = core.start("sys", "one")
+        core.interrupts.register("operator", target.cid)
+        core.interrupts.raise_("operator", "first")
+        delivered = []
+        original = core.interrupts._deliver
+
+        def deliver(itype, payload):
+            delivered.append(payload)
+            if payload == "first":
+                core.interrupts.raise_("operator", "second")
+            return original(itype, payload)
+
+        monkeypatch.setattr(core.interrupts, "_deliver", deliver)
+        core.interrupts.dispatch()
+
+        assert delivered == ["first", "second"]
+        assert target.user_batch.user_contents == ["first", "second"]
+        assert core.interrupts.pending_count == 0

@@ -531,6 +531,20 @@ class TestGuestPrograms:
         assert 2 in core._dormant_cids and 3 in core._dormant_cids
         assert core.recovery["guest_programs"] == {"resume": 1, "idle": 2, "shutdown": 3}
 
+    def test_closing_role_revokes_vector_and_shutdown_budget(self, tmp_path):
+        image = _guest_image(tmp_path, roles=("resume", "shutdown"))
+        core = boot(image, mode="reset", refresh_models=False)
+        shutdown_cid = core.guest_roles["shutdown"]["cid"]
+        assert core.begin_shutdown_budget() is True
+        assert core.shutdown_cid == shutdown_cid
+
+        core._close_conversation(shutdown_cid)
+
+        assert "shutdown" not in core.interrupts.vectors
+        assert "shutdown" not in core.guest_roles
+        assert core.shutdown_cid is None
+        assert core.begin_shutdown_budget() is False
+
     def test_resume_finds_guest_conversations_by_attrs(self, tmp_path):
         image = _guest_image(tmp_path)
         core = load_core(image)

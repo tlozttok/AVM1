@@ -14,6 +14,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from ..exceptions import PLMProcessError
@@ -31,6 +32,7 @@ class PLMProcess:
         self._startup_timeout = float(startup_timeout)
         self._env = dict(env or {})
         self._lock = threading.RLock()
+        self._request_lock = threading.RLock()
         self._responses = queue.Queue()
         self._proc = None
         self._reader = None
@@ -55,27 +57,26 @@ class PLMProcess:
         self._request("restore", messages=raw_messages, params=params or {})
 
     def close(self):
-        """幂等关闭：先请 worker 退出，宽限期后 terminate/kill。"""
+        """幂等关闭：不等待在途请求，关 stdin 给 worker 宽限期，再回收进程。"""
         with self._lock:
             if self._closed:
                 return
             self._closed = True
-            proc = self._proc
-            if proc is None:
-                self._dead = True
-                return
-            if proc.poll() is None:
-                try:
-                    proc.stdin.write(b'{"id":0,"op":"close"}\n')
-                    proc.stdin.flush()
-                except (BrokenPipeError, OSError, ValueError):
-                    pass
-                try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    pass
-            self._terminate()
             self._dead = True
+            proc = self._proc
+        if proc is None:
+            return
+        if proc.poll() is None:
+            # 关 stdin 让 worker 读完当前工作后自行退出；不向可能已满的管道写。
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+        self._terminate()
 
     @property
     def pid(self):
@@ -99,19 +100,20 @@ class PLMProcess:
     # ------------------------------------------------------------------
 
     def _ensure_started(self):
-        with self._lock:
-            if self._closed:
-                raise PLMProcessError(f"{self.model}: worker 已关闭")
-            if self._dead:
-                raise PLMProcessError(f"{self.model}: worker 已失效")
-            proc = self._proc
-            if proc is not None and proc.poll() is None:
-                return
-            if proc is not None:
-                self._dead = True
-                raise PLMProcessError(
-                    f"{self.model}: worker 已退出（返回码 {proc.returncode}）"
-                )
+        with self._request_lock:
+            with self._lock:
+                if self._closed:
+                    raise PLMProcessError(f"{self.model}: worker 已关闭")
+                if self._dead:
+                    raise PLMProcessError(f"{self.model}: worker 已失效")
+                proc = self._proc
+                if proc is not None and proc.poll() is None:
+                    return
+                if proc is not None:
+                    self._dead = True
+                    raise PLMProcessError(
+                        f"{self.model}: worker 已退出（返回码 {proc.returncode}）"
+                    )
             self._start()
 
     def _start(self):
@@ -127,16 +129,29 @@ class PLMProcess:
                 env=environment,
             )
         except OSError as exc:
-            self._dead = True
+            with self._lock:
+                self._dead = True
             raise PLMProcessError(f"{self.model}: 无法启动 worker：{exc}") from exc
-        self._proc = proc
-        self._reader = threading.Thread(
-            target=self._read_loop,
-            args=(proc,),
-            daemon=True,
-            name=f"plm-worker-{proc.pid}",
-        )
-        self._reader.start()
+        with self._lock:
+            if self._closed:
+                closed = True
+            else:
+                closed = False
+                self._proc = proc
+                self._reader = threading.Thread(
+                    target=self._read_loop,
+                    args=(proc,),
+                    daemon=True,
+                    name=f"plm-worker-{proc.pid}",
+                )
+                self._reader.start()
+        if closed:
+            try:
+                proc.kill()
+                proc.wait(timeout=2)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+            raise PLMProcessError(f"{self.model}: worker 已关闭")
         self._request("init", model=self.model, timeout=self._startup_timeout)
 
     def _read_loop(self, proc):
@@ -155,47 +170,89 @@ class PLMProcess:
             self._responses.put(_EOF)
 
     def _request(self, op, *, timeout=None, **payload):
-        with self._lock:
-            if self._dead:
-                raise PLMProcessError(f"{self.model}: worker 已失效")
-            proc = self._proc
-            if proc is None or proc.poll() is not None:
-                self._dead = True
-                raise PLMProcessError(f"{self.model}: worker 未运行")
-            self._next_id += 1
-            request_id = self._next_id
+        with self._request_lock:
+            with self._lock:
+                if self._closed:
+                    raise PLMProcessError(f"{self.model}: worker 已关闭")
+                if self._dead:
+                    raise PLMProcessError(f"{self.model}: worker 已失效")
+                proc = self._proc
+                if proc is None or proc.poll() is not None:
+                    self._dead = True
+                    raise PLMProcessError(f"{self.model}: worker 未运行")
+                self._next_id += 1
+                request_id = self._next_id
+            limit = self._timeout if timeout is None else float(timeout)
+            deadline = time.monotonic() + limit
             line = json.dumps({"id": request_id, "op": op, **payload}, ensure_ascii=False)
+            self._send(proc, (line + "\n").encode("utf-8"), deadline, limit)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._fail()
+                raise PLMProcessError(
+                    f"{self.model}: worker 超过 {limit:g}s 未响应，已终止"
+                )
+            return self._wait(request_id, remaining, limit)
+
+    def _send(self, proc, data, deadline, limit):
+        failure = []
+
+        def sender():
             try:
-                proc.stdin.write((line + "\n").encode("utf-8"))
+                proc.stdin.write(data)
                 proc.stdin.flush()
             except (BrokenPipeError, OSError, ValueError) as exc:
-                self._fail()
-                raise PLMProcessError(f"{self.model}: 写入 worker 失败：{exc}") from exc
-            return self._wait(request_id, self._timeout if timeout is None else timeout)
+                failure.append(exc)
 
-    def _wait(self, request_id, timeout):
+        thread = threading.Thread(target=sender, daemon=True, name="plm-worker-send")
+        thread.start()
+        thread.join(max(0.0, deadline - time.monotonic()))
+        if thread.is_alive():
+            self._fail()
+            raise PLMProcessError(
+                f"{self.model}: 写入 worker 超过 {limit:g}s，已终止"
+            )
+        if failure:
+            self._fail()
+            raise PLMProcessError(
+                f"{self.model}: 写入 worker 失败：{failure[0]}"
+            ) from failure[0]
+
+    def _wait(self, request_id, timeout, limit):
         try:
             message = self._responses.get(timeout=timeout)
         except queue.Empty:
             self._fail()
             raise PLMProcessError(
-                f"{self.model}: worker 超过 {timeout:g}s 未响应，已终止"
+                f"{self.model}: worker 超过 {limit:g}s 未响应，已终止"
             )
         if message is _EOF:
             self._fail()
             raise PLMProcessError(f"{self.model}: worker 提前退出")
+        if not isinstance(message, dict):
+            self._fail()
+            raise PLMProcessError(
+                f"{self.model}: worker 响应不是 JSON 对象：{type(message).__name__}"
+            )
         if "_protocol_error" in message:
             self._fail()
             raise PLMProcessError(
                 f"{self.model}: worker 输出不是 JSON：{message['_protocol_error']!r}"
             )
-        if message.get("id") != request_id:
+        if type(message.get("id")) is not int or message.get("id") != request_id:
             self._fail()
             raise PLMProcessError(
                 f"{self.model}: worker 响应编号不匹配（期望 {request_id}）"
             )
-        if not message.get("ok"):
-            error = message.get("error") or {}
+        ok = message.get("ok")
+        if not isinstance(ok, bool):
+            self._fail()
+            raise PLMProcessError(f"{self.model}: worker 响应缺少布尔 ok")
+        if not ok:
+            error = message.get("error")
+            if not isinstance(error, dict):
+                self._fail()
+                raise PLMProcessError(f"{self.model}: worker 错误对象不是对象")
             raise PLMProcessError(
                 f"{error.get('type', 'Error')}: {error.get('message', '')}"
             )
@@ -206,29 +263,27 @@ class PLMProcess:
     # ------------------------------------------------------------------
 
     def _fail(self):
-        self._dead = True
+        with self._lock:
+            self._dead = True
         self._terminate()
 
     def _terminate(self):
-        proc, self._proc = self._proc, None
+        with self._lock:
+            proc, self._proc = self._proc, None
+            reader, self._reader = self._reader, None
         if proc is None:
             return
         if proc.poll() is None:
             try:
-                proc.terminate()
+                proc.kill()
                 proc.wait(timeout=2)
             except (subprocess.TimeoutExpired, OSError):
-                try:
-                    proc.kill()
-                    proc.wait(timeout=2)
-                except (subprocess.TimeoutExpired, OSError):
-                    pass
+                pass
         for stream in (proc.stdin, proc.stdout):
             if stream is not None:
                 try:
                     stream.close()
                 except OSError:
                     pass
-        reader = self._reader
         if reader is not None and reader is not threading.current_thread():
             reader.join(timeout=1)

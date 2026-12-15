@@ -9,7 +9,9 @@ from typing import Optional
 
 from .executor import assemble_messages, commit_round, parse_json_args
 from ..instructions import build_imports, build_tools
-from ..plm import PLMRegistry, default_registry
+from ..plm import (
+    HOST_ONLY_PLMS, PLM_REGISTRY, PLMServer, PLMRegistry, create_plm, default_registry,
+)
 from ..plm.process import PLMProcess
 from ..types import Conversation, MetaDict
 
@@ -33,6 +35,7 @@ class PLMExecutor:
     def __init__(self, plm):
         self.plm = plm
         self.last_call: Optional[dict] = None
+        self._closed = False
 
     def exec(self, conversation: Conversation, para: MetaDict):
         messages = assemble_messages(conversation)
@@ -59,7 +62,10 @@ class PLMExecutor:
         return result, return_calls, conversation
 
     def close(self) -> None:
-        """释放执行器；进程型实现会回收 worker。幂等。"""
+        """释放执行器；进程型实现会回收 worker。幂等在适配器自身完成。"""
+        if self._closed:
+            return
+        self._closed = True
         close = getattr(self.plm, "close", None)
         if callable(close):
             close()
@@ -115,8 +121,13 @@ class PLMService:
         if model in self.external_models:
             if self.registry.is_host_only(model):
                 raise ValueError(f"PLM {model!r} 是宿主独占实现，不能在子进程中运行")
-            if not self.registry.has_builtin(model):
+            builtin = self.registry.builtin_class(model)
+            if builtin is None:
                 raise ValueError(f"PLM {model!r} 不是内建实现，暂不支持子进程执行")
+            if self.registry.get(model) is not builtin:
+                raise ValueError(
+                    f"PLM {model!r} 在宿主注册表里不是内建实现，子进程会执行不同的程序"
+                )
             if kwargs:
                 raise ValueError(
                     f"PLM {model!r} 的子进程模式不接受构造参数：{sorted(kwargs)}"

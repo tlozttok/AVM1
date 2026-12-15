@@ -47,8 +47,9 @@
 - 任意线程都可挂起中断（控制台的后端线程就是这么做的）；同类型已有未派发的挂起中断时去重——连点两次暂停与点一次等价。
 - Core 在**安全点**派发：每轮推理（含该轮产生的全部指令）执行完之后、下一次推进之前——与预算中断用的是同一边界，状态完整、可恢复。
 - 派发把执行权交给向量指向的对话；被打断的活跃对话插回就绪队列**队首**，让出后先跑。目标从就绪/休眠队列中摘除；调用链断开时重置指令预算。
+- 目标正在等亚对话返回时先**暂存**：不投递 payload、不夺取执行权，等它能运行时在安全点按暂存顺序优先派发。暂存期间 `pending_types()` / `pending_count` 仍把它算作待派发，空闲判定不会误报；目标关闭或向量撤销时暂存请求一并丢弃。
 - stopping 期间有两类 VM 中断源：关机预算用尽（每 P 条指令一次）与系统进入空闲；两者都把 `shutdown` 中断交给 guest-shutdown（见上文「关机预算」）。
-- 没有注册向量、目标对话不存在或已关闭 → 丢弃，原因记 stderr；目标已是活跃对话 → 不动作。最近一次非空派发的记录留在 `InterruptTable.last_dispatch`，经 `GET /api/state` 给面板看（监测帧不含中断数据）。
+- 没有注册向量、目标对话不存在或已关闭 → 丢弃，原因记 stderr；目标已是活跃对话 → 不动作。最近一次非空派发的记录留在 `InterruptTable.last_dispatch`，经 `GET /api/state` 给面板看（监测帧不含中断数据）。关闭对话会撤销指向它的向量与暂存请求；角色不自动移交给复用同一 cid 的新对话。
 - 优先级、屏蔽位，以及它与其他中断源（预算中断、事件 `notify`）的关系都不在 v1。
 
 ### 交互结束与个体结束
@@ -351,7 +352,7 @@ Python 对话的 `model` 必须是注册表（`PLM_REGISTRY`）中的名字，�
 
 实现位于 `avm/plm/`：接口、内建实现、宿主环境与注册表分开。内核只经 `avm/execution/plm.py` 的 `PLMService` 查询可用名、创建执行器与生成目录项；`avm/execution/python_server.py` 保留为重导出的兼容路径，新代码直接从 `avm.plm` 导入。
 
-**进程执行（可选）**：`PLMService(external_models={...})` 可以让指定的内建 PLM 在子进程（`python -m avm.plm.worker`，JSON lines）里运行。默认不启用，镜像格式不变；镜像声明的 PLM 与 `plm.operator` 不能外置。子进程超时（默认 60 秒）、退出或协议损坏时，Core 暂停该对话（`pause_category="executor_failed"`），回收 worker，保留未提交的输入批次；恢复后重建执行器、重放 setup，只执行新到的输入。崩溃前已经发生的工具效果不会回滚。
+**进程执行（可选）**：`PLMService(external_models={...})` 可以让指定的内建 PLM 在子进程（`python -m avm.plm.worker`，JSON lines）里运行。默认不启用，镜像格式不变；镜像声明的 PLM 与 `plm.operator` 不能外置。子进程超时（默认 60 秒，覆盖发送与等待）、退出或协议帧损坏时，Core 暂停该对话（`pause_category="executor_failed"`），回收 worker，保留未提交的输入批次。恢复后重建执行器、重放 setup：已有成功回合的对话只执行新到的输入；首轮尚未成功时初始输入会重新执行。等待工具回应时丢失续接位置的对话不能继续那段程序：没有新输入时报告中断（对话 `last_error.category="executor_interrupted"`）并跳过，有新的用户输入时按新输入开始工作。崩溃前已经发生的工具效果不会回滚。
 
 **恢复约定**：PLM 的命名空间不序列化。重启快照恢复后执行器重建，Core 会重放 system 消息（setup 代码）让程序重新进入可用状态，并把已有历史标记为已处理——历史里的 user/tool 消息不会被重新执行（副作用不能重复发生）。因此 **Python 程序的跨轮状态必须落在 `$MEM`**，不能只存在 PLM 命名空间的变量里；镜像里以命名空间存状态的程序在恢复后会丢状态。生成器挂起状态同样不序列化：崩溃或快照恢复发生在一次工具调用中途时，当前程序丢失。
 
@@ -603,7 +604,7 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 | `...<cid>.meta` | JSON 对象（字符串→字符串） |
 | `...<cid>.meta.<key>` | 字符串 |
 | `...<cid>.mode` / `.tools` | 字符串 / JSON 数组 |
-| `...<cid>.context` | JSON 对象：`messages` / `chars` / `tool_messages` / `last_error` / `context_limit`；`last_error` 是最近一次 API 失败的分类信息，成功一轮后清空 |
+| `...<cid>.context` | JSON 对象：`messages` / `chars` / `tool_messages` / `last_error` / `context_limit`；`last_error` 是最近一次执行失败（API 或 PLM 执行器）的分类信息，成功一轮后清空 |
 | `...<cid>.messages` | 对话历史 transcript（`role` / `content`；assistant 带 `tool_calls` / `reasoning_content`，tool 带 `tool_call_id`）；供总结/回收软件读取，不含未消费的待发批次 |
 | `...<cid>.batch` | JSON 对象 `{user_contents, tool_responses}`：未消费批次全文（投递内容 + 工具响应），不截断 |
 | `...<cid>.last_turn.events` | JSON 数组：最近一次已提交回合的事件摘要（`event_id` / `event_type` / `phase` / `target` / `source` / `action`，可选 `error` / `handler_errors`）；保留最近 50 条、字段截到 200 字符，运行期缓存，不进快照/日志 |
@@ -686,7 +687,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 **guest 程序**（镜像 `meta.guest_programs`，可选）：把角色名映射到程序节点引用，角色限定 `resume` / `idle` / `shutdown`，宿主的中断向量名就是角色名。
 
-- 冷启动在 init 之后按固定顺序 `resume` → `idle` → `shutdown` 创建内核态对话，写 `attrs["guest_role"]`（resume 靠它找回），注册同名中断向量；`resume` 不重建对话，只按 `attrs` 重新注册向量。声明的角色在快照里找不到、或角色重复时报错——不允许在 resume 时补建（新 cid 会让后续日志错位），只能 `reboot` / `reset`。
+- 冷启动在 init 之后按固定顺序 `resume` → `idle` → `shutdown` 创建内核态对话，写 `attrs["guest_role"]`（resume 靠它找回），注册同名中断向量；`resume` 不重建对话，只按 `attrs` 重新注册向量。声明的角色在快照里找不到、或角色重复时报错——不允许在 resume 时补建（新 cid 会让后续日志错位），只能 `reboot` / `reset`。关掉角色对话会撤销同名中断向量、`guest_roles` 表项；若它是关机预算的目标，预算模式一并结束。
 - 入口：Python 程序定义与角色同名的生成器，payload 是 `yield from <role>()`；`settingup` 程序的 payload 是角色名加数据行。`resume` 角色在 resume 模式下由宿主用中断唤醒，payload 带 `last_exit`；冷启动/reboot 时它休眠，由 init 拉起服务。
 - 声明了 `guest_programs` 的镜像启用**严格调度**：活跃为空、就绪为空、无待派发中断即「空闲」。空闲是 guest 活体错误，Core 向 `idle` 中断向量派发：console 宿主把该向量注册为面板对话（面板在操作员通道上阻塞等待，系统即处于空闲态）；镜像也可声明 `idle` guest 作为无面板宿主的 fallback。派发后仍无法离开空闲（无向量/处理程序没让系统离开）都抛 `KernelPanic`。嵌入式宿主未接入生命周期管理（镜像没有声明 guest 程序、也没有注册 idle 中断向量）时，队列空即 `run()` 返回。
 - 没有声明 `guest_programs` 的镜像不启用严格调度：队列空了就是跑完了，`run()` 返回。
@@ -729,9 +730,9 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 **代际**：每条记录带 `generation`（本次启动所处的日志代际）；新代际从 `seq=0` 开始。`resume` 续用当前代际；`reboot` / `reset` 由宿主把当前日志改名为 `<base>.<generation><ext>` 归档，再开新代际。记录缺少代际按格式错误拒绝。
 
-**同步策略**：`meta.journal_sync` 取 `"each"`（缺省）时每条记录写完后立即 `fsync`；取 `"batch"` 时每 `meta.journal_sync_turns` 条记录（缺省 10）同步一次。`batch` 放弃最多 `journal_sync_turns - 1` 个回合的掉电持久性，进程崩溃但仍能读到页缓存时完整尾部可能保留；它不改变记录格式，也不改变快照语义。`Core.snapshot_to()` 在生成快照文档前先调用 `journal.sync()`，避免快照 seq 大于日志已同步位置。启动报告显示 `journal_sync` 与 `durable_seq`。
+**同步策略**：`meta.journal_sync` 取 `"each"`（缺省）时每条记录写完后立即 `fsync`；取 `"batch"` 时每 `meta.journal_sync_turns` 条记录（缺省 10）同步一次。`each` 模式下 `journal_sync_turns` 不参与运行，任何值都忽略（仅 stderr 提示）；`batch` 模式下它必须是正整数。`batch` 放弃最多 `journal_sync_turns - 1` 个回合的掉电持久性，进程崩溃但仍能读到页缓存时完整尾部可能保留；它不改变记录格式，也不改变快照语义。可写重新打开日志时先同步文件里可读的完整前缀再确认它（同步失败保持未确认并阻止续写）；只读打开不写文件。`Core.snapshot_to()` 在生成快照文档前先调用 `journal.sync()`，避免快照 seq 大于日志已同步位置；正常退出路径（`write_snapshot`）先同步日志，即使镜像没有声明 `snapshot_to`，同步失败时不写快照。启动报告显示 `journal_sync` 与 `durable_seq`。
 
-**读取**：`Journal` 在内存中维护每条记录的字节偏移（按 `seq-1` 索引）。`iter_records(after_seq)` 从对应偏移开始读，重放和历史增量查询不再解析并跳过前面的全部记录；文件在 `Journal` 对象之外被改写时退回顺序扫描。偏移表不落盘，启动仍会扫描一次完整日志建立它。
+**读取**：`Journal` 在内存中维护每条记录的字节偏移（按 `seq-1` 索引）。`iter_records(after_seq)` 从对应偏移开始读，重放和历史增量查询不再解析并跳过前面的全部记录；文件在 `Journal` 对象之外被改写时退回顺序扫描。偏移表不落盘，启动仍会扫描一次完整日志建立它。`truncate` 改写既有前缀时递增日志版本；`$MEM.history` 的增量索引发现版本变化就重建，避免沿用被删除的记录。
 
 记录点：内存写入口在指令执行体里记（带调用者地址空间与事件处理后的真实值）；对话生命周期在 `_build_conversation` 的指令入口、`_close_conversation`、`_delete_conversation` 与亚对话返回/关闭时记投递；动态授予根记 `conversation_roots`；监听器在 `EventSystem.register/register_condition/modify/cancel/cancel_all_for_owner` 记。宿主侧特权操作（控制台屏蔽设备、就地编辑监听器）不记录。
 

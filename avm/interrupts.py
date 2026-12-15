@@ -9,7 +9,6 @@
 用的是同一个边界，已被证明是状态完整、可恢复的。
 """
 
-import queue
 import sys
 import threading
 from typing import Dict, List, Optional, Tuple
@@ -28,9 +27,11 @@ class InterruptTable:
     def __init__(self, core):
         self._core = core
         self._vectors: Dict[str, int] = {}
-        self._pending: "queue.Queue[Tuple[str, Optional[str]]]" = queue.Queue()
+        # 待派发：类型 → payload。入队与出队在同一个锁里，类型本身就是去重键。
+        self._pending: Dict[str, Optional[str]] = {}
         self._lock = threading.Lock()
-        self._pending_types: set = set()
+        # 目标在等亚对话返回：中断先存这里，等它能执行时再派发。
+        self._deferred: Dict[str, Optional[str]] = {}
         self.last_dispatch: List[dict] = []  # 最近一次派发的记录，供控制台与监测查看
 
     # ------------------------------------------------------------------
@@ -47,10 +48,35 @@ class InterruptTable:
             raise ValueError("中断类型必须是非空字符串")
         if not isinstance(cid, int):
             raise ValueError("中断向量的目标必须是对话 cid")
-        self._vectors[itype] = cid
+        with self._lock:
+            if self._vectors.get(itype) != cid:
+                # 改指别人时，原目标上的待派发与暂存请求不再有接收者。
+                self._pending.pop(itype, None)
+                self._deferred.pop(itype, None)
+            self._vectors[itype] = cid
 
     def unregister(self, itype: str) -> None:
-        self._vectors.pop(itype, None)
+        with self._lock:
+            self._vectors.pop(itype, None)
+            self._pending.pop(itype, None)
+            self._deferred.pop(itype, None)
+
+    def forget_cid(self, cid: int) -> List[str]:
+        """撤销指向该 cid 的向量，并丢弃针对这些类型的暂存请求。
+
+        个体结束后角色不自动移交给复用同一 cid 的新对话；这是保守语义，
+        显式移交需要另定的接口。
+        """
+        removed = []
+        with self._lock:
+            for itype, target in list(self._vectors.items()):
+                if target == cid:
+                    del self._vectors[itype]
+                    removed.append(itype)
+            for itype in removed:
+                self._pending.pop(itype, None)
+                self._deferred.pop(itype, None)
+        return removed
 
     # ------------------------------------------------------------------
     # 挂起与派发
@@ -58,11 +84,12 @@ class InterruptTable:
 
     @property
     def pending_count(self) -> int:
-        return self._pending.qsize()
+        with self._lock:
+            return len(self._pending) + len(self._deferred)
 
     def pending_types(self) -> List[str]:
         with self._lock:
-            return sorted(self._pending_types)
+            return sorted(set(self._pending) | set(self._deferred))
 
     def raise_(self, itype: str, payload: Optional[str] = None) -> None:
         """挂起一个中断。线程安全。
@@ -74,21 +101,35 @@ class InterruptTable:
         if not isinstance(itype, str) or not itype:
             raise ValueError("中断类型必须是非空字符串")
         with self._lock:
-            if itype in self._pending_types:
+            if itype in self._pending or itype in self._deferred:
                 return
-            self._pending_types.add(itype)
-        self._pending.put((itype, payload))
+            self._pending[itype] = payload
 
     def dispatch(self) -> List[dict]:
-        """派发全部挂起中断，返回派发记录。只应由 Core 在安全点调用。"""
+        """派发挂起中断，返回派发记录。只应由 Core 在安全点调用。
+
+        先试暂存的：目标恢复可运行后按暂存顺序派发。仍在等待的保留，
+        目标已关闭或向量已撤销的丢弃。
+        """
         records = []
+        with self._lock:
+            deferred = list(self._deferred.items())
+        for itype, payload in deferred:
+            ready, reason = self._ready(itype)
+            if ready:
+                with self._lock:
+                    self._deferred.pop(itype, None)
+                records.append(self._deliver_now(itype, payload))
+            elif reason is not None:
+                with self._lock:
+                    self._deferred.pop(itype, None)
+                records.append(self._drop(itype, reason))
         while True:
-            try:
-                itype, payload = self._pending.get_nowait()
-            except queue.Empty:
-                break
             with self._lock:
-                self._pending_types.discard(itype)
+                if not self._pending:
+                    break
+                itype = next(iter(self._pending))
+                payload = self._pending.pop(itype)
             records.append(self._deliver(itype, payload))
         if records:
             self.last_dispatch = records
@@ -98,7 +139,32 @@ class InterruptTable:
     # 单条中断
     # ------------------------------------------------------------------
 
+    def _ready(self, itype: str) -> Tuple[bool, Optional[str]]:
+        """目标此刻能否接管执行权。返回 (可以, 丢弃原因)；原因 None 表示等待中。"""
+        core = self._core
+        cid = self._vectors.get(itype)
+        if cid is None:
+            return False, f"没有为 {itype!r} 注册向量"
+        target = core.get_conversation(cid)
+        if target is None or core.is_finished(cid):
+            return False, f"目标对话 {cid} 不存在或已关闭"
+        if core.is_waiting_for_return(target):
+            return False, None
+        return True, None
+
     def _deliver(self, itype: str, payload: Optional[str]) -> dict:
+        ready, reason = self._ready(itype)
+        if ready:
+            return self._deliver_now(itype, payload)
+        if reason is not None:
+            return self._drop(itype, reason)
+        cid = self._vectors.get(itype)
+        with self._lock:
+            self._deferred[itype] = payload
+        return {"type": itype, "target": cid, "action": "deferred",
+                "reason": "目标在等待亚对话返回"}
+
+    def _deliver_now(self, itype: str, payload: Optional[str]) -> dict:
         core = self._core
         cid = self._vectors.get(itype)
         if cid is None:

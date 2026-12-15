@@ -637,6 +637,22 @@ class TestJournalSyncMeta:
         with pytest.raises(ImageError, match="meta.journal_sync"):
             load_image(Core(), _write(tmp_path, image, devices_code=DEVICE_CODE))
 
+    def test_each_mode_ignores_turns(self, tmp_path, capsys):
+        image = _sample_image()
+        image["meta"]["journal_sync"] = "each"
+        image["meta"]["journal_sync_turns"] = 0
+        core = load_image(Core(), _write(tmp_path, image, devices_code=DEVICE_CODE))
+        assert core.journal_sync == "each"
+        assert core.journal_sync_turns == 1
+        assert "已忽略" in capsys.readouterr().err
+
+    def test_default_each_ignores_turns(self, tmp_path, capsys):
+        image = _sample_image()
+        image["meta"]["journal_sync_turns"] = 0
+        core = load_image(Core(), _write(tmp_path, image, devices_code=DEVICE_CODE))
+        assert core.journal_sync_turns == 1
+        assert "已忽略" in capsys.readouterr().err
+
     @pytest.mark.parametrize("value", [0, -1, True, "5"])
     def test_invalid_sync_turns_is_rejected(self, tmp_path, value):
         image = _sample_image()

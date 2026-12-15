@@ -580,6 +580,25 @@ def message_to_api_dict(msg: Message) -> dict:
     return d
 
 
+def _copy_api_message(message: dict) -> dict:
+    """投影缓存的外层与嵌套工具调用都复制；调用方改写自己的副本不影响缓存。"""
+    copy = dict(message)
+    tool_calls = message.get("tool_calls")
+    if isinstance(tool_calls, list):
+        copied = []
+        for call in tool_calls:
+            if not isinstance(call, dict):
+                copied.append(call)
+                continue
+            call_copy = dict(call)
+            function = call.get("function")
+            if isinstance(function, dict):
+                call_copy["function"] = dict(function)
+            copied.append(call_copy)
+        copy["tool_calls"] = copied
+    return copy
+
+
 class Conversation:
     """
     对话历史封装
@@ -621,9 +640,7 @@ class Conversation:
         self.last_api_error = None
         self.api_error_streak = 0
         self.last_turn_events = []
-        self._api_cache = None
-        self._api_cache_len = None
-        self._api_cache_last_id = None
+        self._api_cache = None  # (消息数量, 末条消息 id, 投影列表)
         self.validate(require_last_assistant=False)
 
     @property
@@ -686,30 +703,25 @@ class Conversation:
         转换为 OpenAI API 格式的消息列表
         自动合并 system 消息并验证格式
 
-        历史只在追加消息时变化，所以这里缓存投影结果。返回外层字典的浅拷贝：
-        调用方可以改自己拿到的字典，但不会写回缓存。消息数量或最后一条消息
-        对象变化时重新构建；直接改写已有消息内容不走缓存失效，当前代码没有
-        这种用法。
+        历史只在追加消息时变化，所以这里缓存投影结果。返回副本（含嵌套的
+        tool_calls 与 function 字典）：调用方可以改自己拿到的副本，但不会写回
+        缓存。消息数量或最后一条消息对象变化时重新构建；直接改写已有消息内容
+        不走缓存失效，当前代码没有这种用法。
         """
         self.validate(require_last_assistant=False)
         last_id = id(self.messages[-1]) if self.messages else None
-        if (self._api_cache is not None
-                and self._api_cache_len == len(self.messages)
-                and self._api_cache_last_id == last_id):
-            return [dict(message) for message in self._api_cache]
+        cache = self._api_cache
+        if cache is not None and cache[0] == len(self.messages) and cache[1] == last_id:
+            return [_copy_api_message(message) for message in cache[2]]
         merged = self.merge_system_messages()
         result = [message_to_api_dict(msg) for msg in merged]
-        self._api_cache = result
-        self._api_cache_len = len(self.messages)
-        self._api_cache_last_id = last_id
-        return [dict(message) for message in result]
+        self._api_cache = (len(self.messages), last_id, result)
+        return [_copy_api_message(message) for message in result]
 
     def append_message(self, message: Message) -> None:
         """追加任意已构造的消息，并让 API 投影缓存失效。"""
         self.messages.append(message)
         self._api_cache = None
-        self._api_cache_len = None
-        self._api_cache_last_id = None
 
     def append_user_message(self, content: str) -> None:
         """添加用户消息"""

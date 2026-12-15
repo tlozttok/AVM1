@@ -14,7 +14,7 @@ python -m avm.image <image.json>
 
 | 键 | 必填 | 说明 |
 |---|---|---|
-| `meta` | 否 | 元信息：`version` 必须为 1；`instruction_budget` 可覆盖每轮指令预算（正整数，默认 50）；`snapshot_every` 为正整数时每 N 个已提交回合写一次定时快照（缺省不写）；`journal_sync` 取 `each`（缺省，每条日志立即 fsync）或 `batch`（每 `journal_sync_turns` 条同步一次，允许最多该数减一个回合的掉电丢失）；`journal_sync_turns` 为批同步间隔（正整数，`batch` 时缺省 10）；`guest_programs` 声明 guest 角色程序（见 init 与启动流程）；`api_error.max_retries` 覆盖 API 其它类失败的重试上限（非负整数，默认 5） |
+| `meta` | 否 | 元信息：`version` 必须为 1；`instruction_budget` 可覆盖每轮指令预算（正整数，默认 50）；`snapshot_every` 为正整数时每 N 个已提交回合写一次定时快照（缺省不写）；`journal_sync` 取 `each`（缺省，每条日志立即 fsync）或 `batch`（每 `journal_sync_turns` 条同步一次，允许最多该数减一个回合的掉电丢失）；`journal_sync_turns` 为批同步间隔（`batch` 时必须为正整数，缺省 10；其它模式忽略并提示）；`guest_programs` 声明 guest 角色程序（见 init 与启动流程）；`api_error.max_retries` 覆盖 API 其它类失败的重试上限（非负整数，默认 5） |
 | `mem` | 是 | 内存树（对象，顶层键 → 显式节点） |
 | `para_ref` | 否 | para 节点路径，默认 `$MEM.model_params` |
 | `devices` | 否 | 设备挂载列表 |

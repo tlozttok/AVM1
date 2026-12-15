@@ -75,7 +75,8 @@ class Journal:
     处理，禁止在它后面续写。
     """
 
-    def __init__(self, path: str, *, sync: str = "each", sync_turns: int = 1):
+    def __init__(self, path: str, *, sync: str = "each", sync_turns: int = 1,
+                 writable: bool = True):
         if not isinstance(path, str) or not path:
             raise ValueError("日志路径必须是非空字符串")
         if sync not in ("each", "batch"):
@@ -86,12 +87,23 @@ class Journal:
         self.path = path
         self.sync_mode = sync
         self.sync_turns = sync_turns
+        self._writable = bool(writable)
+        self._version = 0
         self._last_seq = 0
         self._durable_seq = 0
         self._pending_sync = 0
         self._offsets = array("Q")
         self._size = 0
         self._rescan()
+
+    @staticmethod
+    def _parse_record(line: bytes):
+        """解码一行 JSON 记录；解析失败或不是对象返回 None。"""
+        try:
+            record = json.loads(line.decode("utf-8"))
+        except ValueError:
+            return None
+        return record if isinstance(record, dict) else None
 
     def _read_records(self):
         """逐行返回 (记录, 是否有换行符, 字节偏移)。坏行产出一次 None 作为损坏标记。
@@ -110,9 +122,8 @@ class Journal:
                     break
                 if not line.strip():
                     continue
-                try:
-                    record = json.loads(line.decode("utf-8"))
-                except ValueError:
+                record = self._parse_record(line)
+                if record is None:
                     yield None, False, offset
                     return
                 yield record, line.endswith(b"\n"), offset
@@ -132,8 +143,23 @@ class Journal:
             self._offsets.append(offset)
             self._needs_newline = not terminated
         self._last_seq = last
-        self._durable_seq = last
+        self._durable_seq = 0
         self._pending_sync = 0
+        if last > 0:
+            if self._writable:
+                # 可写恢复先同步文件里可读的完整前缀，再把它确认为已同步；
+                # 失败时不推进确认位置，随后的续写与快照会遇到这个错误。
+                try:
+                    with open(self.path, "ab") as handle:
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except OSError:
+                    self._append_error = "同步已有日志前缀失败，请检查日志文件"
+                else:
+                    self._durable_seq = last
+            else:
+                # 只读打开不写文件；可读前缀只作为读取参照。
+                self._durable_seq = last
         try:
             self._size = os.path.getsize(self.path)
         except OSError:
@@ -179,12 +205,12 @@ class Journal:
 
     def sync(self) -> None:
         """把已写入但尚未 fsync 的记录落盘；批同步在快照和正常退出前调用。"""
-        if self._pending_sync <= 0:
-            return
         if self._append_error:
             raise JournalError(
                 f"日志 {self.path} 不能同步（seq={self._last_seq}）。{self._append_error}。"
             )
+        if self._pending_sync <= 0:
+            return
         try:
             with open(self.path, "ab") as f:
                 f.flush()
@@ -224,11 +250,10 @@ class Journal:
                     break
                 if not line.strip():
                     continue
-                try:
-                    record = json.loads(line.decode("utf-8"))
-                except ValueError:
+                record = self._parse_record(line)
+                if record is None:
                     return
-                seq = record.get("seq") if isinstance(record, dict) else None
+                seq = record.get("seq")
                 if type(seq) is not int:
                     return
                 if seq <= after_seq:
@@ -256,11 +281,8 @@ class Journal:
             return None
         if not line.strip():
             return None
-        try:
-            record = json.loads(line.decode("utf-8"))
-        except ValueError:
-            return None
-        return record if isinstance(record, dict) and record.get("seq") == seq else None
+        record = self._parse_record(line)
+        return record if record is not None and record.get("seq") == seq else None
 
     def generation(self) -> Optional[int]:
         """日志所属的代际 id（首条记录的 `generation` 字段）；空日志返回 None。"""
@@ -279,9 +301,14 @@ class Journal:
     def durable_seq(self) -> int:
         """本进程最后一次确认 fsync 的位置；批同步下可能小于 last_seq()。
 
-        重新打开时以文件里可读的完整前缀为起点，_rescan 会把该前缀视为已确认。
+        可写重新打开会先同步文件里可读的完整前缀再确认；同步失败保持 0。
+        只读打开不写文件，把可读前缀作为参照。
         """
         return self._durable_seq
+
+    def version(self) -> int:
+        """本对象看到的日志版本；truncate 改写既有前缀时递增，索引据此重建。"""
+        return self._version
 
     def truncate(self, seq: int) -> None:
         """物理丢弃 seq 之后的记录（只保留 seq <= seq）。v1 由宿主手动调用。"""
@@ -298,6 +325,7 @@ class Journal:
             os.fsync(f.fileno())
         os.replace(tmp, self.path)
         self._rescan()
+        self._version += 1
 
 
 # ----------------------------------------------------------------------
