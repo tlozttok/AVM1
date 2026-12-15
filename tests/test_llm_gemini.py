@@ -68,6 +68,15 @@ STREAM_CHUNKS = [
 
 
 class TestGeminiRequest:
+    def test_deliveries_follow_tool_result_as_separate_parts(self):
+        conv = _history()
+        conv.user_batch.add_user_content("a\n\nb")
+        conv.user_batch.add_user_content("c")
+        adapter = GeminiAdapter(client=_client([], []), api_key="k")
+        parts = adapter._build_request(conv, _para())["contents"][-1]["parts"]
+        assert "functionResponse" in parts[0]
+        assert parts[1:] == [{"text": "a\n\nb"}, {"text": "c"}]
+
     def test_request_rendering(self):
         captured = []
         adapter = GeminiAdapter(client=_client([], captured), api_key="k")

@@ -114,7 +114,7 @@ class TestSubCannotSendToParent:
               "args": {"cid": parent.cid, "content": "偷偷给主对话发消息"}}], sub)
         resp = sub.user_batch.tool_responses[-1]
         assert resp.content.startswith("Illegal:")
-        assert "只能用 create_sub 的返回通道" in resp.content
+        assert "直接返回结果" in resp.content and "create_sub" not in resp.content
         assert len(parent.user_batch.user_contents) == before
         Core._check_pairing(sub)  # 响应成对
 

@@ -114,6 +114,28 @@ class TestJournalFile:
 
 
 class TestReplay:
+    def test_repeated_delivery_preserves_order_and_message_boundaries(self, tmp_path):
+        image = write_image(tmp_path)
+        create = {"system_ref": "$MEM.programs.main", "para_ref": "$MEM.model_params"}
+        calls = [
+            {"call_id": "a", "cmd_type": "create_cmd", "args": create},
+            {"call_id": "b", "cmd_type": "create_cmd", "args": create},
+        ]
+        for i, (cid, text) in enumerate([(1, "a\n\nb"), (2, "other"), (1, "c")]):
+            calls.append({"call_id": f"s{i}", "cmd_type": "send_instruction",
+                          "args": {"cid": cid, "content": text}})
+        mine = _run(image, [("", calls), ("done", []), ("first", []), ("second", [])], turns=1)
+        assert mine.ready_ids() == [1, 2]
+        assert mine.get_conversation(1).user_batch.user_contents == ["a\n\nb", "c"]
+        restored, _ = _replay(image)
+        assert_same_state(mine, restored)
+        run_turns(mine, 3)
+        history = mine.get_conversation(1).messages
+        assert [m.content for m in history if m.role == "user"] == ["a\n\nb", "c"]
+        assert history[-1].content == "first"
+        restored, _ = _replay(image)
+        assert_same_state(mine, restored)
+
     def test_failed_make_followed_by_delete_replays(self, tmp_path):
         image = write_image(tmp_path)
         mine = _run(image, [

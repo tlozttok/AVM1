@@ -133,7 +133,7 @@ class AnthropicAdapter:
                 for part in message.parts:
                     if part.get("type") == "tool_call":
                         names_by_call[part.get("call_id")] = part.get("name")
-        for message in conversation.messages:
+        for message in conversation.messages_with_pending():
             if message.role == "system":
                 if pending_user is not None or messages:
                     messages.append({"role": "system",
@@ -162,17 +162,6 @@ class AnthropicAdapter:
             blocks = self._assistant_blocks(message, dropped)
             if blocks:
                 messages.append({"role": "assistant", "content": blocks})
-        for response in conversation.user_batch.tool_responses:
-            if pending_user is None:
-                pending_user = []
-            pending_user.append({"type": "tool_result",
-                                 "tool_use_id": response.tool_call_id,
-                                 "content": response.content})
-        user_content = conversation.user_batch.get_user_content()
-        if user_content:
-            if pending_user is None:
-                pending_user = []
-            pending_user.append({"type": "text", "text": user_content})
         if pending_user is not None:
             messages.append({"role": "user", "content": pending_user})
 

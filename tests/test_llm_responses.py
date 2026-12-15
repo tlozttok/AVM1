@@ -62,6 +62,16 @@ def _history():
 
 
 class TestResponsesRequest:
+    def test_each_delivery_is_a_user_item(self):
+        conv = _history()
+        conv.user_batch.add_user_content("a\n\nb")
+        conv.user_batch.add_user_content("c")
+        request = ResponsesAdapter()._build_request(conv, _para())
+        assert request["input"][-2:] == [
+            {"role": "user", "content": "a\n\nb"},
+            {"role": "user", "content": "c"},
+        ]
+
     def test_request_rendering(self):
         adapter = ResponsesAdapter()
         adapter._client = FakeClient([])

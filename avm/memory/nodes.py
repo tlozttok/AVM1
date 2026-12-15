@@ -140,7 +140,7 @@ def check_access(current, key: str, path: list, shown: Optional[str] = None):
         if key == "-1":
             raise IllegalOperationError(f"字典里不能用 -1（-1 只表示列表追加位置）：{partial}")
         if key not in current:
-            raise MemoryKeyNotFoundError(f"键 {key!r} 不存在：{partial}（可用 memory_make 创建）")
+            raise MemoryKeyNotFoundError(f"键 {key!r} 不存在：{partial}")
     elif isinstance(current, (list, MetaList)):
         try:
             idx = int(key)
@@ -163,7 +163,7 @@ def check_delete_target(ref: str, kind: str, display) -> None:
     if len(display) == 1:
         if display[0] == MEM_ROOT_NAME:
             raise IllegalOperationError("不能删除 $MEM 根节点")
-        raise IllegalOperationError(f"不能删除根：{ref}（根是内核声明，不是内存节点）")
+        raise IllegalOperationError(f"不能删除根：{ref}")
     # 请求段（根名之后）的负下标检查
     if any(seg == "-1" or (seg.startswith("-") and seg[1:].isdigit()) for seg in display[1:]):
         raise IllegalOperationError(f"负下标不支持：{ref}（-1 只表示追加位置）")

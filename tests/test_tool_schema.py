@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -71,6 +72,52 @@ class TestConfiguredDescriptions:
         tool = _by_name("memory_read")
         tool["function"]["description"] = "临时改动"
         assert _by_name("memory_read")["function"]["description"] == data["memory_read"]
+
+
+class TestDescriptionVisibility:
+    @staticmethod
+    def _user(*names):
+        return SimpleNamespace(caps=Capability(mode="user", roots={"work": ("private",)}, tools=names))
+
+    @pytest.mark.parametrize("use_defaults", [False, True])
+    def test_each_tool_can_stand_alone(self, monkeypatch, use_defaults):
+        if use_defaults:
+            monkeypatch.setattr(instr, "_TOOL_DESCRIPTIONS", {})
+        names = set(instr.instruction_registry())
+        for name in names:
+            tool, = build_tools(self._user(name))
+            text = json.dumps(tool, ensure_ascii=False)
+            assert tool["function"]["name"] == name
+            assert not any(other in text for other in names - {name}), name
+            for term in ("$MEM", "private", "AVMRepo", "宿主", "内核", "kernel", "调度", "中断"):
+                assert term not in text, (name, term)
+            if name != "listen_event":
+                for term in ("监听", "事件", "handler", "listener", "notify", "before", "after"):
+                    assert term not in text, (name, term)
+
+    def test_read_write_explains_outcome_without_other_tools(self):
+        conv = self._user("memory_read", "memory_write")
+        read, write = [tool["function"] for tool in build_tools(conv)]
+        assert "str" in read["description"]
+        assert ".-1" in write["description"]
+        assert "最终值" in write["description"]
+        assert "memory_make" not in json.dumps(build_tools(conv))
+
+    def test_listener_options_are_local_to_the_conversation(self):
+        host = _by_name("listen_event")
+        user = _by_name("listen_event", self._user("listen_event"))
+        text = json.dumps(user, ensure_ascii=False)
+        assert "inbox" in text and "self.lifecycle" in text
+        assert "target_full" not in text and "source_context" not in text
+        fields = user["function"]["parameters"]["properties"]
+        assert fields["tier"]["enum"] == ["normal"]
+        assert "仅可为 0" in fields["priority"]["description"]
+        assert "subtree" not in text
+        assert "notify" in text
+        kernel = SimpleNamespace(caps=Capability(tools=["listen_event"]))
+        assert _by_name("listen_event", kernel) == host == _by_name("listen_event")
+        assert "kernel" in host["function"]["parameters"]["properties"]["tier"]["enum"]
+        assert "subtree" in json.dumps(host)
 
 
 class TestLoadValidation:

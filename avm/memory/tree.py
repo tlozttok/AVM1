@@ -584,18 +584,12 @@ class Memory:
         for i, key in enumerate(path[:-1]):
             child, exists = nodes.child(node, key, display, i)
             if not exists:
-                raise MemoryKeyNotFoundError(
-                    f"路径不存在：{nodes.show_path(display)}"
-                    "——memory_write 不建节点，先用 memory_make 创建"
-                )
+                raise MemoryKeyNotFoundError(f"路径不存在：{nodes.show_path(display)}")
             node = child
 
         _, exists = nodes.child(node, path[-1], display, len(path) - 1)
         if not exists:
-            raise MemoryKeyNotFoundError(
-                f"键 {path[-1]!r} 不存在：{nodes.show_path(display)}"
-                "——memory_write 不建节点，先用 memory_make 创建"
-            )
+            raise MemoryKeyNotFoundError(f"键 {path[-1]!r} 不存在：{nodes.show_path(display)}")
         nodes.assign(node, path[-1], _wrap_value(value), display, len(path) - 1)
 
     def _expand_write_ref(self, ref: str, space: Optional[AddressSpace] = None):
@@ -611,8 +605,8 @@ class Memory:
         """删除一个内存节点，返回 (类型名, 地址)。
 
         可删：str 叶子、空容器、指向 `$MEM` 的链接节点（删链接本身）。
-        拒绝：根名本身、设备挂载点/指向设备的链接、设备空间路径、非空容器
-        （整棵子树删除保留给内核态对话，尚未实现）。中间段跟随链接，最终段不跟随。
+        拒绝：根名本身、设备挂载点/指向设备的链接、设备空间路径、非空容器。
+        中间段跟随链接，最终段不跟随。
         """
         parts = self._parse_ref(ref)
         kind, real, display = self._expand_ref_parts(parts, space)
@@ -635,7 +629,7 @@ class Memory:
         if split[0] == "device":
             if not split[2]:
                 raise IllegalOperationError(
-                    f"{ref} 是设备挂载点，不能删除（挂载点请用 unmount/mount）"
+                    f"{ref} 是设备挂载点，不能删除"
                 )
             raise IllegalOperationError(f"{ref} 落在设备上：不能在设备空间删除节点（设备内容由设备自己管理）")
         followed = self.follow_links(list(segments[:-1]))
@@ -674,21 +668,17 @@ class Memory:
         """判定节点可删并返回类型名；设备链接与非空容器在这里拒绝。"""
         if isinstance(node, LinkNode):
             if real_address in self._devices or not node.target.startswith("$MEM"):
-                raise IllegalOperationError(f"{ref} 是设备挂载点或指向设备的链接，不能删除（挂载点请用 unmount/mount）")
+                raise IllegalOperationError(f"{ref} 是设备挂载点或指向设备的链接，不能删除")
             return "link"
         if isinstance(node, (dict, MetaDict)):
             size = len(node.to_dict()) if isinstance(node, MetaDict) else len(node)
             if size > 0:
-                raise VMMemoryError(
-                    f"非空容器不能删除：{ref}（整棵子树删除保留给内核态对话，尚未实现）"
-                )
+                raise VMMemoryError(f"非空容器不能删除：{ref}")
             return "dict"
         if isinstance(node, (list, MetaList)):
             size = len(node.to_list()) if isinstance(node, MetaList) else len(node)
             if size > 0:
-                raise VMMemoryError(
-                    f"非空容器不能删除：{ref}（整棵子树删除保留给内核态对话，尚未实现）"
-                )
+                raise VMMemoryError(f"非空容器不能删除：{ref}")
             return "list"
         return "str"
 

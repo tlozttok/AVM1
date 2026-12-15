@@ -73,7 +73,7 @@ MUTABLE_PAYLOAD_KEYS = {
     "send_instruction": {"content"},
 }
 
-DEFAULT_REPLACE_RESPONSE = "事件被监听器拦截"
+DEFAULT_REPLACE_RESPONSE = "本次操作未执行"
 
 
 # ----------------------------------------------------------------------

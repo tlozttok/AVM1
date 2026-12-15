@@ -292,6 +292,16 @@ class TestBeforeWaterfall:
 # ------------------------------------------------------------------
 
 class TestNotify:
+    def test_notify_keeps_ready_recipient_in_place(self):
+        core, root, target = self._setup_with_target()
+        other = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
+        core.wake(target.cid)
+        core.wake(other.cid)
+        before = core.ready_ids()
+        core.events.deliver_notifies({"notify": [{"cid": target.cid, "content": "more"}]})
+        assert target.user_batch.user_contents == ["more"]
+        assert core.ready_ids() == before
+
     def _setup_with_target(self):
         core = Core()
         root = _new_root(core)
@@ -1321,7 +1331,7 @@ class TestEventContractFixes20261024:
         core.mem["h"] = _python_node("def handle(event):\n    return {'action': 'replace'}")
         core.events.register(0, "memory_read", "$MEM.box.x", "$MEM.h")
         MemoryReadInstruction("r", 0, {"ref": "$MEM.box.x"}).execute(core, root)
-        assert root.user_batch.tool_responses[-1].content == "Interrupted: 事件被监听器拦截"
+        assert root.user_batch.tool_responses[-1].content == "Interrupted: 本次操作未执行"
 
     def test_listen_argument_errors_are_illegal(self):
         core = Core()

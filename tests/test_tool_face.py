@@ -52,6 +52,38 @@ class TestSchemaFiltering:
 
 
 class TestDispatchAuthorization:
+    def test_missing_paths_do_not_advertise_unavailable_creation(self):
+        core, conv = _core()
+        core.mem["ws"] = MetaDict(data={})
+        conv.caps = Capability(mode="user", roots={"work": ("ws",)},
+                               tools=["memory_read", "memory_write"])
+        for ref in ("$work.missing", "$work.missing.child"):
+            for tool, extra in (("memory_read", {}), ("memory_write", {"content": "v"})):
+                text = _call(core, conv, tool, {"ref": ref, **extra})
+                assert text.startswith("Error:") and "missing" in text
+                assert "memory_make" not in text and "$MEM" not in text
+        assert "missing" not in core.mem["ws"]
+
+    def test_restricted_error_does_not_describe_listener(self, capsys):
+        core, conv = _core()
+        core.mem["x"] = "old"
+        core.mem["h"] = MetaDict(data={"content": "def handle(event):\n    return 1 / 0"},
+                                 ctrl={"type": "handler"})
+        core.events.register(0, "memory_write", "$MEM.x", "$MEM.h", phase="before")
+        conv.caps = Capability(tools=["memory_write"])
+        text = _call(core, conv, "memory_write", {"ref": "$MEM.x", "content": "new"})
+        assert text.startswith("Error:")
+        assert "监听" not in text and "ZeroDivisionError" not in text
+        assert "ZeroDivisionError" in capsys.readouterr().err
+        assert core.mem["x"] == "old"
+
+    def test_restricted_close_does_not_suggest_history_device(self):
+        core, conv = _core()
+        conv.caps = Capability(mode="user", roots={}, tools=["close_conversation"])
+        core.note_closed_uid(9, "u1-10")
+        text = _call(core, conv, "close_conversation", {"uid": "u1-10"})
+        assert "已结束" in text and "$MEM" not in text
+
     def test_calling_ungranted_tool_denied(self):
         core, conv = _core()
         core.mem["ws"] = MetaDict(data={})

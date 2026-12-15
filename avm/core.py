@@ -325,7 +325,6 @@ def _program_caps_spec(node) -> dict:
     if "workspace" in unknown:
         raise IllegalOperationError(
             "程序节点的 value.caps.workspace 已移除：工作目录不再由内核分配。"
-            "改用软件建目录（memory_make）后写 $MEM.conversations.<cid>.roots 动态加根"
         )
     if unknown:
         raise IllegalOperationError(
@@ -983,12 +982,9 @@ class Core:
         return list(self._dormant_cids)
 
     def wake(self, cid) -> None:
-        """唤醒：从休眠/就绪中摘掉后，排到就绪队列末尾（排队执行）。"""
-        if cid in self._dormant_cids:
-            self._dormant_cids.remove(cid)
-        if cid in self._ready_cids:
-            self._ready_cids.remove(cid)
-        self._ready_cids.append(cid)
+        """新就绪者排尾。已在等待执行的对话收到新消息时保留队位。"""
+        self.remove_dormant(cid)
+        self.add_ready(cid)
 
     def prioritize(self, cid) -> None:
         """插队：从休眠摘掉后放到就绪队列最前（亚对话结束唤醒父对话、中断抢占）。"""

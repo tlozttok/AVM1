@@ -111,18 +111,11 @@ class ResponsesAdapter:
         systems = []
         items = []
         dropped = []
-        for message in conversation.messages:
+        for message in conversation.messages_with_pending():
             if message.role == "system":
                 systems.append(message.content)
                 continue
             items.extend(self._items_for(message, dropped))
-        for response in conversation.user_batch.tool_responses:
-            items.append({"type": "function_call_output",
-                          "call_id": response.tool_call_id,
-                          "output": response.content})
-        user_content = conversation.user_batch.get_user_content()
-        if user_content:
-            items.append({"role": "user", "content": user_content})
         if not items and not systems:
             raise _api_error("Responses 适配器：对话没有可发送的输入")
 
