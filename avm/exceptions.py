@@ -55,6 +55,15 @@ class VMResourceError(VMError):
     pass
 
 
+class PLMProcessError(VMError):
+    """PLM 子进程失联、超时或返回致命错误。
+
+    本地执行器故障，与外部 API 失败分开：不做重试，由 Core 暂停该对话，
+    宿主决定恢复还是关闭。``VMError`` 的子类，消息文本保持 ``{类型}: {信息}``。
+    """
+    pass
+
+
 class ImageError(ValueError):
     """镜像格式错误：面向运行者，应修复镜像而不是吞掉。
 

@@ -28,12 +28,15 @@ HOST_ONLY_PLMS = frozenset({"plm.operator"})
 class PLMRegistry:
     """内建 PLM 名字到实现类的映射。
 
-    服务层持有一个实例；镜像装载、模型目录与执行器创建都经它查询，模块级
-    `PLM_REGISTRY` 只作为默认映射保留。
+    服务层持有一个实例；镜像装载、模型目录与执行器创建都经它查询。
+
+    不传 `mapping` 时直接持有模块级 `PLM_REGISTRY`（不复制），这样旧入口
+    `create_plm` 与默认服务看到同一份表，运行期改表仍然生效；显式传入映射时
+    复制一份，自建实例与全局隔离。要一个空的隔离实例传 `mapping={}`。
     """
 
     def __init__(self, mapping=None, host_only=None):
-        self._mapping = dict(PLM_REGISTRY if mapping is None else mapping)
+        self._mapping = PLM_REGISTRY if mapping is None else dict(mapping)
         self._host_only = frozenset(HOST_ONLY_PLMS if host_only is None else host_only)
 
     def get(self, model):

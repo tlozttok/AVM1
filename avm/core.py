@@ -14,7 +14,10 @@ from .capabilities import (
     CONTROL_DEVICE_ROOTS, MEM_ROOT_NAME, MODE_KERNEL, MODE_USER, Capability, caps_to_dict,
     check_root_name, default_kernel_caps, path_is_prefix, targets_prefix_free,
 )
-from .exceptions import IllegalOperationError, VMMemoryError, APIError, RunnerStop, KernelPanic
+from .exceptions import (
+    IllegalOperationError, VMMemoryError, APIError, PLMProcessError,
+    RunnerStop, KernelPanic,
+)
 from .execution.api_errors import (
     CONTEXT_LIMIT,
     INSUFFICIENT_BALANCE,
@@ -1284,12 +1287,34 @@ class Core:
         self._warmup_needed.add(cid)
 
     def drop_executor(self, cid) -> None:
-        """丢掉该对话的执行器（对话关闭/删除时释放 PLM 状态）。"""
-        self._executors.pop(cid, None)
+        """丢掉该对话的执行器并关闭它（对话关闭/删除时释放 PLM 状态）。
+
+        进程型执行器在这里回收 worker；关闭失败不能阻断关闭流程，只写 stderr。
+        """
+        executor = self._executors.pop(cid, None)
+        self._warmup_needed.discard(cid)
+        if executor is None:
+            return
+        close = getattr(executor, "close", None)
+        if not callable(close):
+            return
+        try:
+            close()
+        except Exception as exc:
+            print(f"[AVM] 关闭执行器失败 cid={cid}: {exc}", file=sys.stderr)
 
     def clear_executors(self) -> None:
-        """清空全部执行器（快照重建时）。"""
-        self._executors = {}
+        """清空全部执行器（快照重建时）；进程型实现一并回收。"""
+        executors, self._executors = self._executors, {}
+        self._warmup_needed = set()
+        for cid, executor in executors.items():
+            close = getattr(executor, "close", None)
+            if not callable(close):
+                continue
+            try:
+                close()
+            except Exception as exc:
+                print(f"[AVM] 关闭执行器失败 cid={cid}: {exc}", file=sys.stderr)
 
     def note_turn_event(self, summary: dict) -> None:
         """记一条本回合的事件摘要（监测帧用）。事件系统每派发完一条就调一次。"""
@@ -1595,7 +1620,7 @@ class Core:
         if cid in self._dormant_cids:
             self._dormant_cids.remove(cid)
         self.events.cancel_all_for_owner(cid)
-        self._executors.pop(cid, None)  # 释放 PLM 状态（命名空间等）
+        self.drop_executor(cid)  # 释放 PLM 状态（命名空间等）
         # 关闭即释放 cid：个体离开运行期表，历史身份留在 uid；cid 可被新对话复用。
         self._conv_by_cid.pop(cid, None)
         self._live_by_uid.pop(uid, None)
@@ -1623,7 +1648,7 @@ class Core:
                 queue.remove(cid)
         self._finished.discard(cid)
         self.events.cancel_all_for_owner(cid)
-        self._executors.pop(cid, None)
+        self.drop_executor(cid)
         self._journal_batch.pop(cid, None)
 
     def _answer_parent_on_sub_close(self, sub: Conversation,
@@ -1754,6 +1779,20 @@ class Core:
                     )
                     return
                 continue
+            except PLMProcessError as e:
+                # 本地执行器故障：不重试，暂停该对话。批次与历史都没有提交；
+                # 恢复时重建 worker 并重放 setup，只执行暂停后新到的输入。
+                # 崩溃前已经执行的工具效果无法回滚——重复风险与回合内异常相同，
+                # 属于执行协议的范围。
+                self.monitor.record(self, error=e, last_call=self._last_call_for(executor))
+                self.drop_executor(conv.cid)
+                self.mark_warmup_needed(conv.cid)
+                self._pause_for_api_error(
+                    "executor_failed",
+                    f"执行器失败：{e}",
+                    cid=conv.cid,
+                )
+                return
             except Exception as e:
                 self.monitor.record(self, error=e, last_call=self._last_call_for(executor))
                 raise

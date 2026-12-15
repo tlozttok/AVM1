@@ -80,14 +80,59 @@ def test_R4_l0_modules_do_not_import_openai():
 # ----------------------------------------------------------------------
 
 PLM = AVM / "plm"
+KERNEL_MODULES = ("avm.core", "avm.instructions", "avm.persistence", "avm.execution")
+HOST_MODULES = ("avm.modules", "avm.sandbox")
+
+
+def _package_of(path: Path) -> str:
+    return ".".join(path.parent.relative_to(AVM.parent).parts)
+
+
+def _resolved_modules(source: str, package: str) -> set:
+    """完整点分模块路径。
+
+    `_imports` 只保留路径末段，`from ..execution.plm import` 会退化成 `plm`，
+    看不出包边界。R5 用这里的结果做前缀匹配。
+    """
+    tree = ast.parse(source)
+    result = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            base = resolve_name("." * node.level + (node.module or ""), package)
+            result.add(base)
+            result.update(f"{base}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            result.update(alias.name for alias in node.names)
+    return result
+
+
+def _modules_under(names, prefixes) -> list:
+    hits = []
+    for name in names:
+        for prefix in prefixes:
+            if name == prefix or name.startswith(prefix + "."):
+                hits.append(name)
+                break
+    return sorted(hits)
 
 
 def test_R5_plm_package_does_not_import_kernel():
     """实现层不得反向依赖内核；宿主环境只由 env.py 取得。"""
     for path in PLM.rglob("*.py"):
-        relative, _ = _imports(path)
-        forbidden = {"core", "instructions", "persistence", "execution"} & relative
-        assert not forbidden, f"{path} 不得 import 内核模块：{sorted(forbidden)}"
+        modules = _resolved_modules(path.read_text(encoding="utf-8"), _package_of(path))
+        forbidden = _modules_under(modules, KERNEL_MODULES)
+        assert not forbidden, f"{path} 不得 import 内核模块：{forbidden}"
         if path.name != "env.py":
-            leaked = {"modules", "sandbox"} & relative
-            assert not leaked, f"{path} 只能经 env.py 访问宿主环境：{sorted(leaked)}"
+            leaked = _modules_under(modules, HOST_MODULES)
+            assert not leaked, f"{path} 只能经 env.py 访问宿主环境：{leaked}"
+
+
+def test_R5_detects_multi_segment_imports():
+    """审查反馈第 6 项的两种写法必须被判为越界。"""
+    samples = [
+        ("from ..execution.plm import PLMService", "avm.plm"),
+        ("import avm.persistence.journal", "avm.plm"),
+    ]
+    for source, package in samples:
+        modules = _resolved_modules(source, package)
+        assert _modules_under(modules, KERNEL_MODULES), (source, modules)

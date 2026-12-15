@@ -351,6 +351,8 @@ Python 对话的 `model` 必须是注册表（`PLM_REGISTRY`）中的名字，�
 
 实现位于 `avm/plm/`：接口、内建实现、宿主环境与注册表分开。内核只经 `avm/execution/plm.py` 的 `PLMService` 查询可用名、创建执行器与生成目录项；`avm/execution/python_server.py` 保留为重导出的兼容路径，新代码直接从 `avm.plm` 导入。
 
+**进程执行（可选）**：`PLMService(external_models={...})` 可以让指定的内建 PLM 在子进程（`python -m avm.plm.worker`，JSON lines）里运行。默认不启用，镜像格式不变；镜像声明的 PLM 与 `plm.operator` 不能外置。子进程超时（默认 60 秒）、退出或协议损坏时，Core 暂停该对话（`pause_category="executor_failed"`），回收 worker，保留未提交的输入批次；恢复后重建执行器、重放 setup，只执行新到的输入。崩溃前已经发生的工具效果不会回滚。
+
 **恢复约定**：PLM 的命名空间不序列化。重启快照恢复后执行器重建，Core 会重放 system 消息（setup 代码）让程序重新进入可用状态，并把已有历史标记为已处理——历史里的 user/tool 消息不会被重新执行（副作用不能重复发生）。因此 **Python 程序的跨轮状态必须落在 `$MEM`**，不能只存在 PLM 命名空间的变量里；镜像里以命名空间存状态的程序在恢复后会丢状态。生成器挂起状态同样不序列化：崩溃或快照恢复发生在一次工具调用中途时，当前程序丢失。
 
 ### plm.function

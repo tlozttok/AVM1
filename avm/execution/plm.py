@@ -10,6 +10,7 @@ from typing import Optional
 from .executor import assemble_messages, commit_round, parse_json_args
 from ..instructions import build_imports, build_tools
 from ..plm import PLMRegistry, default_registry
+from ..plm.process import PLMProcess
 from ..types import Conversation, MetaDict
 
 _PLM_PARAMS_NOTE = "只有 model 有效；tools 由内核注入；LLM 参数无效"
@@ -57,6 +58,12 @@ class PLMExecutor:
         commit_round(conversation, result, tool_calls=tc_list)
         return result, return_calls, conversation
 
+    def close(self) -> None:
+        """释放执行器；进程型实现会回收 worker。幂等。"""
+        close = getattr(self.plm, "close", None)
+        if callable(close):
+            close()
+
     def warm_restore(self, messages: list, params: Optional[dict] = None) -> None:
         """恢复出来的 Python 对话：重放 system 消息并把历史标记为已处理。
 
@@ -87,8 +94,11 @@ class PLMService:
     不再直接读模块全局字典。
     """
 
-    def __init__(self, registry: Optional[PLMRegistry] = None):
+    def __init__(self, registry: Optional[PLMRegistry] = None,
+                 external_models=frozenset(), process_timeout: float = 60.0):
         self.registry = registry if registry is not None else default_registry()
+        self.external_models = frozenset(external_models)
+        self.process_timeout = float(process_timeout)
 
     def available(self, extra: Optional[dict] = None) -> list:
         """可用 PLM 名（内建注册表在前，镜像声明的按字典序附后）。"""
@@ -102,6 +112,16 @@ class PLMService:
         return self.registry.has_builtin(model)
 
     def create_executor(self, model: str, extra: Optional[dict] = None, **kwargs) -> PLMExecutor:
+        if model in self.external_models:
+            if self.registry.is_host_only(model):
+                raise ValueError(f"PLM {model!r} 是宿主独占实现，不能在子进程中运行")
+            if not self.registry.has_builtin(model):
+                raise ValueError(f"PLM {model!r} 不是内建实现，暂不支持子进程执行")
+            if kwargs:
+                raise ValueError(
+                    f"PLM {model!r} 的子进程模式不接受构造参数：{sorted(kwargs)}"
+                )
+            return PLMExecutor(PLMProcess(model, timeout=self.process_timeout))
         return PLMExecutor(self.registry.create(model, extra=extra, **kwargs))
 
     def catalog_entries(self, extra: Optional[dict] = None) -> list:
