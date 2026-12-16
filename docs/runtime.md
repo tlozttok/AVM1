@@ -131,10 +131,11 @@ Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不�
 
 - `to_llm_string()`：LLM 读取该设备时看到的表示；
 - `resolve_path(path)`：子路径访问（可选，默认抛错）；
-- `resolve_path_with_context(path, context)`：带调用者身份的读取入口（可选）；基类默认委托 `resolve_path`，空路径返回设备自身，因此不覆盖此入口的设备保持旧行为。`context` 是 `DeviceContext(caller_cid=...)`；
-- `set_value(value)`：写入（可选）。写入口目前不接收调用者上下文。
+- `resolve_path_with_context(path, context)`：带调用者身份的读取入口（可选）；基类默认委托 `resolve_path`，空路径返回设备自身，因此不覆盖此入口的设备保持旧行为。`context` 是 `DeviceContext(caller_cid=..., for_llm=...)`；`for_llm` 表示这次读取面向对话工具投影；
+- `set_value(value)`：旧的整设备写入入口（可选）；
+- `write_path(path, value, context)`：带完整剩余路径的写入入口（可选）。Memory 只在子类覆盖它时调用：路径相对设备根，空列表表示写设备根；一次调用接收完整路径，覆盖后不再走 `set_value` / `__getitem__` / `__setitem__`，入口抛错也不会回退旧入口。没有覆盖的设备继续走旧写入协议。写入的 `context` 总是 `DeviceContext`，宿主直接写时 `caller_cid=None`。
 
-读设备本身（`$MEM.<dev>`）得到的是设备自述（`to_llm_string()`）；镜像自带的设备对缺少必需参数的动作返回该动作的用法说明。带调用者上下文的读取可以按调用者回答，`$MEM.whoami` 是第一个使用该入口的设备；没有上下文的读取仍按旧入口处理。约定见[系统镜像规范](system-image.md)的 devices 一节。
+读设备本身（`$MEM.<dev>`）得到的是设备自述（`to_llm_string()`）；镜像自带的设备对缺少必需参数的动作返回该动作的用法说明。带调用者上下文的读取可以按调用者回答，`$MEM.whoami` 是第一个使用该入口的设备；没有上下文的读取仍按旧入口处理。工具读取的设备字段如果需要字符串投影，可按 `for_llm` 自行编码，宿主直接读取仍可保留原类型。约定见[系统镜像规范](system-image.md)的 devices 一节。
 
 **设备按名称读写**：设备的子路径用命名子键（如 `next`、`out`、`append`、`latest`），由设备类自己定义；数字下标只用于列表式设备的内容读取（非负）。设备没有"`-1` 是最后一条/追加位置"的语义——`-1` 只属于内存列表的追加位置；设备写入只走命名接口（例如输出写 `$MEM.outputs.out`、读下一行输入用 `$MEM.inputs.next`）。
 
@@ -614,7 +615,7 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 | `...<cid>.batch` | JSON 对象 `{user_contents, tool_responses}`：未消费批次全文（投递内容 + 工具响应），不截断 |
 | `...<cid>.last_turn.events` | JSON 数组：最近一次已提交回合的事件摘要（`event_id` / `event_type` / `phase` / `target` / `source` / `action`，可选 `error` / `handler_errors`）；保留最近 50 条、字段截到 200 字符，运行期缓存，不进快照/日志 |
 
-**`$MEM.scheduler`**（只读）：`active` / `ready` / `dormant` / `budget` / `shutdown_budget`。`ready` 与 `dormant` 是集合（JSON 数组按 cid 排序），顺序不代表执行顺序；不提供"下一个"提示。
+**`$MEM.scheduler`**（只读）：`active` / `ready` / `dormant` / `budget` / `shutdown_budget`。通过 `memory_read` 读取字段时是 JSON 文本：`active` 是 cid 或 `null`，`ready` 与 `dormant` 是 JSON 数组（按 cid 排序的集合，顺序不代表执行顺序），`budget` 是 `"已用/上限"`，`shutdown_budget` 是数字文本；宿主直接读取保留原类型。不提供"下一个"提示。
 
 **`$MEM.history`**（根目录只读设备，日志为权威存储）
 

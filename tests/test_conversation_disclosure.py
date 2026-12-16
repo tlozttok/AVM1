@@ -100,3 +100,20 @@ class TestSchedulerSetSemantics:
         core, root = _core()
         core.restore_schedule(core.active_conversation_id(), core.ready_ids(), [3, 1])
         assert core.unwrap("$MEM.scheduler.dormant", for_llm=False) == [1, 3]
+
+    def test_fields_are_tool_readable_as_json_text(self):
+        from avm.instructions import MemoryReadInstruction
+
+        core, root = _core()
+        core.restore_schedule(core.active_conversation_id(), [2, 0], [3, 1])
+
+        def read(ref):
+            root.user_batch.tool_responses.clear()
+            MemoryReadInstruction("r", root.cid, {"ref": ref}).execute(core, root)
+            return root.user_batch.tool_responses[-1].content
+
+        assert json.loads(read("$MEM.scheduler.active")) == core.active_conversation_id()
+        assert json.loads(read("$MEM.scheduler.ready")) == [0, 2]
+        assert json.loads(read("$MEM.scheduler.dormant")) == [1, 3]
+        # 宿主直接读取仍保留设备返回的原类型。
+        assert core.unwrap("$MEM.scheduler.ready", for_llm=False) == [0, 2]

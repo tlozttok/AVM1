@@ -52,9 +52,10 @@ def input_queue_tools(feed, pending, feed_description: str) -> List[dict]:
 
 @dataclass(frozen=True)
 class DeviceContext:
-    """一次设备读取的调用者上下文。"""
+    """一次设备读取的调用者上下文；`for_llm` 标记面向对话工具的输出。"""
 
     caller_cid: Optional[int] = None
+    for_llm: bool = False
 
 
 class MemoryDevice:
@@ -112,6 +113,16 @@ class MemoryDevice:
         if not path:
             return self
         return self.resolve_path(path)
+
+    def write_path(self, path: list, value: Any, context: DeviceContext) -> None:
+        """带完整剩余路径的写入入口（可选，空路径表示写设备根）。
+
+        基类不实现；Memory 只在子类覆盖此方法时调用它，覆盖后一次调用接收
+        相对设备根的完整路径，不再经过 set_value / __getitem__ / __setitem__。
+        覆盖的实现不应在抛错后请求回退旧入口，Memory 也不会在异常后再写一次。
+        未覆盖的设备保持旧的写入协议。
+        """
+        raise NotImplementedError
 
 
 class LinkDevice(MemoryDevice):

@@ -316,7 +316,7 @@ class SchedulerDevice(MemoryDevice):
             f"(shutdown_cid={self._core.shutdown_cid})"
         )
 
-    def resolve_path(self, path):
+    def _field_value(self, path):
         if len(path) != 1 or path[0] not in ("active", "ready", "dormant", "budget", "shutdown_budget"):
             raise VMMemoryError("$MEM.scheduler 支持 active/ready/dormant/budget/shutdown_budget")
         return {
@@ -326,6 +326,15 @@ class SchedulerDevice(MemoryDevice):
             "budget": f"{self._core.activation_instructions}/{self._core.instruction_budget}",
             "shutdown_budget": self._core.shutdown_budget,
         }[path[0]]
+
+    def resolve_path(self, path):
+        return self._field_value(path)
+
+    def resolve_path_with_context(self, path, context):
+        value = self._field_value(path)
+        if context.for_llm and not isinstance(value, str):
+            return json.dumps(value, ensure_ascii=False)
+        return value
 
 
 class MemorySummaryDevice(MemoryDevice):

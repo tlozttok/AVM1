@@ -109,7 +109,9 @@ python -m avm.image <image.json>
 
 - `to_llm_string() -> str`：LLM 读取该设备时看到的表示（必实现）。
 - `resolve_path(path: list)`：子路径访问（可选覆盖，默认抛错）。
-- `set_value(value)`：写入（可选）。
+- `resolve_path_with_context(path, context)`：带读取上下文的入口（可选）；基类委托旧的 `resolve_path`（空路径返回设备自身）。`context` 提供调用者 cid 和 `for_llm`（是否面向对话工具投影）；不覆盖的设备保持旧行为。
+- `set_value(value)`：旧的整设备写入入口（可选）。
+- `write_path(path, value, context)`：带完整剩余路径的写入入口（可选）；Memory 只在子类覆盖它时调用，路径相对设备根、空列表写设备根，覆盖后不再经过 `set_value` / `__getitem__` / `__setitem__`，入口抛错也不回退旧入口。写入上下文始终是 `DeviceContext`，宿主直写时 `caller_cid=None`。
 - `authorize_listener(event_type, remainder, owner_cid) -> bool`：是否允许监听该设备内路径（保留兼容的 `LinkDevice` 会委托给真实目标）。该钩子在宿主侧注册/更新路径上调用；`listen_event` 的新式条件路径不做目标授权（见 [docs/capabilities.md](capabilities.md) 的讨论区）。
 - `after_event(event_type, remainder, result) -> Optional[dict]`：操作成功后返回纯 payload 事实事件。
 - **子路径按名称访问**：设备自己定义命名子键（如 `next`、`out`、`append`、`latest`）；数字下标只用于列表式设备的内容读取（非负）。设备没有"`-1` 是最后一条/追加位置"的语义（`-1` 只属于内存列表的追加位置），设备写入只走命名接口。

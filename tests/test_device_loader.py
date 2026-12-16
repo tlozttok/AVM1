@@ -195,6 +195,7 @@ class TestRequestProtocol:
         response = submit_request(core, channel, panel, "extra", device_file)
         assert response == "Success set: $MEM.device_loader.request.extra"
         assert "extra" not in core.mem.mounted_devices()
+        assert device(core)._records["extra"]["requested_by"] == panel.cid
         root = core.unwrap("$MEM.device_loader", for_llm=True)
         assert "待批准 1 台：extra" in root
         detail = core.unwrap(request_ref("extra"), for_llm=True)

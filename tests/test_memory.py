@@ -2,6 +2,7 @@
 
 import pytest
 from avm.memory.tree import Memory, _wrap_value
+from avm.capabilities import AddressSpace
 from avm.memory_device import StringDevice, InputsListDevice, OutputsListDevice, MemoryDevice
 from avm.types import MetaDict, MetaList, LinkNode
 from avm.exceptions import (VMMemoryError, IllegalOperationError, MemoryKeyNotFoundError,
@@ -267,6 +268,44 @@ class TestMemorySet:
         mem.mount("dev", dev)
         mem.set_by_path(["dev"], "new")
         assert dev.get_value() == "new"
+
+    def test_write_path_hook_gets_full_path_and_caller(self):
+        class HookDevice(MemoryDevice):
+            def __init__(self):
+                self.calls = []
+                self.legacy = []
+
+            def pretend_as_type(self):
+                return "str"
+
+            def to_llm_string(self):
+                return "hook"
+
+            def write_path(self, path, value, context):
+                self.calls.append((list(path), value, context))
+                if path and path[-1] == "fail":
+                    raise VMMemoryError("hook failed")
+
+            def __setitem__(self, key, value):
+                self.legacy.append((key, value))
+
+        mem = Memory()
+        dev = HookDevice()
+        mem.mount("dev", dev)
+        space = AddressSpace({"dev": ("dev",)}, caller_cid=7)
+
+        mem.set("$dev", "root", space=space)
+        assert dev.calls[-1][0] == []
+        assert dev.calls[-1][2].caller_cid == 7
+        mem.set("$dev.a.b", "value", space=space)
+        assert dev.calls[-1][0] == ["a", "b"]
+        assert dev.calls[-1][2].caller_cid == 7
+        mem.set("$MEM.dev.host", "value")
+        assert dev.calls[-1][0] == ["host"]
+        assert dev.calls[-1][2].caller_cid is None
+        with pytest.raises(VMMemoryError, match="hook failed"):
+            mem.set("$dev.fail", "value", space=space)
+        assert dev.legacy == []
 
     def test_set_device_nested_through_data(self):
         mem = Memory()

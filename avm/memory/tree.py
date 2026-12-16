@@ -47,6 +47,27 @@ def _device_put(node: Any, key: Any, value: Any) -> None:
         )
 
 
+def _write_device_directly(device: Any, path: list, value: Any,
+                           context: DeviceContext) -> bool:
+    """设备覆盖 write_path 时一次交出完整剩余路径；返回是否走了该入口。
+
+    覆盖后不再走旧的 set_value / __getitem__ / __setitem__，入口内部报错也
+    不回退旧路径——否则一次失败的写可能被第二个入口执行。
+    """
+    writer = getattr(type(device), "write_path", None)
+    if writer is None or writer is MemoryDevice.write_path:
+        return False
+    try:
+        writer(device, list(path), value, context)
+    except VMMemoryError:
+        raise
+    except (TypeError, KeyError, IndexError, AttributeError) as e:
+        raise VMMemoryError(
+            f"设备 {type(device).__name__} 的 write_path 失败：{type(e).__name__}: {e}"
+        ) from e
+    return True
+
+
 def _wrap_value(value: Any, depth: int = 0) -> Any:
     """将普通 dict/list 递归包装为 MetaDict/MetaList。已包装的也递归检查内部数据。
 
@@ -235,7 +256,7 @@ class Memory:
         kind, real, display = self._expand_ref_parts(list(path), space)
         # 设备读上下文只来自调用者的空间；宿主/无调用者的解析保持旧的路径语义。
         context = (
-            DeviceContext(caller_cid=space.caller_cid)
+            DeviceContext(caller_cid=space.caller_cid, for_llm=for_llm)
             if space is not None and space.caller_cid is not None
             else None
         )
@@ -498,16 +519,20 @@ class Memory:
             return value
 
     def set_by_path(self, path: list, value: Any,
-                    display: Optional[list] = None) -> Optional[str]:
+                    display: Optional[list] = None,
+                    context: Optional[DeviceContext] = None) -> Optional[str]:
         """
         根据路径设置值
         :param path: 真实路径列表（`MEM` 之后），如 ['key', 'subkey']
         :param display: 报错与追加地址用的请求段序列（含根名）；缺省按 `$MEM` 拼。
+        :param context: 设备写入的调用者上下文；None = 无对话调用者的宿主直写。
         特殊规则：如果 path 终点的现有值是 MetaList/MetaDict，
         则写入被解释为修改其元数据，而不是替换整个对象。
         """
         if display is None:
             display = [MEM_ROOT_NAME] + list(path)
+        if context is None:
+            context = DeviceContext()
         if not path:
             self._set_root(value)
             return None
@@ -515,20 +540,20 @@ class Memory:
         # 列表追加：-1 只表示"末尾的下一个位置"，不是下标。
         # 追加是显式位置语法，不是隐式建路径：父容器必须已存在。
         if path[-1] == "-1" and not self.is_device_path(path[:-1]):
-            return self._append_at_end(path, value, display)
+            return self._append_at_end(path, value, display, context)
 
         # 链接透明：先沿树展开链接（含成环检测），得到真实落点
         followed = self._walk_links(path)
         if followed[0] == "device":
             _, device, _address, remainder = followed
-            self._write_followed_device(device, remainder, value)
+            self._write_followed_device(device, remainder, value, context)
             return None
         path = followed[1]
 
         if self.is_device_path(path):
-            self._write_mounted_device(path, value)
+            self._write_mounted_device(path, value, context)
             return None
-        if self._write_into_device_prefix(path, value):
+        if self._write_into_device_prefix(path, value, context):
             return None
         self._write_existing_path(path, value, display)
         return None
@@ -540,11 +565,13 @@ class Memory:
             return
         self._data = _wrap_value(value)
 
-    def _append_at_end(self, path: list, value: Any, display: list) -> Optional[str]:
+    def _append_at_end(self, path: list, value: Any, display: list,
+                       context: DeviceContext) -> Optional[str]:
         """`-1` 追加到列表末尾，返回新元素地址；父容器不是列表时按类型拒绝。"""
         parent = self.resolve_path(["MEM"] + list(path[:-1]), for_llm=False)
         if isinstance(parent, MemoryDevice):
-            _device_put(parent, "-1", value)  # 设备层本轮保持旧语义
+            if not _write_device_directly(parent, ["-1"], value, context):
+                _device_put(parent, "-1", value)  # 未覆盖 write_path 的设备沿用旧语义
             return None
         if isinstance(parent, (list, MetaList)):
             nodes.check_append_same_type(parent, "str")
@@ -556,8 +583,11 @@ class Memory:
             raise VMMemoryError("字符串没有子节点：不能用 -1 追加")
         raise VMMemoryError(f"不支持在类型 {type(parent).__name__} 下追加")
 
-    def _write_followed_device(self, device: Any, remainder: list, value: Any) -> None:
-        """链接展开后落在设备上：没有剩余段就写设备本体，否则逐段下钻到父节点再写。"""
+    def _write_followed_device(self, device: Any, remainder: list, value: Any,
+                               context: DeviceContext) -> None:
+        """链接展开后落在设备上：无剩余段写设备本体，否则交给设备写入口或逐段下钻。"""
+        if _write_device_directly(device, remainder, value, context):
+            return
         if not remainder:
             if hasattr(device, 'set_value'):
                 device.set_value(value)
@@ -568,15 +598,19 @@ class Memory:
             current = _device_child(current, key)
         _device_put(current, remainder[-1], value)
 
-    def _write_mounted_device(self, path: list, value: Any) -> None:
-        """整条路径就是一个挂载点：直接写设备本体。"""
+    def _write_mounted_device(self, path: list, value: Any,
+                              context: DeviceContext) -> None:
+        """整条路径就是一个挂载点：先问带完整路径的写入口，再走旧 set_value。"""
         device = self.get_device(path)
+        if _write_device_directly(device, [], value, context):
+            return
         if getattr(device, "is_link", False) or hasattr(device, 'set_value'):
             device.set_value(value)
             return
         raise VMMemoryError(f"设备 {type(device).__name__} 不支持直接写入")
 
-    def _write_into_device_prefix(self, path: list, value: Any) -> bool:
+    def _write_into_device_prefix(self, path: list, value: Any,
+                                  context: DeviceContext) -> bool:
         """路径的某个前缀命中设备（如 outputs.out 里 outputs 是设备）。命中并写完返回 True。"""
         for i in range(len(path) - 1, 0, -1):
             prefix = path[:i]
@@ -586,7 +620,9 @@ class Memory:
             if getattr(device, "is_link", False):
                 # 链接子路径写：委托到真实目标路径（含环检测）
                 real_segments = device._real_mem_segments(path[i:])
-                self.set_by_path(real_segments, value)
+                self.set_by_path(real_segments, value, context=context)
+                return True
+            if _write_device_directly(device, path[i:], value, context):
                 return True
             current = device
             for key in path[i:-1]:
@@ -717,7 +753,10 @@ class Memory:
         :return: 追加到列表时的地址（请求别名形态，如 '$data.list.3'）；普通写入返回 None
         """
         real, display = self._expand_write_ref(ref, space)
-        return self.set_by_path(real, value, display=display)
+        context = DeviceContext(
+            caller_cid=space.caller_cid if space is not None else None
+        )
+        return self.set_by_path(real, value, display=display, context=context)
 
     # ------------------------------------------------------------------
     # 调试原语：屏蔽与还原（宿主侧，不经指令、不产生事件）

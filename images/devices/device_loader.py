@@ -135,6 +135,31 @@ class DeviceLoader(MemoryDevice):
             "$MEM.device_loader.request.<名字>，批准后写 "
             "$MEM.device_loader.resume.<名字>")
 
+    def write_path(self, path, value, context) -> None:
+        """完整剩余路径入口：申请带上调用者 cid，挂载沿用旧语义。"""
+        if not path:
+            self.set_value(value)
+            return
+        head = path[0]
+        if head == "request" and len(path) == 2:
+            self._submit(path[1], value, requested_by=context.caller_cid)
+            return
+        if head == "resume" and len(path) == 2:
+            self._resume(path[1])
+            return
+        if head in ("request", "resume") and len(path) > 2:
+            raise VMMemoryError(
+                f"{head} 子地址只写；读申请进度用 memory_read "
+                "$MEM.device_loader.request.<名字>")
+        if head not in ("request", "resume") and len(path) > 1:
+            raise VMMemoryError(
+                f"device_loader 不支持子地址 {head!r}："
+                "可用 request.<名字> / resume.<名字>")
+        raise IllegalOperationError(
+            f"device_loader 的 {path[-1]!r} 需要一个设备名：提交申请写 "
+            "$MEM.device_loader.request.<名字>，完成挂载写 "
+            "$MEM.device_loader.resume.<名字>")
+
     def __getitem__(self, key):
         if key == "request":
             return _RequestProxy(self)
@@ -335,7 +360,7 @@ class DeviceLoader(MemoryDevice):
             return
         raise IllegalOperationError(f"挂载名 {name!r} 已被内存节点占用")
 
-    def _submit(self, name, value) -> None:
+    def _submit(self, name, value, requested_by=None) -> None:
         core = self._core
         if core is None:
             raise VMMemoryError("设备装载入口未接入 Core")
@@ -373,7 +398,6 @@ class DeviceLoader(MemoryDevice):
                     raise IllegalOperationError(
                         f"设备 {name!r} 已有内容不同的待批准申请；"
                         "先由操作员拒绝或等待处理")
-            requested_by = getattr(core, "_active_cid", None)
             self._records[name] = {
                 "name": name,
                 "file": payload["file"],
