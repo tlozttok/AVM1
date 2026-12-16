@@ -615,6 +615,10 @@ class Conversation:
     uid: Optional[str] = None  # 历史唯一标识符（创建时由 Core 分配，关闭后仍是历史主键）
     para_ref: Optional[str] = None  # 本对话的 para 引用（缺省用 Core.para_ref）
     is_python: bool = False  # 程序类型：True = Python 对话（system_ref 指向 type="python" 节点），False = LLM 对话
+    # 归属空间路径（段序列，空元组为根空间）和在归属空间中的局部名。空间本身不保存节点；
+    # 两者由 Core 在登记时校验/补齐，随快照和对话创建效果保存。
+    home_space: Optional[Tuple[str, ...]] = None
+    member_name: Optional[str] = None
     caps: 'Capability' = None  # 对话能力（模式/组/根表/工具集）；None 时用默认内核态全能力
     attrs: Dict[str, str] = None  # 自由元数据（镜像层权限策略用；不写内存树）
     # 运行态（不序列化、不写内存树）：最近一次 API 失败的分类详情与连续失败计数。
@@ -625,7 +629,7 @@ class Conversation:
     # 由 Core.advance_conversation 在提交后写入；$MEM.conversations.<cid>.last_turn.events 读它。
     last_turn_events: List[dict] = None
 
-    def __init__(self, messages: List[Message] = None, cid: int = 0, is_sub:bool=False, parent: Optional['Conversation'] = None, is_root: bool = False, metadata: Dict[str, str] = None, name: Optional[str] = None, caps: Optional['Capability'] = None, attrs: Dict[str, str] = None, uid: Optional[str] = None):
+    def __init__(self, messages: List[Message] = None, cid: int = 0, is_sub:bool=False, parent: Optional['Conversation'] = None, is_root: bool = False, metadata: Dict[str, str] = None, name: Optional[str] = None, caps: Optional['Capability'] = None, attrs: Dict[str, str] = None, uid: Optional[str] = None, home_space: Optional[Tuple[str, ...]] = None, member_name: Optional[str] = None):
         self.messages = messages or []
         self.user_batch = UserMessageBatch()
         self.cid = cid
@@ -635,6 +639,8 @@ class Conversation:
         self.metadata = metadata or {}
         self.name = name
         self.uid = uid
+        self.home_space = tuple(home_space) if home_space is not None else None
+        self.member_name = member_name
         self.caps = caps if caps is not None else default_kernel_caps()
         self.attrs = dict(attrs or {})
         self.last_api_error = None
@@ -790,6 +796,8 @@ class Conversation:
         doc["parent_cid"] = self.parent.cid if self.parent is not None else None
         doc["parent_uid"] = self.parent.uid if self.parent is not None else None
         doc["batch"] = batch_to_dict(self.user_batch)
+        doc["space_path"] = list(self.home_space) if self.home_space is not None else None
+        doc["member_name"] = self.member_name
         return doc
 
     @classmethod
@@ -826,6 +834,16 @@ class Conversation:
         conv = cls.from_checkpoint(doc)
         conv.cid = doc.get("cid", 0)
         conv.uid = doc.get("uid")
+        space_path = doc.get("space_path")
+        if space_path is not None:
+            if not isinstance(space_path, list) or not all(isinstance(seg, str) for seg in space_path):
+                raise ValueError("对话快照的 space_path 必须是字符串数组")
+            conv.home_space = tuple(space_path)
+        member_name = doc.get("member_name")
+        if member_name is not None:
+            if not isinstance(member_name, str):
+                raise ValueError("对话快照的 member_name 必须是字符串")
+            conv.member_name = member_name
         batch = doc.get("batch") or {}
         conv.user_batch = batch_from_dict(batch)
         return conv

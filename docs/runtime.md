@@ -73,8 +73,8 @@ Core 只执行指令，不做业务决策。全部指令如下：
 | `memory_make` | 在父容器里创建新键（`ref` 是父路径、`key` 是键名；只创建、不覆盖；`ref` 可建链；列表 `key="-1"` 追加；响应里的地址才是最终路径） | `ref`, `key`, `mem_type`(str/dict/list) |
 | `memory_delete` | 删除内存节点（只删叶子与空容器；挂载点与根不能删；指向树节点的链接可删；整棵子树删除保留给内核态对话） | `ref` |
 | `edit_metadata` | 编辑节点的控制数据（ctrl）：set 写入 / get 读取（key 省略返回整个 ctrl）/ del 删除。**只编辑取值，不做语义校验**：`type` 是否合法由 `create_cmd` 消费时判定 | `ref`, `type`(set/get/del), `key`?, `value`? |
-| `create_cmd` | 创建子对话（`system_ref` 必须指向 settingup 或 python 程序节点且 `content` 是字符串；只创建，返回 cid；子对话休眠等待指令；本对话保持活跃） | `system_ref`, `para_ref` |
-| `create_sub` | 创建亚对话（立即执行；完成自动写回并立即唤醒父；父子之间不插其他对话；**完成或关闭后立即删除个体**；`system_ref`/`para_ref` 要求同 `create_cmd`，`user_ref` 必须指向 str 节点） | `system_ref`, `user_ref`, `para_ref` |
+| `create_cmd` | 创建子对话（`system_ref` 必须指向 settingup 或 python 程序节点且 `content` 是字符串；可选 `space_path` 是相对当前归属空间的空间路径、`member_name` 是目标空间的局部名；只创建，返回 cid；子对话休眠等待指令；本对话保持活跃） | `system_ref`, `para_ref`, `space_path`?, `member_name`? |
+| `create_sub` | 创建亚对话（立即执行；完成自动写回并立即唤醒父；父子之间不插其他对话；**完成或关闭后立即删除个体**；`system_ref`/`para_ref` 要求同 `create_cmd`，`user_ref` 必须指向 str 节点；可选空间落点同 `create_cmd`） | `system_ref`, `user_ref`, `para_ref`, `space_path`?, `member_name`? |
 | `send_instruction` | 按 cid 投递指令内容（支持多播；只确认投递成功，不保证返回；投递后本对话继续执行，不自动休眠） | `cid`(int/列表), `content` |
 | `close_conversation` | 内核级关闭：按历史 UID 关闭对话（自身或他人，不需要对方回应）；关闭后离开运行期表、cid 释放、事件监听撤销，响应返回 `cid` 与 `uid`。亚对话不能关闭主对话（`Illegal:`）；亚对话被关闭时个体直接删除，父对话收到 `Error:` 响应 | `uid` |
 | `listen_event` | 注册/修改/取消事件监听；监听条件是 handler 节点 `condition` 数据叶子里声明的声明式条件；可带 `priority`/`tier` | `action`, `handler_ref`?, `listener_id`?, `priority`?, `tier`? |
@@ -145,7 +145,7 @@ Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不�
 
 运行期装卸设备是纯内存操作（`Memory.mount`/`unmount` 只改设备表与挂载点链接节点，不发事件），所以在指令执行中途调用是安全的。运行期装载的设备，重启复原依赖设备文件留在原路径；文件缺失时恢复失败并明确报错。镜像可以挂一台设备装载入口（base 的 `$MEM.device_loader` 是一例），把"宿主/操作员审批后挂载设备代码"拆成设备地址空间里的三步：写 `$MEM.device_loader.request.<名字>` 登记申请（只算哈希、不挂载），操作员在面板的设备动作里批准（设备记录 `approved_*`，仍不挂载），再写 `$MEM.device_loader.resume.<名字>`，由这条写指令调用 `mount_device_entry` 完成挂载并记 `device_mount`。它只是宿主入口的示例，不是 VM 规则——哪段代码可挂、何时挂、由谁挂是宿主/OS 的决定。base 的 `$MEM.pkgrepo`（`PackageRepoDevice`）是 OS 层包接入示例：只读接入，装载与安装归 OS，VM 不校验包格式。base 还挂了一台只读手册设备 `$MEM.manual`（索引/章节/搜索），内容在 `images/devices/manual/`。
 
-Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.listeners`（事件监听器列表）、`$MEM.history`（按 UID 的对话历史）等；`$MEM.control` 是唯一控制写入口。监测器是宿主诊断设施，不是 `$MEM` 设备。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`、`$manual`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
+Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.listeners`（事件监听器列表）、`$MEM.history`（按 UID 的对话历史）、`$MEM.spaces`（对话空间与成员的只读映射）等；`$MEM.control` 是唯一控制写入口。监测器是宿主诊断设施，不是 `$MEM` 设备。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`、`$manual`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
 
 ### 挂载与链接节点
 
@@ -338,6 +338,17 @@ Core 提供权限机制的构件：每个对话的能力（`caps`）、地址空
 - 带名字的对话必然有 Settingup 文件；亚对话（直接传提示词）没有名字，其身份 = 父对话身份 + 亚对话 cid。
 - `send_instruction` 只用 cid 寻址。名字 ↔ cid 转换是内核职责（工具未实现）。
 - 身份回退：没有 `name` 的对话身份为「父身份#cid」（亚对话、无 name 的 python 子对话）；根对话无 name 时身份 = cid。`$MEM.conversations` 列表与投递确认总是带 cid，供名字冲突时消歧。
+
+
+## 对话空间
+
+空间由活对话的归属路径投影出来，Core 不保存空间节点。每个对话记录一个归属路径（空间名段序列，空序列是根空间）和一个局部名。宿主、操作员对话、从旧数据恢复的对话进入根空间；创建指令省略空间路径时，新对话进入创建者的归属空间。局部名省略时，内核生成 `~<uid>` 形式的唯一局部名，冲突时追加 `-2` 等后缀。
+
+空间名和成员名都是非空、不含点号的单段名字；空间路径用点号连接。同一个空间里，成员名与子空间名共用一个命名空间，一个名字不能同时是成员和子空间。空间名是某个活成员归属路径在这一层的下一个段；最后一个以该路径为前缀的成员离开后，空间从映射中消失。空间没有独立的建立、删除或迁移操作，也没有空空间。创建者退出后，路径下仍有成员时该空间继续存在，成员不需要重挂。
+
+`create_cmd` / `create_sub` 的 `space_path` 相对于创建者的归属空间：省略或空串表示与创建者同属当前空间，`a.b` 表示进入当前空间的 `a`，再进入 `a` 下的 `b`；路径上的空间随新成员出现。名字冲突（目标空间已有同名成员，或该名字已是子空间名；路径中间段已是成员名）在创建时以 `Error:` 拒绝，不产生成员或空间。路径按空间名序列解析，不按 `$` 引用解析；它没有 `..` 或表达父空间、兄弟空间的写法：创建者不能向自己的父空间、兄弟空间或另一条根路径创建，只能由那些位置里的成员代办。内核态对话运行创建指令时遵守同一条规则。
+
+`$MEM.spaces` 是按上述规则实时投影的只读设备。读取空间路径得到 JSON 目录：`kind=space`、当前段名（根空间为 `null`）、子空间名列表和直接成员摘要。读取成员路径得到 `kind=member` 与成员摘要。成员摘要包含局部名 `member`、`uid`、显示名 `name`、调度状态 `state`、`para_ref`、`is_python`、`mode` 和 `groups`；摘要不返回 `cid`，也不返回由 cid 推导的身份。隐藏成员不出现；只由隐藏成员形成的空间也不出现在可见映射中，但隐藏成员仍占用名字并参与创建冲突检查。读取不递归；非根空间只在有成员或后代时存在，路径不存在时报错。`$MEM.spaces` 的设备根可以按整个设备授予（镜像根、运行期授予根均可），设备内部路径不能作为根目标；写入一律返回 `Error:`。`$MEM.conversations` 与 `send_instruction` 仍按 cid 工作，需要投递当前仍从前者取得 cid。
 
 ## Python 程序
 
@@ -562,12 +573,12 @@ Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器�
 
 | 类 | 设备 | 语义 |
 | --- | --- | --- |
-| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots`、`$MEM.caps`、`$MEM.module_catalog` | 读运行时状态；写入返回 `Error:` |
+| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots`、`$MEM.caps`、`$MEM.module_catalog`、`$MEM.spaces` | 读运行时状态；写入返回 `Error:` |
 | 控制 | `$MEM.control` | 唯一控制写入口；一条 JSON 命令、一个动作、默认拒绝 |
 | 单一用途命令 | `$MEM.module_loader` | 模块注册；不并入 `control` |
 | 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核设备分开 |
 
-`conversations` / `listeners` / `roots` / `caps` / `control` / `module_loader` 是内核保留设备：镜像 `security.roots` 与运行期授予根都不能指向它们（设备本身也不可作为普通根授予）。
+`conversations` / `listeners` / `roots` / `caps` / `control` / `module_loader` 是内核保留设备：镜像 `security.roots` 与运行期授予根都不能指向它们（设备本身也不可作为普通根授予）。`$MEM.spaces` 是只读映射，可按整个设备授予根；设备内部路径不能作为根目标。
 
 **`$MEM.control`**（唯一控制写入口）
 

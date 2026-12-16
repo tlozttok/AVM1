@@ -1,7 +1,7 @@
 """内核信息与控制设备。
 
 观测面：$MEM.conversations / scheduler / memory / monitor / history / listeners /
-roots / caps / whoami / module_catalog（只读）。
+roots / caps / whoami / module_catalog / spaces（只读）。
 控制面：$MEM.control 是唯一写入口（命令设备：一条 JSON 命令、一个动作、默认拒绝）；
 conversations / listeners / roots 的旧字段写路径已关闭，写入返回 Error。
 设备只做结构校验，授权由镜像层事件监听器承担。
@@ -13,6 +13,7 @@ from .capabilities import grant_target_segments
 from .exceptions import IllegalOperationError, VMMemoryError
 from .memory_device import MemoryDevice
 from .modules import BASE_MODULES
+from .spaces import SpaceView
 from .types import message_to_api_dict
 
 # 监听器 priority 的结构上限（非负整数）
@@ -286,6 +287,73 @@ class ConversationsDevice(MemoryDevice):
 
     def authorize_listener(self, event_type, remainder, owner_cid):
         return _caller_is_kernel(self._core, owner_cid)
+
+
+class SpacesDevice(MemoryDevice):
+    """$MEM.spaces：由活对话归属路径投影出的只读虚拟空间树。
+
+    空间不保存节点；目录只包含当前活对话路径形成的空间和成员。成员的局部名和
+    归属路径由对话记录提供。读取返回 JSON；写入一律拒绝。设备不返回 cid，
+    现有 $MEM.conversations 与 send_instruction 仍保留 cid。
+    """
+
+    def __init__(self, core):
+        self._core = core
+
+    def pretend_as_type(self):
+        return "str"
+
+    def _visible_conversations(self):
+        return [
+            conv for cid, conv in self._core.conversations.items()
+            if not self._core.is_hidden_cid(cid)
+        ]
+
+    def _member_summary(self, conv):
+        return {
+            "member": conv.member_name,
+            "uid": conv.uid,
+            "name": conv.name,
+            "state": _state_of(self._core, conv.cid),
+            "para_ref": conv.para_ref,
+            "is_python": bool(conv.is_python),
+            "mode": conv.caps.mode,
+            "groups": list(conv.caps.groups),
+        }
+
+    def _render(self, path):
+        view = SpaceView(self._visible_conversations())
+        space_path = tuple(path)
+        kind, payload = view.resolve(space_path)
+        if kind == "member":
+            data = {"kind": "member"}
+            data.update(self._member_summary(payload))
+            return json.dumps(data, ensure_ascii=False, sort_keys=True)
+        data = {
+            "kind": "space",
+            "name": space_path[-1] if space_path else None,
+            "spaces": view.child_spaces(space_path),
+            "members": [
+                self._member_summary(conv)
+                for conv in view.direct_members(space_path)
+            ],
+        }
+        return json.dumps(data, ensure_ascii=False, sort_keys=True)
+
+    def resolve_path(self, path):
+        return self._render(path)
+
+    def resolve_path_with_context(self, path, context):
+        return self._render(path)
+
+    def to_llm_string(self):
+        return self._render([])
+
+    def set_value(self, value):
+        raise VMMemoryError("$MEM.spaces 是只读设备，空间结构由活对话的归属路径决定")
+
+    def write_path(self, path, value, context):
+        raise VMMemoryError("$MEM.spaces 是只读设备，空间结构由活对话的归属路径决定")
 
 
 class SchedulerDevice(MemoryDevice):

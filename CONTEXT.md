@@ -28,6 +28,10 @@ _Avoid_: sub-agent
 严格链规则：父子之间不插入其他对话（亚对话前插立即执行，完成后父立即运行）；父对话等待返回期间不参与调度，外部消息（`send_instruction`、事件 `notify`）只进待发批次、不唤醒它；亚对话不能向主对话（含祖先）发送消息（`send_instruction` 返回 `Illegal:`），也不能关闭主对话（`close_conversation` 返回 `Illegal:`），返回只能走 `create_sub` 的通道；亚对话在返回前被关闭时，内核给父补一条 `Error:` 响应。
 _Avoid_: child conversation
 
+**对话空间 (Conversation space)**:
+由活对话的归属路径投影出来的分组，不保存空间节点。每个对话记录一个归属路径（段序列，空序列为根空间）和一个局部名；初始、宿主和旧数据恢复的对话进入根空间。创建指令的 `space_path` 相对创建者归属空间，`member_name` 指定目标空间里的局部名；省略时进入当前空间并由内核生成局部名。同层成员名与子空间名共用命名空间，名字非空且不含点号。最后一个归属路径包含某空间前缀的成员关闭后，该空间从映射中消失；空间没有独立建立、删除、迁移或空置形式。只读设备 `$MEM.spaces` 按调用时的活对话投影出目录和成员摘要，摘要不返回 cid；现有 `$MEM.conversations` 与 `send_instruction` 仍按 cid 工作。
+_Avoid_: 工作目录、空间树节点
+
 ### 内存中的文件类型
 
 **Settingup**:

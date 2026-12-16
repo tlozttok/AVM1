@@ -112,7 +112,7 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 - 用户态对话创建时只有 `caps.roots` 声明的根、只读 `caps` 自述根与 Core 固定的 `whoami` 自述根，没有默认工作目录。目录由软件用 `memory_make` 建。
 - 授予/撤销走 `$MEM.control` 的 `set_conversation_roots`：`roots` 是 `{"<根名>": "$MEM.<路径>", ...}`，**整体替换该对话的非 core 根表**——省略某个根即撤销，不是合并。
 - Core 自述根 `caps` 与固定的 `whoami` 保留、不可覆盖；内核态对话的 `MEM` 根表不能通过控制面改写。
-- 校验：根名规则、目标非空且不是 `$MEM` 根本身、不落在内核控制面设备路径（显式授予设备本身允许）、与其他存活对话根及根注册表两两前缀无关（相同目标允许共享）。
+- 校验：根名规则、目标非空且不是 `$MEM` 根本身、不落在内核控制面设备路径（显式授予设备本身允许）、与其他存活对话根及根注册表两两前缀无关（相同目标允许共享）。`$MEM.spaces` 可按整个设备作为根目标，设备内部路径不合法。
 - 成功写入记日志效果 `conversation_roots`（cid + 完整非 core 根表），随日志重放；`reboot` 丢弃对话态效果，由 init 里的软件重新授予。
 - 整棵子树删除与自动回收未实现：软件自己删节点/撤根。
 
@@ -180,7 +180,7 @@ def handle(event):
 
 | 类 | 设备 | 语义 |
 | --- | --- | --- |
-| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots` | 读运行时状态；写入返回 `Error:` |
+| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots`、`$MEM.spaces` | 读运行时状态；写入返回 `Error:` |
 | 控制 | `$MEM.control` | 唯一控制写入口；一条 JSON 命令、一个动作、默认拒绝 |
 | 能力自述（只读） | `$MEM.caps` | 用户态经保留根 `caps` 读自己的能力摘要（含 `imports` 的基线与授予面）；自己读取时按 `whoami_fields` 过滤 |
 | 自述（只读） | `$MEM.whoami` | 按读取上下文的调用者返回对话基础信息摘要；`$whoami` 根固定指向它，字段由 `whoami_fields` 决定 |
@@ -188,7 +188,7 @@ def handle(event):
 | 注册入口（命令） | `$MEM.module_loader` | 写 JSON 命令注册新模块；单一用途，不并入 `control` |
 | 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核设备分开 |
 
-`conversations` / `listeners` / `roots` / `caps` / `whoami` / `control` / `module_loader` 是内核保留设备，不能作为普通根授予；镜像 `security.roots`、运行期 `set_conversation_roots` 与 `replace_root_registry` 都校验这一点。
+`conversations` / `listeners` / `roots` / `caps` / `whoami` / `control` / `module_loader` 是内核保留设备，不能作为普通根授予；镜像 `security.roots`、运行期 `set_conversation_roots` 与 `replace_root_registry` 都校验这一点。`$MEM.spaces` 是按活对话路径投影的只读空间映射，可按整个设备授予根，设备内部路径不能作为根目标。
 
 ### 6.1 `$MEM.control`
 

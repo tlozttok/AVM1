@@ -45,10 +45,11 @@ from .persistence.journal import (
 )
 from .info_devices import (
     CapsDevice, ControlDevice, ConversationsDevice, HistoryDevice, RootsDevice,
-    SchedulerDevice, ListenersDevice, MemorySummaryDevice, WhoamiDevice,
+    SchedulerDevice, ListenersDevice, MemorySummaryDevice, SpacesDevice, WhoamiDevice,
 )
 from .interrupts import InterruptTable
 from .scheduler import Scheduler
+from .spaces import SpaceView, check_member_name, parse_relative_space_path
 
 # 指令集与工具面（计划 S1：从 core.py 抽到 instructions.py；旧名保留兼容）
 from .execution.executor import Executor, assemble_messages, commit_round, parse_json_args
@@ -489,7 +490,8 @@ def _derive_roots(core: 'Core', spec: dict, mode: str, parent_caps,
 
 
 def _build_conversation(core: 'Core', system_ref: str, para_ref: str, parent: Conversation, is_sub: bool,
-                        space=None, is_init: bool = False) -> Conversation:
+                        space=None, is_init: bool = False, home_space=None,
+                        member_name=None) -> Conversation:
     node = core.unwrap(system_ref, for_llm=False, space=space)
     # 程序节点校验：与 Python 对话要求 ctrl.type='python' 对等，LLM 对话要求 ctrl.type='settingup'。
     # str 节点、无类型 dict 节点（如参考手册）都不是程序，create_cmd/create_sub 不接受。
@@ -522,6 +524,8 @@ def _build_conversation(core: 'Core', system_ref: str, para_ref: str, parent: Co
         parent=parent,
         is_root=False,
         caps=caps,
+        home_space=home_space,
+        member_name=member_name,
     )
     core.register(conv)
     if conv.caps.mode == MODE_USER:
@@ -665,6 +669,7 @@ class Core:
         """
         factories = {
             "conversations": lambda: ConversationsDevice(self),
+            "spaces": lambda: SpacesDevice(self),
             "control": lambda: ControlDevice(self),
             "scheduler": lambda: SchedulerDevice(self),
             "memory": lambda: MemorySummaryDevice(self),
@@ -903,12 +908,47 @@ class Core:
             cid += 1
         return cid
 
+    def _assign_membership(self, conv: Conversation) -> None:
+        """补齐并校验归属路径/局部名；空间本身从活对话路径投影，不保存节点。"""
+        home = conv.home_space
+        if home is None:
+            home = ()
+        elif isinstance(home, list):
+            home = tuple(home)
+        if not isinstance(home, tuple):
+            raise VMMemoryError(f"归属路径必须是段序列，得到 {type(home).__name__}")
+        view = SpaceView(self._conv_by_cid.values())
+        view.validate_new_home(home)
+        name = conv.member_name
+        if name is None:
+            base = "~" + str(conv.uid or "member").replace(".", "_")
+            name = view.auto_member_name(home, base)
+        else:
+            check_member_name(name)
+            view.check_name_free(home, name)
+        conv.home_space = home
+        conv.member_name = name
+
+    def plan_creation_space(self, creator: Conversation, space_path=None,
+                            member_name=None):
+        """解析创建指令的相对空间路径并检查名字占用，返回绝对归属路径。"""
+        relative = parse_relative_space_path(space_path)
+        base = creator.home_space if creator.home_space is not None else ()
+        home = tuple(base) + tuple(relative)
+        view = SpaceView(self._conv_by_cid.values())
+        view.validate_new_home(home)
+        if member_name is not None:
+            check_member_name(member_name)
+            view.check_name_free(home, member_name)
+        return home
+
     def register(self, conv: Conversation, cid: Optional[int] = None) -> Conversation:
         if conv.uid is None:
             conv.uid = f"u{int(self.journal_generation)}-panel" if (cid is not None and cid < 0) else self._new_uid()
         conv.cid = self._allocate_cid() if cid is None else cid
         assert conv.cid not in self._conv_by_cid, f"cid {conv.cid} 已存在"
         assert conv.uid not in self._live_by_uid, f"uid {conv.uid} 已存在"
+        self._assign_membership(conv)
         self._conv_by_cid[conv.cid] = conv
         self._live_by_uid[conv.uid] = conv
         if conv.cid >= 0:
@@ -1967,14 +2007,16 @@ class Core:
         self.services.llm = value
 
     def build_conversation(self, system_ref: str, para_ref: str, parent: Conversation,
-                           is_sub: bool, space=None) -> Conversation:
+                           is_sub: bool, space=None, home_space=None,
+                           member_name=None) -> Conversation:
         """供指令集构造子对话（创建与能力派生留在 Core）。
 
         instructions.py 不 import Core；CreateInstruction/CreateSubInstruction 经
         core 对象调用这个方法（计划 S1）。
         """
         return _build_conversation(self, system_ref, para_ref, parent=parent,
-                                   is_sub=is_sub, space=space)
+                                   is_sub=is_sub, space=space,
+                                   home_space=home_space, member_name=member_name)
 
     def start(self, system: str, user: str, para_ref: str = "$MEM.model_params") -> Conversation:
         conv = Conversation(

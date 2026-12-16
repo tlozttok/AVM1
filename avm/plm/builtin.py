@@ -246,8 +246,8 @@ PYTHON_TOOL_SPECS = {
     "memory_make": (("ref", "key", "mem_type"), ()),
     "memory_delete": (("ref",), ()),
     "edit_metadata": (("ref", "type"), ("key", "value")),
-    "create_cmd": (("system_ref", "para_ref"), ()),
-    "create_sub": (("system_ref", "user_ref", "para_ref"), ()),
+    "create_cmd": (("system_ref", "para_ref"), ("space_path", "member_name")),
+    "create_sub": (("system_ref", "user_ref", "para_ref"), ("space_path", "member_name")),
     "send_instruction": (("cid", "content"), ()),
     "close_conversation": (("uid",), ()),
     "listen_event": (("action",), ("event_type", "target", "handler_ref", "listener_id", "phase",
@@ -651,14 +651,24 @@ def _tool_close_conversation(uid):
     return (yield ("close_conversation", {"uid": uid}))
 
 
-def _tool_create_cmd(system_ref, para_ref):
-    return (yield ("create_cmd", {"system_ref": system_ref, "para_ref": para_ref}))
+def _tool_create_cmd(system_ref, para_ref, space_path=None, member_name=None):
+    arguments = {"system_ref": system_ref, "para_ref": para_ref}
+    if space_path is not None:
+        arguments["space_path"] = space_path
+    if member_name is not None:
+        arguments["member_name"] = member_name
+    return (yield ("create_cmd", arguments))
 
 
-def _tool_create_sub(system_ref, user_ref, para_ref):
-    return (yield ("create_sub", {
+def _tool_create_sub(system_ref, user_ref, para_ref, space_path=None, member_name=None):
+    arguments = {
         "system_ref": system_ref, "user_ref": user_ref, "para_ref": para_ref,
-    }))
+    }
+    if space_path is not None:
+        arguments["space_path"] = space_path
+    if member_name is not None:
+        arguments["member_name"] = member_name
+    return (yield ("create_sub", arguments))
 
 
 def _tool_listen_event(action, event_type=None, target=None, handler_ref=None,

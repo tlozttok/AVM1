@@ -31,6 +31,7 @@ from ..modules import (
     MODULE_CATALOG, SecurityError as ModuleSecurityError,
     register_module_from_source, registered_module_descriptors,
 )
+from ..exceptions import IllegalOperationError, VMMemoryError
 from ..memory.tree import Memory
 from ..types import MetaDict
 
@@ -332,8 +333,16 @@ def _rebuild_conversations(core, doc: dict) -> list:
             raise SnapshotError(f"快照里的对话条目形状不合法：{brief!r}")
         if brief["cid"] in core.conversations:
             raise SnapshotError(f"快照里对话 cid 重复：{brief['cid']}")
-        conv = Conversation.from_snapshot(brief)
-        core.register(conv, cid=brief["cid"])
+        try:
+            conv = Conversation.from_snapshot(brief)
+        except (TypeError, ValueError) as e:
+            raise SnapshotError(f"快照里对话 cid={brief['cid']} 的记录不合法：{e}") from e
+        try:
+            core.register(conv, cid=brief["cid"])
+        except (IllegalOperationError, VMMemoryError) as e:
+            raise SnapshotError(
+                f"快照里对话 cid={brief['cid']} 的归属路径或成员名不合法：{e}"
+            ) from e
         core.mark_warmup_needed(conv.cid)  # 恢复出来的对话：Python 执行器首次创建时预热
     host_children = []
     for brief in briefs:

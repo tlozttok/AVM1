@@ -16,6 +16,7 @@ from .exceptions import IllegalOperationError, MemoryKeyNotFoundError, VMMemoryE
 from .persistence.journal import conversation_create_payload
 from .memory.nodes import check_new_key
 from .modules import BASE_MODULES, grantable_module_names
+from .spaces import check_member_name, parse_relative_space_path
 from .types import Conversation, MetaDict
 
 
@@ -182,6 +183,8 @@ def _check_tool_semantics(tool: str, args) -> Optional[str]:
         return _check_edit_metadata_args(args)
     if tool == "listen_event":
         return _check_listen_event_args(args)
+    if tool in ("create_cmd", "create_sub"):
+        return _check_create_placement_args(args)
     return None
 
 
@@ -213,6 +216,18 @@ def _check_edit_metadata_args(args) -> Optional[str]:
             return "type=set 时 value 必需（可以是空字符串）"
     if op == "del" and "key" not in args:
         return "type=del 时 key 必需"
+    return None
+
+
+def _check_create_placement_args(args) -> Optional[str]:
+    """创建指令的落点参数：space_path 是相对路径，member_name 是单段名字。"""
+    try:
+        if "space_path" in args:
+            parse_relative_space_path(args["space_path"])
+        if "member_name" in args:
+            check_member_name(args["member_name"])
+    except IllegalOperationError as e:
+        return str(e)
     return None
 
 
@@ -721,6 +736,8 @@ class CreateInstruction(Instruction):
                 "properties": {
                     "system_ref": {"type": "string", "description": "程序节点引用（ctrl.type=settingup/python）"},
                     "para_ref": {"type": "string", "description": "ctrl.type=para 的参数节点引用"},
+                    "space_path": {"type": "string", "description": "相对创建者归属空间的空间路径（点号分隔，按空间名解析，不按 `$` 引用）；省略或空串表示同属当前空间"},
+                    "member_name": {"type": "string", "description": "目标空间中的局部成员名；省略时由内核生成"},
                 },
                 "required": ["system_ref", "para_ref"],
             }
@@ -738,10 +755,18 @@ class CreateInstruction(Instruction):
         if before["action"] in ("replace", "handler_error"):
             conv.user_batch.add_tool_response(before["response"], self.call_id)
             return
+        space_path = getattr(self, "space_path", None)
+        member_name = getattr(self, "member_name", None)
+        try:
+            home_space = core.plan_creation_space(conv, space_path, member_name)
+        except _INSTRUCTION_ERRORS as e:
+            _respond_error(conv, self.call_id, e)
+            return
         try:
             node = core.unwrap(self.system_ref, for_llm=False, space=conv.space())
             child = core.build_conversation(self.system_ref, self.para_ref, parent=conv, is_sub=False,
-                                        space=conv.space())
+                                        space=conv.space(), home_space=home_space,
+                                        member_name=member_name)
         except _INSTRUCTION_ERRORS as e:
             # system_ref 不是程序节点或引用不存在：错误作为工具响应返回，不创建对话，本对话保持活跃可自纠
             _respond_error(conv, self.call_id, e)
@@ -783,6 +808,8 @@ class CreateSubInstruction(Instruction):
                     "system_ref": {"type": "string", "description": "程序节点引用（ctrl.type=settingup/python）"},
                     "user_ref": {"type": "string", "description": "承载用户消息的 str 节点引用"},
                     "para_ref": {"type": "string", "description": "ctrl.type=para 的参数节点引用"},
+                    "space_path": {"type": "string", "description": "相对创建者归属空间的空间路径（点号分隔，按空间名解析，不按 `$` 引用）；省略或空串表示同属当前空间"},
+                    "member_name": {"type": "string", "description": "目标空间中的局部成员名；省略时由内核生成"},
                 },
                 "required": ["system_ref", "user_ref", "para_ref"],
             }
@@ -801,6 +828,13 @@ class CreateSubInstruction(Instruction):
         if before["action"] in ("replace", "handler_error"):
             conv.user_batch.add_tool_response(before["response"], self.call_id)
             return
+        space_path = getattr(self, "space_path", None)
+        member_name = getattr(self, "member_name", None)
+        try:
+            home_space = core.plan_creation_space(conv, space_path, member_name)
+        except _INSTRUCTION_ERRORS as e:
+            _respond_error(conv, self.call_id, e)
+            return
         try:
             user_content = core.unwrap(self.user_ref, for_llm=False, space=conv.space())
             if not isinstance(user_content, str):
@@ -809,7 +843,8 @@ class CreateSubInstruction(Instruction):
                     f"（得到 {type(user_content).__name__}）"
                 )
             sub = core.build_conversation(self.system_ref, self.para_ref, parent=conv, is_sub=True,
-                                      space=conv.space())
+                                      space=conv.space(), home_space=home_space,
+                                      member_name=member_name)
         except _INSTRUCTION_ERRORS as e:
             # system_ref 不是程序节点或引用不存在：错误作为工具响应返回，不创建对话，本对话保持活跃可自纠
             _respond_error(conv, self.call_id, e)
