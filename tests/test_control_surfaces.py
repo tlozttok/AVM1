@@ -89,23 +89,6 @@ class TestControlDeviceActions:
         })
         assert root.caps.groups == ("worker",)
 
-    def test_new_groups_immediately_visible_in_event_payload(self):
-        core, root = _core()
-        core.mem["box"] = MetaDict(data={}, ctrl={"owner": "0"})
-        core.mem["h"] = _handler(
-            "def handle(event):\n"
-            "    return {'notify': [{'cid': 1, 'content': "
-            "json.dumps(event['source']['conversation']['groups'])}]}\n"
-        )
-        sink = core.start("s", "u", para_ref="$MEM.p")
-        core.add_dormant(sink.cid)
-        core.restore_schedule(core.active_conversation_id(), [c for c in core.ready_ids() if c != sink.cid], core.dormant_ids())
-        _control(core, root, {
-            "action": "set_conversation_groups", "cid": 0, "groups": ["worker"],
-        })
-        core.events.register(0, "memory_read", "$MEM.box", "$MEM.h", phase="before")
-        MemoryReadInstruction("r2", 0, {"ref": "$MEM.box"}).execute(core, root)
-        assert json.loads(sink.user_batch.user_contents[-1]) == ["worker"]
 
     def test_meta_replace_and_single_key(self):
         core, root = _core()
@@ -145,60 +128,9 @@ class TestControlDeviceActions:
         text = _read(core, root, f"$MEM.conversations.{child.cid}")
         assert "已关闭" in text and child.uid in text
 
-    def test_listener_priority_and_enabled_roundtrip(self):
-        core, root = _core()
-        core.mem["h"] = _handler(
-            "def handle(event):\n    return {'action': 'replace', 'response': 'blocked'}"
-        )
-        lid = core.events.register(0, "memory_read", "$MEM.box", "$MEM.h",
-                                   phase="before", kernel_mode=True)
-        assert _control(core, root, {
-            "action": "set_listener_priority", "listener_id": lid, "priority": 5,
-        }) == "Success set: $MEM.control"
-        assert core.events.listeners[-1]["priority"] == 5
-        assert _read(core, root, f"$MEM.listeners.{lid}.priority") == "5"
-        _control(core, root, {
-            "action": "set_listener_enabled", "listener_id": lid, "enabled": False,
-        })
-        assert core.events.listeners[-1]["enabled"] is False
-        assert _read(core, root, f"$MEM.listeners.{lid}.enabled") == "false"
-
-    def test_disabled_listener_stops_firing(self):
-        core, root = _core()
-        core.mem["box"] = MetaDict(data={"x": "v"}, ctrl={"owner": "0"})
-        core.mem["h"] = _handler(
-            "def handle(event):\n    return {'action': 'replace', 'response': 'blocked'}"
-        )
-        lid = core.events.register(0, "memory_read", "$MEM.box.x", "$MEM.h",
-                                   phase="before", kernel_mode=True)
-        _control(core, root, {
-            "action": "set_listener_enabled", "listener_id": lid, "enabled": False,
-        })
-        assert _read(core, root, "$MEM.box.x") == "v"
-        _control(core, root, {
-            "action": "set_listener_enabled", "listener_id": lid, "enabled": True,
-        })
-        assert _read(core, root, "$MEM.box.x") == "Interrupted: blocked"
-
-    def test_priority_change_takes_effect_in_next_dispatch(self):
-        core, root = _core()
-        core.mem["box"] = MetaDict(data={"x": "v"}, ctrl={"owner": "0"})
-        core.mem["h"] = _handler("def handle(event):\n    return {'action': 'replace', 'response': 'blocked'}")
-        core.mem["h2"] = _handler("def handle(event):\n    return {'action': 'allow'}")
-        low = core.events.register(0, "memory_read", "$MEM.box", "$MEM.h",
-                                   phase="before", kernel_mode=True)
-        high = core.events.register(0, "memory_read", "$MEM.box", "$MEM.h2",
-                                    phase="before", tier="kernel", kernel_mode=True)
-        _control(core, root, {"action": "set_listener_priority", "listener_id": low, "priority": 0})
-        _control(core, root, {"action": "set_listener_priority", "listener_id": high, "priority": 9})
-        # 高优先级 allow 先短路 → 原 read 正常执行
-        assert _read(core, root, "$MEM.box").startswith("dict[keys=")
-        # 高优先级降回 0 后，先注册的 replace 先执行 → 被拦截
-        _control(core, root, {"action": "set_listener_priority", "listener_id": high, "priority": 0})
-        assert _read(core, root, "$MEM.box") == "Interrupted: blocked"
 
 
-class TestControlDeviceRouting:
+
     def test_roots_write_preserves_caps_root(self):
         core, root = _core()
         user = _user_conv(core, root)
@@ -315,22 +247,6 @@ class TestControlDeviceValidation:
             "action": "set_conversation_meta_key", "cid": 0, "key": "k", "value": 1,
         }).startswith("Illegal:")
 
-    def test_listener_validation(self):
-        core, root = _core()
-        core.mem["h"] = _handler()
-        lid = core.events.register(0, "memory_read", "$MEM.p", "$MEM.h",
-                                   phase="before", kernel_mode=True)
-        for priority in (-1, 10001, "5", True):
-            text = _control(core, root, {
-                "action": "set_listener_priority", "listener_id": lid, "priority": priority,
-            })
-            assert text.startswith("Illegal:"), (priority, text)
-        assert _control(core, root, {
-            "action": "set_listener_enabled", "listener_id": lid, "enabled": "yes",
-        }).startswith("Illegal:")
-        assert _control(core, root, {
-            "action": "set_listener_priority", "listener_id": 99, "priority": 1,
-        }).startswith("Error:")
 
     def test_control_roots_reject_old_write_paths(self):
         core, root = _core()
@@ -344,12 +260,6 @@ class TestControlDeviceValidation:
         for ref in cases:
             text = _write(core, root, ref, "{}")
             assert text.startswith("Error:") and "只读" in text, (ref, text)
-        core.mem["h"] = _handler()
-        lid = core.events.register(0, "memory_read", "$MEM.p", "$MEM.h",
-                                   phase="before", kernel_mode=True)
-        for field in ("priority", "enabled"):
-            text = _write(core, root, f"$MEM.listeners.{lid}.{field}", "1")
-            assert text.startswith("Error:") and "只读" in text, (field, text)
 
     def test_reserved_control_and_module_loader(self):
         core, root = _core()
@@ -365,43 +275,8 @@ class TestControlDeviceValidation:
 
 
 class TestControlSurfaceEventsAndAuth:
-    def test_before_listener_can_block_control_write(self):
-        core, root = _core()
-        core.mem["h"] = _handler(
-            "def handle(event):\n    return {'action': 'replace', 'response': '禁止改组'}"
-        )
-        core.events.register(0, "memory_write", "$MEM.control", "$MEM.h",
-                             phase="before", tier="kernel", kernel_mode=True)
-        text = _control(core, root, {
-            "action": "set_conversation_groups", "cid": 0, "groups": ["auditor"],
-        })
-        assert text == "Interrupted: 禁止改组"
-        assert root.caps.groups == ()
 
-    def test_after_event_payload_is_minimal(self):
-        core, root = _core()
-        seen = []
-        core.events.add_observer(seen.append)
-        _control(core, root, {
-            "action": "set_conversation_groups", "cid": 0, "groups": ["worker"],
-        })
-        after = [e for e in seen if e["event_type"] == "memory_write" and e["phase"] == "after"]
-        assert after
-        payload = after[-1]["payload"]
-        assert payload["action"] == "set_conversation_groups"
-        assert payload["cid"] == 0
-        assert "groups" not in payload and "caps" not in payload
-        assert after[-1]["source"]["kind"] == "device"
 
-    def test_control_device_listener_requires_kernel(self):
-        core, root = _core()
-        core.mem["h"] = _handler()
-        lid = core.events.register(0, "memory_write", "$MEM.control",
-                                   "$MEM.h", phase="before", kernel_mode=True)
-        assert lid >= 1
-        with pytest.raises(ValueError):
-            core.events.register(1, "memory_write", "$MEM.control",
-                                 "$MEM.h", phase="before")
 
     def test_user_conversation_cannot_name_control_device(self):
         core, root = _core()

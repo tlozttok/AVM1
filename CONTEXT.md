@@ -23,7 +23,7 @@ _Avoid_: sub-agent
 
 **一轮多个亚对话**：同一轮可以声明多个 `create_sub`，父对话等全部返回后才恢复；每个亚对话返回后立即删除个体（早完成的不提前唤醒父）。
 
-**用完即删**：亚对话完成（返回写回父）或被关闭后立即从对话表移除——不保留个体、不再休眠、不可再被投递（`send_instruction` 报「不存在」）、监听器与执行器一并清理；以它为父的亚对话级联删除。`create_cmd` 创建的子对话是独立个体，不在删除之列。
+**用完即删**：亚对话完成（返回写回父）或被关闭后立即从对话表移除——不保留个体、不再休眠、不可再被投递（`send_instruction` 报「不存在」）、事件树节点与执行器一并清理；以它为父的亚对话级联删除。`create_cmd` 创建的子对话是独立个体，不在删除之列。
 
 严格链规则：父子之间不插入其他对话（亚对话前插立即执行，完成后父立即运行）；父对话等待返回期间不参与调度，外部消息（`send_instruction`、事件 `notify`）只进待发批次、不唤醒它；亚对话不能向主对话（含祖先）发送消息（`send_instruction` 返回 `Illegal:`），也不能关闭主对话（`close_conversation` 返回 `Illegal:`），返回只能走 `create_sub` 的通道；亚对话在返回前被关闭时，内核给父补一条 `Error:` 响应。
 _Avoid_: child conversation
@@ -70,10 +70,10 @@ AVM 的指令分发层和调度器。不参与管理决策——只执行指令�
 `send_instruction`——按 cid 向对话投递指令内容（支持多播）。内容原样投递，不包装 JSON 信封；只返回"已投递"确认（单目标带身份与 cid，多播给 cid 列表），不保证对方返回消息。多播在投递前整体校验所有目标的存在性与开启状态：任一不存在或已关闭则整体不投；全部通过后，单个目标被事件拦截/处理失败不阻断其他目标。投递后调用者继续执行，不自动休眠——是否休眠由对话自己决定（在内容里要求对方完成时通知自己，或注册事件监听）。
 
 **事件指令 (Event instruction)**:
-`listen_event`——注册/修改/取消事件监听。监听器是 `ctrl.type="handler"` 节点：`content` 是普通 Python 代码，`condition` 数据叶子声明监听条件（事件/相位/目标/来源，用户态只能用命名条件子集）；事件触发时按 `priority` 降序、同优先级按注册顺序以 waterfall 管道处理，首个 `allow`/`replace` 短路。监听器分 normal/kernel 两级（kernel 级只有内核态对话可注册，载荷含目标完整数据与来源上下文）；处理器可返回 `notify` 让 Core 向指定对话内部投递消息。
+`listen_event`——管理不可变事件分支树、输入采用位置与 OS 策略。`query` 只读（不产生事件）；`apply` 原子增改/移除节点（角色 `bus`/`process`/`observe`，带范围、访问人群、可挂角色和子窗口）；`bind` 把采用位置绑定到 `original` 或请求分支节点；`policy` 仅内核态，为操作设置唯一最终策略处理器与独立评分处理器。后三个动作本身是 `listen_event` 请求，经当前事件树、评分与最终策略通过后才提交。
 
 **内核指令 (Kernel instruction)**:
-`close_conversation`——关闭对话（个体结束）。可由对话自身或其他对话调用，不需要被关闭对话的回应；关闭后不可再调度、不可再被调用，记录为 finished，其注册的事件监听自动撤销。
+`close_conversation`——关闭对话（个体结束）。可由对话自身或其他对话调用，不需要被关闭对话的回应；关闭后不可再调度、不可再被调用，记录为 finished，其 UID 拥有的事件树节点级联移除，指向它们的采用绑定重置为 `original`。
 
 ### 内存与数据
 
@@ -103,7 +103,7 @@ _Avoid_: 解引用、符号、指针
 等待被调度的对话队列。被唤醒的对话进入就绪队列末尾；`create_sub` 亚对话前插、立即执行（唯一例外）。
 
 **事件 (Event)**:
-每个工具调用对应一个瞬时事件，`listen_event` 可注册监听。事件按发布者分工：Core 发布 before 请求事件（source 含 `initiator_cid`），Memory/设备/Core 发布 after 事实事件（payload 含 `actor_cid`）。10 条指令都有 before 请求事件，10 条在成功后各产生一条 after 事实事件。监听器是 `ctrl.type="handler"` 节点：`content` 是处理器代码，`condition` 数据叶子声明条件（事件/相位/目标/来源），每次事件在全新受限命名空间执行、无状态。用户态对话只能用命名条件子集（`inbox` / `self.lifecycle`），内核态可以写完整条件。监听注册的内存目标授权不在内核：Core 不做节点所有者判定，由软件层的 Guard 监听器在 `listen_event` 的 before 事件上按解析后的条件裁决（没有装 Guard 时注册不受限）。事件匹配与所有权判定用 canonical 目标（跟随链接与别名的真实地址），处理器看到的目标仍是请求别名。载荷分 normal/kernel 两级：normal 给来源对话快照与目标的类型/描述/ctrl/祖先链，kernel 级（只有内核态对话可注册）追加目标完整数据与来源对话上下文。监听器按 `priority` 降序、同优先级按注册顺序执行，首个 `allow`/`replace` 短路（`allow` 放行原指令、只有 kernel 级可返回；normal 级返回 `allow` 按处理器错误处理）。处理器可返回 `notify` 由 Core 内部投递并唤醒目标，但禁止自我投递。before 处理器失败会以 `handler_error` 事件结果返回，原指令不执行、已收集 notify 仍投递。事件条件（ECA 的 C）、事件持久化/重放、事件总线、定时器等仍在设计/后续计划中。
+每个工具调用产生 `<op>.request` 瞬时请求事件，成功提交后再产生 `<op>.result` 结果事件；事件不落盘。事件树以根来源为起点，每个节点是父来源下的一条独立分支；`process` 只改自己的 values/flags 或 drop，兄弟分支与原文不受影响；`observe` 只在结果侧观察并请求 notify。原文始终作为一条分支存在，输入采用位置默认取原文，也可绑定到同一请求树中的分支；未命中/drop/出错回退原文并在 `adopted` 中报告。每个请求的最终事件先交给 OS 配置的独立评分处理器（各自只读副本，状态 allow/reject/error/skipped），再由该操作唯一的最终策略处理器读取评分表与最终事件做最终 allow/reject；内核不规定合取/析取，评分错误不自动阻断，最终策略错误/缺失阻断。flags 是数据，不是权限。节点有 `access`/`attach`/`allow_roles`/`child_window`/`can_republish`；镜像可建公共或相对订阅者的总线，不设统一的“普通对话只能监听自身”规则。策略/评分配置与节点变化持久化为事件配置（快照版本 6、日志效果 `event_config_replace`），恢复不重跑处理器。
 
 **中断 (Interrupt)**:
 外部发起的控制权转移请求。与事件分工不同：**事件通知"发生了什么"，中断夺取"下一个执行谁"**。外部线程可挂起中断；Core 在安全点（一轮推理含该轮产生的全部指令执行完之后，与预算中断用的是同一边界）派发：把执行权交给向量指向的对话，被打断的活跃对话插回就绪队列**队首**，让出后先跑；派发时把中断 payload 作为正文投进目标输入批次。没有注册向量、目标不存在或已关闭 → 丢弃（原因记 stderr）；同类型已有未派发的挂起中断时去重。当前向量名：面板的 `operator`、guest 角色 `resume` / `idle` / `shutdown`。console 宿主把 `idle` 向量注册为面板对话（面板在操作员通道上阻塞等待，系统即空闲态）；resume 模式下宿主用 `resume` 中断唤醒 `guest-resume`；操作员的关机请求经 `shutdown` 中断通知镜像声明的处理程序（中断是 VM 通知软件的通道），OS 收尾后写 `$MEM.sys.power.state`，其 `off` 边沿是正常断电边界（VM 唯一读取的 OS 节点）。stopping 期间，VM 的关机预算把非 shutdown 对话共享的一份固定 `instruction_budget` 用尽时补一枚 `shutdown` 中断（处理程序自己的指令不扣），系统先空闲时也把空闲交给该处理程序；关机等待不依赖 guest 钟或宿主墙钟。优先级、屏蔽位，以及它与其他中断源（预算中断、事件 notify）的关系仍未实现。
@@ -134,7 +134,7 @@ _Avoid_: 聊天对象、对话伙伴
 _Avoid_: 模型注册表、白名单
 
 **生命周期三段**:
-内核启动的显式三步：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。`avm/persistence/boot.py` 是加载区，三段都收在那里，宿主通常只调 `boot(image_path)`。`boot(mode=auto|resume|reboot|reset)`（默认 `auto`：快照可读则等价 `resume`，否则等价 `reset`）选择世界从快照/快照世界段/原始镜像来；日志记录版本 5、快照版本 5，旧版本恢复输入被明确拒绝并提示 `reset`。声明了 `meta.guest_programs` 的镜像在冷启动 init 之后创建 guest 角色对话（`resume` / `idle` / `shutdown`）并注册同名中断向量；`resume` 角色冷启动休眠，只在 resume 模式下由宿主中断唤醒。
+内核启动的显式三步：**创建空核心**（`Core()`）→ **加载镜像**（`load_image(core, path)`，要求核心还没有对话）→ **启动核心**（`start_core(core)`：刷新模型目录；宿主可显式安装 API 失败策略，缺省走内核内置策略）。`avm/persistence/boot.py` 是加载区，三段都收在那里，宿主通常只调 `boot(image_path)`。`boot(mode=auto|resume|reboot|reset)`（默认 `auto`：快照可读则等价 `resume`，否则等价 `reset`）选择世界从快照/快照世界段/原始镜像来；日志记录版本 5、快照版本 6，旧版本恢复输入被明确拒绝并提示 `reset`。声明了 `meta.guest_programs` 的镜像在冷启动 init 之后创建 guest 角色对话（`resume` / `idle` / `shutdown`）并注册同名中断向量；`resume` 角色冷启动休眠，只在 resume 模式下由宿主中断唤醒。
 _Avoid_: 引导、初始化
 
 **根 (Root)**:
@@ -158,7 +158,7 @@ _Avoid_: 引导、初始化
 AVM 的安全基础。对话不知道内存地址就无法访问——不存在遍历根目录的操作。对话持有一份**对话能力（caps）**：模式（内核态/用户态）、组、根表、工具集与 `whoami_fields`。用户态对话看不到 `$MEM`，只知道自己的根表（软件授予的根、只读 `caps` 自述根与固定 `whoami` 根）。链接是"特定节点引用"的实现方式：内核态把真实地址或设备挂载为链接，对话只能通过链接访问目标内容，看不到真实路径。
 
 **控制面 (Control surface)**:
-`$MEM.control` 命令设备是内核唯一的控制写入口。写入一个 JSON 对象、一次一个动作（八条动作：对话 groups/roots/meta、监听器 priority/enabled、根注册表），未知动作与未知字段默认拒绝。动作直接改 Core 运行时对象，不在内存树生成节点，也不进 `persist_to`；每条动作有语义日志效果（`conversation_roots` / `conversation_groups` / `conversation_attrs` / `listener_modify` / `root_registry`）。只有根表含 `MEM` 的内核态对话能命名它，且它不可授予。`$MEM.conversations` / `$MEM.listeners` / `$MEM.roots` 是只读观测设备，旧字段写路径返回 `Error:`。授权交给镜像层事件监听器：写入是普通 `memory_write`，`before` 事件 target 是 `$MEM.control`，payload 的 `content` 是命令 JSON，可被 `allow`/`replace`。
+`$MEM.control` 命令设备是内核唯一的控制写入口。写入一个 JSON 对象、一次一个动作（对话 groups/roots/meta 与根注册表动作），未知动作与未知字段默认拒绝。动作直接改 Core 运行时对象，不在内存树生成节点，也不进 `persist_to`；每条动作有语义日志效果（`conversation_roots` / `conversation_groups` / `conversation_attrs` / `root_registry`）。只有根表含 `MEM` 的内核态对话能命名它，且它不可授予。`$MEM.conversations` / `$MEM.roots` 是只读观测设备，旧字段写路径返回 `Error:`。授权交给镜像层事件策略：控制面写入是普通 `memory_write`，其最终策略可读取目标 `$MEM.control` 与 content 命令 JSON 后拒绝或放行。
 
 **文件安全性**（设计中，未实现）:
 对话可以为其拥有的文件设定访问密码，阻止其他对话访问。可注册回调：当其他对话尝试访问受保护文件时，所有者获得通知。

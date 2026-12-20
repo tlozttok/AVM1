@@ -1,9 +1,9 @@
 """内核信息与控制设备。
 
-观测面：$MEM.conversations / scheduler / memory / monitor / history / listeners /
+观测面：$MEM.conversations / scheduler / memory / monitor / history / roots /
 roots / caps / whoami / module_catalog / spaces（只读）。
 控制面：$MEM.control 是唯一写入口（命令设备：一条 JSON 命令、一个动作、默认拒绝）；
-conversations / listeners / roots 的旧字段写路径已关闭，写入返回 Error。
+conversations / roots 的旧字段写路径已关闭，写入返回 Error。
 设备只做结构校验，授权由镜像层事件监听器承担。
 """
 
@@ -442,95 +442,6 @@ class MemorySummaryDevice(MemoryDevice):
         raise VMMemoryError("$MEM.memory 只读摘要；读取具体路径请用 memory_read")
 
 
-class _ListenerProxy:
-    """$MEM.listeners.<id> 的字段写代理。"""
-
-    def __init__(self, device, listener_id):
-        self._device = device
-        self._listener_id = listener_id
-
-    def __getitem__(self, field):
-        return self._device._read_field(self._listener_id, field)
-
-    def __setitem__(self, field, value):
-        _raise_read_only("$MEM.listeners")
-
-
-class ListenersDevice(MemoryDevice):
-    """$MEM.listeners：只读监听器列表/详情；写走 $MEM.control。"""
-
-    READABLE_FIELDS = ("priority", "enabled", "event_type", "target", "phase", "tier", "handler_ref")
-
-    def __init__(self, core):
-        self._core = core
-
-    def pretend_as_type(self):
-        return "str"
-
-    @staticmethod
-    def _format(l):
-        text = (
-            f"listener_id={l['listener_id']} owner_cid={l['owner_cid']} "
-            f"event_type={l['event_type']} phase={l.get('phase', 'all')} "
-            f"target={l['target']} handler_ref={l['handler_ref']} "
-            f"enabled={l.get('enabled', True)} "
-            f"priority={l.get('priority', 0)} tier={l.get('tier', 'normal')}"
-        )
-        if l.get("error_count"):
-            text += f" error_count={l['error_count']} last_error={l.get('last_error', '')}"
-        return text
-
-    def to_llm_string(self):
-        lines = ["  " + self._format(l) for l in self._core.events.listeners]
-        return "监听器列表:\n" + ("\n".join(lines) if lines else "（无）")
-
-    def _record(self, listener_id: int) -> dict:
-        for l in self._core.events.listeners:
-            if l["listener_id"] == listener_id:
-                return l
-        raise VMMemoryError(f"监听器 {listener_id} 不存在")
-
-    @staticmethod
-    def _parse_id(raw):
-        try:
-            return int(raw)
-        except (TypeError, ValueError):
-            raise VMMemoryError(f"listener_id 必须是数字: {raw}")
-
-    def _read_field(self, listener_id: int, field: str):
-        record = self._record(listener_id)
-        if field == "priority":
-            return str(record.get("priority", 0))
-        if field == "enabled":
-            return "true" if record.get("enabled", True) else "false"
-        if field in ("event_type", "target", "phase", "tier", "handler_ref"):
-            return str(record.get(field, ""))
-        raise VMMemoryError(
-            f"$MEM.listeners.<id> 字段只支持 {list(self.READABLE_FIELDS)}，得到 {field!r}"
-        )
-
-    # ------------------------------------------------------------------
-    # 设备接口
-    # ------------------------------------------------------------------
-
-    def __getitem__(self, key):
-        return _ListenerProxy(self, self._parse_id(key))
-
-    def resolve_path(self, path):
-        if not path:
-            raise VMMemoryError("$MEM.listeners 根路径请直接读设备自述")
-        listener_id = self._parse_id(path[0])
-        if len(path) == 1:
-            return self._format(self._record(listener_id))
-        if len(path) == 2:
-            return self._read_field(listener_id, path[1])
-        raise VMMemoryError("$MEM.listeners 支持 <id> 与 <id>.<字段>")
-
-    def set_value(self, value):
-        _raise_read_only("$MEM.listeners")
-
-    def authorize_listener(self, event_type, remainder, owner_cid):
-        return _caller_is_kernel(self._core, owner_cid)
 
 
 class RootsDevice(MemoryDevice):
@@ -640,8 +551,6 @@ class ControlDevice(MemoryDevice):
         "set_conversation_roots": ("cid", "roots"),
         "set_conversation_meta": ("cid", "meta"),
         "set_conversation_meta_key": ("cid", "key", "value"),
-        "set_listener_priority": ("listener_id", "priority"),
-        "set_listener_enabled": ("listener_id", "enabled"),
         "replace_root_registry": ("roots",),
         "set_root": ("name", "target"),
     }
@@ -661,11 +570,9 @@ class ControlDevice(MemoryDevice):
             "  set_conversation_roots {cid, roots}           # roots 是 {根名: \"$MEM...\"}\n"
             "  set_conversation_meta {cid, meta}             # meta 是 {字符串: 字符串}\n"
             "  set_conversation_meta_key {cid, key, value}\n"
-            "  set_listener_priority {listener_id, priority} # 0..10000\n"
-            "  set_listener_enabled {listener_id, enabled}   # true/false\n"
             "  replace_root_registry {roots}                 # 整体替换根注册表\n"
             "  set_root {name, target}                       # 单条根注册表\n"
-            "conversations / listeners / roots 的字段写已关闭；未知动作默认拒绝。"
+            "conversations / roots 的字段写已关闭；未知动作默认拒绝。"
         )
 
     def resolve_path(self, path):
@@ -708,8 +615,6 @@ class ControlDevice(MemoryDevice):
         if action in ("set_conversation_groups", "set_conversation_roots",
                       "set_conversation_meta", "set_conversation_meta_key"):
             payload["cid"] = data.get("cid")
-        elif action in ("set_listener_priority", "set_listener_enabled"):
-            payload["listener_id"] = data.get("listener_id")
         elif action == "set_root":
             payload["name"] = data.get("name")
         return payload
@@ -753,23 +658,6 @@ class ControlDevice(MemoryDevice):
         conv.attrs = attrs
         self._core.note_effect("conversation_attrs", cid=cid, attrs=dict(attrs))
 
-    def _do_set_listener_priority(self, data):
-        listener_id = _control_int(data, "listener_id")
-        priority = data.get("priority")
-        if isinstance(priority, bool) or not isinstance(priority, int):
-            raise IllegalOperationError(f"priority 必须是非负整数，得到 {priority!r}")
-        if priority < 0 or priority > MAX_LISTENER_PRIORITY:
-            raise IllegalOperationError(
-                f"priority 必须在 0..{MAX_LISTENER_PRIORITY}，得到 {priority}"
-            )
-        self._core.events.admin_update(listener_id, priority=priority)
-
-    def _do_set_listener_enabled(self, data):
-        listener_id = _control_int(data, "listener_id")
-        enabled = data.get("enabled")
-        if not isinstance(enabled, bool):
-            raise IllegalOperationError(f"enabled 必须是布尔值，得到 {enabled!r}")
-        self._core.events.admin_update(listener_id, enabled=enabled)
 
     def _do_replace_root_registry(self, data):
         spec = _control_roots(data.get("roots"))

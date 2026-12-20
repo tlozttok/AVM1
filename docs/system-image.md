@@ -23,7 +23,7 @@ python -m avm.image <image.json>
 | `init` | 否 | 启动对话配置（缺省时不启动任何对话） |
 | `persist_to` | 否 | 运行结束后内存写回路径（相对镜像文件所在目录） |
 | `journal_to` | 否 | 回合级效果日志路径（JSONL；相对镜像文件所在目录）。声明后每个提交回合追加一条紧凑 JSON 记录，是持久化的依据；启动时按启动模式重放（`resume` 续代际，`reboot`/`reset` 归档当前日志并开新代际）。同步策略由 `meta.journal_sync` / `meta.journal_sync_turns` 控制。记录格式显式版本化，旧版本记录拒绝读取并提示 `reset` |
-| `snapshot_to` | 否 | 重启快照路径（相对镜像文件所在目录）。正常退出（`run()` 返回或运行者选择退出）时写一份；启动时按启动模式读取或归档。快照格式 `version=5`，旧版本拒绝恢复并提示 `reset`。`resume`/`reboot` 没有可读快照时拒绝启动，不静默退回冷启动 |
+| `snapshot_to` | 否 | 重启快照路径（相对镜像文件所在目录）。正常退出（`run()` 返回或运行者选择退出）时写一份；启动时按启动模式读取或归档。快照格式 `version=6`，旧版本拒绝恢复并提示 `reset`。`resume`/`reboot` 没有可读快照时拒绝启动，不静默退回冷启动 |
 
 ## mem 节点格式
 
@@ -206,7 +206,7 @@ init 强制内核态：程序 `ctrl.caps.mode` 声明 `user` 时装载报 `Image
 5. 解析并安装 `security` 段（根注册表；错误抛 `ImageError`），并校验 `meta.guest_programs` 的形状；
 6. 启动 init 对话（cid 0，`name`；LLM 入口或 PLM 入口），再按 `guest_programs` 创建 guest 对话。`init` 缺失或为空时给一行 stderr 诊断，不启动任何对话（guest 程序仍会创建）。
 
-启动模式决定第 6 步与日志怎么处理：`resume` 跳过 init/guest 创建，由快照恢复对话、内存、调度、监听器与设备表，再重放快照之后的日志尾部；`reboot` 只从快照恢复世界段（内存/安全配置/para/设备来源表）并重放日志尾部的世界类效果，然后重跑 init 与 guest 创建；`reset` 用原始镜像重跑 init，并把当前日志/快照归档后开新代际。`resume`/`reboot` 没有可读快照时拒绝启动并提示 `reset`；`auto`（默认）在快照可读时等价 `resume`，否则等价 `reset`，没有"镜像 + 日志重放"的冷启动路径。语义见 [runtime.md 的「启动模式与 guest 程序」](runtime.md#启动模式与-guest-程序)。
+启动模式决定第 6 步与日志怎么处理：`resume` 跳过 init/guest 创建，由快照恢复对话、内存、调度、事件配置与设备表，再重放快照之后的日志尾部；`reboot` 只从快照恢复世界段（内存/安全配置/para/设备来源表）并重放日志尾部的世界类效果，然后重跑 init 与 guest 创建；`reset` 用原始镜像重跑 init，并把当前日志/快照归档后开新代际。`resume`/`reboot` 没有可读快照时拒绝启动并提示 `reset`；`auto`（默认）在快照可读时等价 `resume`，否则等价 `reset`，没有"镜像 + 日志重放"的冷启动路径。语义见 [runtime.md 的「启动模式与 guest 程序」](runtime.md#启动模式与-guest-程序)。
 
 **启动核心**依次做：拉一次上游 `GET /models` 填模型目录（失败只警告，不拦启动）；缺省不装 API 失败策略（内核按余额不足暂停 / 上下文超限跳过对话 / 其余重试超过上限后暂停处置）；宿主传入 `api_error_policy` 时按旧语义覆盖（终端三选项：更新环境 / 继续 / 退出）。重试上限在镜像 `meta.api_error.max_retries`（默认 5），运行期也可改 `Core.api_error_max_retries`。
 

@@ -503,10 +503,14 @@ class ConsoleView:
         return {"ref": target, "node": _jsonable(self.core.unwrap(target, for_llm=False), node_view=True)}
 
     def listeners(self) -> dict:
-        from .events.engine import EventSystem
+        # 事件树只读投影；编辑通过 listen_event 工具动作完成，控制台不再提供写字段。
+        data = self.core.events.query(self.panel)
         return {
-            "listeners": [dict(l) for l in self.core.events.listeners],
-            "editable_fields": list(EventSystem.EDITABLE_FIELDS),
+            "listeners": data.get("nodes", []),
+            "roots": data.get("roots", []),
+            "ports": data.get("ports", {}),
+            "policies": data.get("policies", {}),
+            "editable_fields": [],
         }
 
     def devices(self) -> dict:
@@ -1107,9 +1111,7 @@ class Console:
     # -- 监听器管线 ----------------------------------------------------
 
     def patch_listener(self, listener_id: int, fields: dict) -> dict:
-        if not any(l["listener_id"] == listener_id for l in self.core.events.listeners):
-            raise KeyError(f"监听器 {listener_id} 不存在")
-        return self.core.events.update(listener_id, **fields)
+        raise ValueError("事件树节点编辑请通过 listen_event action=apply；控制台只提供只读查询")
 
 
 # ----------------------------------------------------------------------

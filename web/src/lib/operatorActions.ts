@@ -50,13 +50,7 @@ export function createCmd(systemRef: string, paraRef: string): OperatorAction {
   return action('create_cmd', { system_ref: systemRef, para_ref: paraRef })
 }
 
-export function listenerRegister(handlerRef: string, priority = 0): OperatorAction {
-  return action('listen_event', { action: 'listen', handler_ref: handlerRef, priority })
-}
 
-export function listenerCancel(listenerId: number): OperatorAction {
-  return action('listen_event', { action: 'cancel', listener_id: listenerId })
-}
 
 /** 节点键名规则与指令边界一致：非空、不含点号。 */
 export function isValidMemoryKey(key: string): boolean {

@@ -10,8 +10,8 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 
 | 层 | 提供什么 | 不做什么 |
 | --- | --- | --- |
-| Core（机制层） | 每对话根表与地址空间、能力数据（模式/组/根/工具集/自述字段集合）、工具面裁剪、10 条指令的 before/after 事件、载荷分级、监听器 priority/tier/决策动作、canonical 目标、内核设备控制面 | 不判断"谁可以访问哪个节点"、不做节点所有权判定、不内置 ACL 语法、不预置保护监听器、不强制引导顺序 |
-| 镜像层（策略层） | 初始 Python 程序建立内核态安全对话；安全对话注册监听器（含裁决监听注册的 Guard）、在节点 `ctrl` 里放权限数据、按事件载荷做 allow/replace；运行期用控制面调整组/根/监听器 | 不修改 Core 代码、不假定内置规则、不把设备读上下文当权限裁决依据 |
+| Core（机制层） | 每对话根表与地址空间、能力数据（模式/组/根/工具集/自述字段集合）、工具面裁剪、10 条指令的请求/结果来源、不可变事件分支树、输入采用位置、评分处理器与每操作唯一最终策略、总线开放策略、内核设备控制面 | 不判断"谁可以访问哪个节点"、不做节点所有权判定、不内置 ACL 语法、不预置保护策略、不强制引导顺序 |
+| 镜像层（策略层） | 初始 Python 程序建立内核态安全对话；安全对话建立事件节点/最终策略/总线开放策略、在节点 `ctrl` 里放权限数据、按事件视图作 allow/reject；运行期用控制面调整组/根 | 不修改 Core 代码、不假定内置规则、不把设备读上下文当权限裁决依据 |
 
 这条边界对应设计稿的"内核只提供可查、可拦、可分级的工具调用事件"。镜像作者写策略；Core 保证策略拿得到信息、拦得住操作。
 
@@ -77,13 +77,13 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 - 静态（编译期）与运行期 `__import__` 双层检查：白名单外模块、相对导入、子模块导入、star import、未导出的 `from` 名字都以 `SecurityError` 拒绝。
 - `$MEM.module_catalog` 是宿主挂载的只读目录设备（根摘要 + `<模块名>` JSON），回答「有什么模块、每个模块导出哪些名字」；`$MEM.caps.<cid>.imports` 给本对话的授予面。
 - **运行期注册**：宿主/内核态对话写 `$MEM.module_loader`（JSON 命令：file 或已安装 module + exports 名单）即把新库加入目录；注册只影响之后创建的新对话（已有对话的 caps 不追溯），`-1` 操作员对话例外——它是完整权限、非创建时固定，注册后刷新为当前完整目录。注册描述进快照 `module_specs` 与 journal 世界效果，重启恢复；审批流程留待下一步（描述里已记 sha256）。
-- 运行期不提供修改白名单的入口（与 `mode` / `tools` 一致）。事件处理器按**注册者对话**的白名单导入：注册时把 owner 对话的基线 ∪ `caps.imports` 抄进监听器记录（`listener["imports"]`），每次事件在全新命名空间按该快照检查；旧快照没有该字段时只有基线。
+- 运行期不提供修改白名单的入口（与 `mode` / `tools` 一致）。事件处理器按**创建者对话**的白名单导入：登记节点/策略时把基线 ∪ `caps.imports` 抄进代码/导入快照，每次调用在全新命名空间按该快照检查。
 
 ### 2.3 模式的实际差别
 
 - 根表：内核态含 `MEM`；用户态没有 `MEM`，因此无法命名内核设备、`$conv`/`$batch` 伪根与设备路径简写。
 - 工具面：由 `tools` 决定，与模式独立（模式不硬编码工具宇宙）。普通对话是否能有 `create_cmd`/`listen_event`/`close_conversation` 由镜像授予。
-- 事件注册：内核态可监听任意内存/cid 目标、可注册通配生命周期监听、可声明 `tier=kernel`/`priority>0`；用户态只能用命名条件子集（`inbox` / `self.lifecycle`）。内存目标不做所有者判定，授权由软件层 Guard 监听器裁决（见 5.3）。
+- 事件配置：内核态 OS 可管理任意节点、采用位置、评分/最终策略和公共总线；普通对话只能在自己可访问的总线与范围内挂节点、绑定自己的收件采用位置，角色需父节点 `allow_roles` 允许（见 5.5/5.6）。
 
 ## 3. 地址空间：根表、根注册表、动态授予根
 
@@ -128,59 +128,41 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 
 ## 5. 事件机制：策略的抓手
 
-### 5.1 事件与阶段
+### 5.1 请求与结果来源
 
-10 条指令都有 before 请求事件；成功的操作另有一条 after 事实事件。before 在参数校验之前分发，可被决策；after 只做审计与通知。
+10 个操作各有 `<op>.request` 请求根来源和成功后 `<op>.result` 结果根来源。请求事件进入事件树：节点 `bus` 原样转发，`process` 在本分支改 `values`/`flags` 或 drop；结果事件只允许 `bus`/`observe`，`observe` 可返回通知字符串列表。每个 `listen_event` 的 `apply`、`bind`、`policy` 也是 `listen_event` 请求并形成对应结果，`query` 只读不形成事件。
 
-### 5.2 载荷
+### 5.2 边界视图
 
-- `source.conversation`：发起者的 `cid/identity/name/mode/groups/is_sub/is_python/parent_cid/state/para_ref`。
-- `target_info`：目标的 `kind/ref/exists/type/meta/ctrl/ancestors/parent`；目标不存在时（make/追加）给 `longest_existing_prefix`；ancestors 只给 type/meta/ctrl 与 depth（不含真实路径，深度上限 32）；device 目标给设备自述；conversation/listener 目标给对应快照/摘要。
-- normal 级拿以上；kernel 级追加 `target_full`（目标完整 JSON 数据）与 `source_context`（来源对话最近 20 条消息，带 total/truncated）。
-- 内部 `target_ref`（canonical 真实目标）只用于匹配与 canonical 比较，不给处理器。
+处理器看到 `role`、`op`、`source`（UID/name/mode/groups）、`target` 描述（内存 ref 或会话 UID/name）、`facts`、`flags`、`params`；`process` 另有当前分支 `values`，评分/最终策略另有 `adopted` 和评分表。视图是独立深拷贝，不提供其他分支、其他处理器结果、canonical 真实内存路径或其他对话历史。节点和策略保存 `ctrl.type="handler"` 节点的代码与导入白名单快照；导入白名单按登记时创建者 `caps.imports` 固定，之后改内存节点不自动生效。
 
-### 5.3 监听器
+### 5.3 分支、采用位置与 flags
 
-- 处理器节点必须 `ctrl.type="handler"`，`content` 定义 `handle(event)` 返回 dict；注册时抄副本，改节点不自动生效。
-- 监听器是 `ctrl.type="handler"` 节点：`content` 是代码，`condition` 是声明式条件数据叶子（events/phase/target/source），注册时复制；`listen_event` 只提供 handler_ref/priority/tier，条件由节点声明。
-- 用户态对话只能用命名条件子集：`inbox`、`self.lifecycle`；内核态可以写完整条件（含 subtree/任意范围，用于全局访问表）。`target.kind="owned_by_owner"`、`source.cid` 与 preset `own_work.memory` / `own_nodes.memory` 已移除。
-- `tier`：`normal`（任何对话可注册）或 `kernel`（只有内核态对话可注册；拿完整载荷）。
-- `priority`：非负整数，降序执行；同优先级按注册顺序（listener_id）。`priority>0` 只有内核态可设置。
-- 决策动作（before）：`execute` 继续、`replace` 拒绝/改写（原指令不执行，调用者收到 `Interrupted:`）、`allow` 放行短路（原指令执行；只有 kernel 级可返回）。首个 allow/replace 短路；管道结束仍无决定则执行原指令。
-- 处理器可返回 `notify` 让 Core 内部投递并唤醒目标；禁止自我投递；用户态监听器只能通知注册者自己，内核态监听器可通知任意对话（策略层负责）。
-- 监听注册权限：`listen_event` 的新式路径**不做目标授权**——Core 没有节点所有权数据，也不调用设备 `authorize_listener`；策略整个交给软件层的 Guard 监听器（`listen_event` 的 before 事件带解析后的条件，Guard 可 `replace` 或 `allow`；镜像没装 Guard 时注册不受限）。用户态能干什么由命名条件子集限制（preset 只表达自己相关的目标），内核态可监听任意目标。设备 `authorize_listener` 钩子只在宿主侧旧注册/更新 API 上调用（见讨论区）。
+- 同一父来源下节点互不覆盖：每个节点得到父事件的独立副本。串联处理只在父子路径上发生；`order` 只定遍历/通知次序列。
+- 请求原文始终保留。输入采用位置：`send_instruction.content@<uid>`（别名 `inbox`）、`memory_write.content`、`edit_metadata.value`；没有可写字段的操作有 `<op>.request` 位置承载 flags。默认绑定 `original`；绑定到同一请求树的分支后，分支未匹配/drop/错误/失权时回退原文并在 `adopted` 中标出。可访问分支由节点 `access`/祖先访问策略约束。
+- flags 是可 JSON 序列化的普通数据，不是权限门，也不选择最终策略处理器或禁用评分处理器。`observe` 的 `notify_to` 固定：普通对话只能设为自身 UID，内核态可设为其他 UID；通知只在提交后的结果观察中入队。
 
-- `modify`/`cancel` 只允许注册者；modify 可改 handler_ref 与/或 priority，tier/target/event_type/phase 不可改。
-- 用户态对话不能关闭内核态对话（`Illegal:`）；关闭用户态对话仍受工具集与事件策略约束。
-- before 处理器失败 fail closed（原指令不执行、收到 `Error:`）；after 处理器失败 fail open（记录 stderr、跳过该处理器）。
+### 5.4 唯一最终策略与独立评分
 
-### 5.4 Guard 监听器
+- OS 为每个操作配置评分处理器数组（`name` 唯一，可选 `handler_ref`、`params`、`scope`）和一个最终策略处理器（或 null 表示默认放行）。评分处理器匹配最终事件后各拿独立只读副本，返回 `allow`/`reject`/`reason?`；错误存为 `error`，scope 不匹配存为 `skipped`。它们不短路、互不可见。
+- 最终策略处理器读取最终事件（含 flags、采用来源）和完整评分表，返回唯一的 `allow`/`reject`。内核不规定合取/析取；策略程序可以自行实现。缺失策略使用默认放行；最终策略出错/非法阻断；评分错误只是表项，不自动阻断。
+- 只有内核态调用者能执行 `listen_event action=policy` 改配置。配置变更本身也走 `listen_event` 请求的当前策略，通过后只影响后续操作；结果观察使用开始时的树。
 
-Guard 不是 Core 组件，而是镜像层的一个内核态监听器，用来把"谁可以注册监听"变成策略：
+### 5.5 总线开放与接入
 
-```python
-# $MEM.guard：ctrl.type="handler"，condition={"events":["listen_event"],"phase":["before"]}
-# 以 tier=kernel、priority>0 注册（register_condition / listen_event）。
-def handle(event):
-    condition = (event.get("payload") or {}).get("condition") or {}
-    target = condition.get("target") or {}
-    source = (event.get("source") or {}).get("conversation") or {}
-    if target.get("kind") in ("exact", "subtree") and source.get("mode") == "user":
-        return {"action": "replace", "response": "Guard: 用户态禁止监听内存路径"}
-    return {}
-```
+- 节点有 `access`（可访问人群）、`attach`（可挂下级的人群）、`allow_roles`、`child_window`（对直接子节点按所有者解析的额外范围模板）和 `can_republish`。节点 `scope` 支持 target 的 `self`/`exact`/`subtree`/`uid`/`uids`/`any` 和 source 的 `mode`/`groups`。
+- 可见性和事件边按祖先链求交；子节点不能在父窗口之外收事件。改变祖先策略只影响后续求值，节点不自动删除。管理者开放公共或分组总线后，普通对话可在窗口内订阅其他成员事件；不存在统一的“用户只能监听自身事件”限制。根来源只允许内核态直接接入。
+- 关闭对话或移除节点会级联移除子树并重置指向它们的采用位置；查询不可访问节点返回与不存在相同的不可用错误。
 
-- 放行返回 `{}`（不做决定，管道继续）；只有确实要短路后续监听器时才返回 `{"action": "allow"}`。
-- 解析后的 `condition` 带 `events` / `phases` / `target`（`exact`/`subtree` 的 `refs` 已 canonical 化）/ `source`（`mode`/`groups`）。
-- `listen_event action=listen` 的 before 事件目标就是条件目标的 canonical ref：`exact`/`subtree` 为内存/设备地址，`cid_owner`/`self_lifecycle` 为 `cid:<cid>`，无 target 为 `"*"`。
-- `EventSystem.register` 是宿主/内部受信任入口，不经过 Guard；Guard 只管对话的 `listen_event` 指令。
+### 5.6 管理动作
 
+`query`、`apply`（原子批）、`bind`、`policy` 四种动作见 `docs/runtime.md` 的“事件树与最终策略”。旧的 `listen/modify/cancel`、`condition`、`priority`、`tier`、`allow/replace/execute` 和 Guard 监听器方案已移除；权限策略直接由总线开放、节点角色/范围和最终策略程序表达。
 
 ## 6. 内核设备
 
 | 类 | 设备 | 语义 |
 | --- | --- | --- |
-| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots`、`$MEM.spaces` | 读运行时状态；写入返回 `Error:` |
+| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.roots`、`$MEM.spaces` | 读运行时状态；写入返回 `Error:` |
 | 控制 | `$MEM.control` | 唯一控制写入口；一条 JSON 命令、一个动作、默认拒绝 |
 | 能力自述（只读） | `$MEM.caps` | 用户态经保留根 `caps` 读自己的能力摘要（含 `imports` 的基线与授予面）；自己读取时按 `whoami_fields` 过滤 |
 | 自述（只读） | `$MEM.whoami` | 按读取上下文的调用者返回对话基础信息摘要；`$whoami` 根固定指向它，字段由 `whoami_fields` 决定 |
@@ -188,7 +170,7 @@ def handle(event):
 | 注册入口（命令） | `$MEM.module_loader` | 写 JSON 命令注册新模块；单一用途，不并入 `control` |
 | 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核设备分开 |
 
-`conversations` / `listeners` / `roots` / `caps` / `whoami` / `control` / `module_loader` 是内核保留设备，不能作为普通根授予；镜像 `security.roots`、运行期 `set_conversation_roots` 与 `replace_root_registry` 都校验这一点。`$MEM.spaces` 是按活对话路径投影的只读空间映射，可按整个设备授予根，设备内部路径不能作为根目标。
+`conversations` / `roots` / `caps` / `whoami` / `control` / `module_loader` 是内核保留设备，不能作为普通根授予；镜像 `security.roots`、运行期 `set_conversation_roots` 与 `replace_root_registry` 都校验这一点。`$MEM.spaces` 是按活对话路径投影的只读空间映射，可按整个设备授予根，设备内部路径不能作为根目标。
 
 ### 6.1 `$MEM.control`
 
@@ -200,32 +182,30 @@ def handle(event):
 | `set_conversation_roots` | `cid`, `roots` | 整体替换非 core 根表；Core 自述根 `caps` 与固定的 `whoami` 保留并标 `core: true`；记 `conversation_roots` |
 | `set_conversation_meta` | `cid`, `meta` | 整体替换自由元数据进 `Conversation.attrs`；记 `conversation_attrs` |
 | `set_conversation_meta_key` | `cid`, `key`, `value` | 单键写入自由元数据；记 `conversation_attrs` |
-| `set_listener_priority` | `listener_id`, `priority` | 非负整数，上限 10000；记 `listener_modify` |
-| `set_listener_enabled` | `listener_id`, `enabled` | `true` / `false`；记 `listener_modify` |
 | `replace_root_registry` | `roots` | 整体替换根注册表；记世界类 `root_registry` |
 | `set_root` | `name`, `target` | 单条新增/替换根注册表；记世界类 `root_registry` |
 
 规则：
 
-- 未知 action、未知字段、缺字段、类型/范围错误 → `Illegal:`；目标不存在/已关闭 → `Error:`；被安全监听器 replace → `Interrupted:`。没有批量命令。
-- 写入是普通 `memory_write`，before target 是 `$MEM.control`，payload 的 `content` 是命令 JSON；镜像层 Guard 解析 `action` 做 allow/replace。设备自己做动作白名单与结构校验。
+- 未知 action、未知字段、缺字段、类型/范围错误 → `Illegal:`；目标不存在/已关闭 → `Error:`；被最终策略拒绝 → `Error:`。没有批量命令。
+- 写入是普通 `memory_write`，最终策略可读目标 `$MEM.control`、`values.content` 命令 JSON 与评分表后拒绝或放行。设备自己做动作白名单与结构校验。
 - 真相同上：改 Core 运行时对象，不写内存树；控制字段不进 `persist_to`，由日志效果/快照/内核转储保存。
-- 对话动作用 `cid`，监听器动作用 `listener_id`；控制动作不接受 UID。
+- 对话动作用 `cid`；事件节点/策略通过 `listen_event` 管理，不使用独立 listener_id 控制动作。
 - 只有根表含 `MEM` 的内核态对话能命名；`control` 不可授予。
 
-旧写路径（`$MEM.conversations.<cid>.groups/roots/meta`、`$MEM.listeners.<id>.priority/enabled`、`$MEM.roots`）已关闭，写入返回 `Error: ... 是只读设备；写走 $MEM.control`。
+旧写路径（`$MEM.conversations.<cid>.groups/roots/meta`、`$MEM.roots`）已关闭，写入返回 `Error: ... 是只读设备；写走 $MEM.control`。
 
-`$MEM.conversations` / `$MEM.listeners` / `$MEM.roots` 的读形态不变（见运行时文档的字段表）；它们现在是只读观测设备。
+`$MEM.conversations` /  `$MEM.roots` 的读形态不变（见运行时文档的字段表）；它们现在是只读观测设备。
 
 ## 7. 写一个镜像层安全程序
 
 ### 7.1 引导顺序
 
-Core 不预置保护监听器，也不强制顺序。镜像的初始程序应显式完成：
+Core 不预置保护策略，也不强制顺序。镜像的初始程序应显式完成：
 
 1. 建好权限数据节点（`ctrl.acl.*`、组标签、受保护节点）；
 2. 建好处理器节点（`ctrl.type="handler"`）；
-3. 注册保护监听器（内存读写、监听注册、对话创建/关闭、控制面写入）；
+3. 安装总线开放策略与最终策略（内存读写、事件配置变更、对话创建/关闭、控制面写入）；
 4. 再创建用户态对话、开放写入面。
 
 顺序错误的后果是真实存在：先创建用户对话再注册保护，早期操作不受策略约束。这是镜像作者的责任。
@@ -239,59 +219,53 @@ ctrl.acl.read  = {"allow": [{"group": "worker"}, {"cid": 3}], "deny": [{"cid": 9
 ctrl.acl.write = {"allow": [{"group": "worker"}], "deny": []}
 ```
 
-规则项支持 `cid` 与 `group`；`deny` 与 `allow` 的取舍由处理器代码决定（推荐 deny 优先）；多条监听器规则冲突由 priority 顺序裁决。
+规则项支持 `cid` 与 `group`；`deny` 与 `allow` 的取舍由处理器代码决定（推荐 deny 优先）；多个评分处理器的结果交给唯一最终策略程序决定。
 
-### 7.3 处理器示例
+### 7.3 最终策略示例
+
+在新事件树中，访问表检查应写成某操作的最终策略处理器（或评分处理器 + 最终策略），不再返回 `allow`/`replace`：
 
 ```python
-def handle(event):
-    info = event.get("target_info") or {}
-    ctrl = info.get("ctrl") or {}
-    source = (event.get("source") or {}).get("conversation") or {}
-    if source.get("mode") == "kernel":
-        return {}  # 内核态监督对话越过 ACL
-    groups = source.get("groups") or []
-    cid = source.get("cid")
-    acl = json.loads(ctrl.get("acl.read") or "{}")
-    def match(rule):
-        return rule.get("cid") == cid or rule.get("group") in groups
-    if any(match(r) for r in (acl.get("deny") or [])):
-        return {"action": "replace", "response": "ACL 拒绝读取"}
-    if any(match(r) for r in (acl.get("allow") or [])):
-        return {"action": "allow"}
-    return {"action": "replace", "response": "ACL 默认拒绝读取"}
+def handle(view):
+    if view["source"]["mode"] == "kernel":
+        return {"decision": "allow"}
+    ref = (view.get("target") or {}).get("ref", "")
+    acl = view["params"].get("acl") or {}
+    groups = view["source"].get("groups") or []
+    if ref in (acl.get("deny") or []):
+        return {"decision": "reject", "reason": "ACL 拒绝读取"}
+    if ref in (acl.get("allow") or []):
+        return {"decision": "allow"}
+    return {"decision": "reject", "reason": "ACL 默认拒绝读取"}
 ```
 
-这段处理器由镜像作者在初始程序里注册；ACL 是镜像层策略，Core 只提供 before 事件与解析后的条件（见 7.1 与 7.4）。
+由内核态镜像程序通过 `listen_event(action="policy", op="memory_read", policy={"handler_ref": ..., "params": ...}, assessors=[...])` 安装。最终策略可以读取评分处理器表并自行决定合取、析取或忽略；节点 flags 只能作为数据，不能跳过它。
 
 ### 7.4 自保护清单
 
-策略层自己的配置也要被策略保护：
-
-- 监听注册：`listen_event` 的 before 事件检查请求者模式、目标、tier/priority；
-- 优先级：`priority>0` 与 tier=kernel 只有内核态可设置；安全对话占据高优先级；
-- 处理器代码：注册时抄副本，之后改内存节点不影响已注册监听器；
-- 权限数据：`ctrl.acl.*` 的 `memory_write`/`edit_metadata` before 由安全监听器保护；
-- 对话元数据：控制面 `.groups`/`.roots`/`.meta` 写入会改变权限判定依据，安全监听器要保护（尤其 `.roots` 授予与撤销）；
-- 控制面设备：只有内核态对话能命名；内核态之间按镜像层策略分工。
+- 总线开放策略：节点 `access`/`attach`/`allow_roles`/`child_window`/`can_republish` 限制谁能在哪条来源下挂何种角色、看见哪些事件；节点所有者与内核态 OS 管理。
+- 最终策略：`listen_event action=policy` 只有内核态可写；当前策略决定这次配置修改是否提交，修改只影响后续事件。
+- 处理器代码：节点和策略保存代码/导入快照，改内存节点不会自动更新已登记配置。
+- 数据有效性：修改 `memory_write.content`、`edit_metadata.value`、`send_instruction.content` 的节点只在采用位置绑定后生效；原分支保留，权威限制放在访问/采用可选来源或最终策略上。
+- 权限数据：`ctrl.acl.*` 等策略数据应通过控制面/节点策略保护，别让普通分支改写；flags 不是权限依据。
+- 控制面：只有内核态对话能命名 `$MEM.control`；写入是普通 `memory_write`，可由最终策略检查目标和内容。
 
 ### 7.5 错误契约
 
 | 前缀 | 含义 | 来源 |
 | --- | --- | --- |
-| `Error:` | 可判定失败（不存在/未授权/处理失败） | 指令参数校验、设备校验、before handler_error |
-| `Illegal:` | 语法/契约违规 | 指令边界、控制面非法字段 |
-| `Interrupted:` | 被监听器 `replace` 拦截 | before 决策 |
+| `Error:` | 可判定失败或最终策略拒绝 | 指令校验、采用失败、最终策略拒绝/失败 |
+| `Illegal:` | 语法/契约违规或权限不合法 | 指令边界、节点/策略配置管理、控制面 |
+| `Interrupted:` | 旧监听器动作的拒绝前缀，已随旧事件系统移除 | — |
 
-after 处理器失败不改变结果、只记录 `error_count`/`last_error` 与 stderr。
+分支 `process` 出错只丢弃该分支并允许采用位置回退原文；评分处理器出错记为 `error` 评分项；最终策略出错或返回非法时操作不提交、不发结果事件。`observe` 出错只丢弃该节点的通知。
 
 ## 8. 当前边界（未实现）
 
-- `mode` / `tools` / `imports` / `whoami_fields` 运行期写入（前者控制面只读，`whoami_fields` 只在创建时由父能力与程序节点确定）。
-- 监听器 `.handler_ref` 控制面写入（用 `listen_event action=modify`）。
+- `mode` / `tools` / `imports` / `whoami_fields` 运行期写入（控制面只读，`whoami_fields` 只在创建时确定）。
 - 节点级内存访问权限（密码、访问回调等）未实现；设备 `authorize_access` 不做。
-- 整棵子树删除、授予根的自动回收；事件持久化、条件触发、定时器。
-- Guard 监听器没有内置实现：镜像作者要自己注册（Core 只提供 `listen_event` before 事件与解析后的条件）；`images/base` 目前没有 Guard，监听注册默认放行。
+- 任意多输入值图、异步策略处理器/待决请求、逐节点私有状态、事件持久化与重放、定时器未实现。
+- 事件树关闭级联、采用绑定和最终策略配置已持久化；旧监听器配置不迁移。
 - 安全对话的自动初始化/监督（Core 不预置；镜像作者负责）。
 - 多对话共享 ACL 数据的统一格式（当前是约定，不是 Core 校验的 schema）。
 
@@ -305,5 +279,5 @@ after 处理器失败不改变结果、只记录 `error_count`/`last_error` 与 
 
 ## 讨论区
 
-- **设备目标的监听注册授权**：`listen_event` 的新式条件路径目前不调用设备 `authorize_listener`（该钩子只在宿主侧 `EventSystem.register/update` 上生效），所以内核态对话可以在未经设备同意时监听设备路径；用户态受 preset 限制表达不了设备目标。设备策略应该继续由设备钩子强制、还是统一交给 Guard 按 canonical target 裁决，需要作者决定。
-- **用户态自定义条件的缺口**：节点所有权删除后，用户态仍只能用 preset，无法直接表达内存目标；因此按 caps/roots 做策略的 Guard 目前只能看到内核态注册的内存监听。是否放开用户态自定义条件是事件子集策略问题。
+- **原 Guard / 条件监听方案**：已由不可变事件树、独立评分处理器、每事件唯一最终策略和总线开放策略替代；旧 `listen_event listen/modify/cancel`、`condition`、`priority`、`tier`、`allow/replace` 不再提供。
+- **设备事件钩子**：旧 `emit_device_event` 与设备 `after_event` 尚未迁入新事件层；当前由操作根和结果来源统一产生请求/结果事件。

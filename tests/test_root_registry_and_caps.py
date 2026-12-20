@@ -4,7 +4,7 @@ import json
 
 
 from avm.capabilities import ALL_TOOL_NAMES
-from avm.core import Core, CreateInstruction, MemoryReadInstruction, MemoryWriteInstruction
+from avm.core import Core, CreateInstruction, MemoryReadInstruction, MemoryWriteInstruction, ListenEventInstruction
 from avm.types import MetaDict, MetaList, StrNode
 
 
@@ -133,36 +133,35 @@ class TestRuntimeRootRegistry:
         text = _write(core, user, "$MEM.roots", '{"lib": "$MEM.lib"}')
         assert text.startswith("Error:") and "根" in text
 
-    def test_before_listener_can_block_registry_write(self):
+    def test_final_policy_can_block_registry_write(self):
         core, root = _core()
         core.mem["h"] = MetaDict(
-            data={"content": "def handle(event):\n    return {'action': 'replace', 'response': 'no'}\n"},
+            data={"content": "def handle(view):\n    if 'replace_root_registry' in str(view['values'].get('content')):\n        return {'decision': 'reject', 'reason': 'no'}\n    return {'decision': 'allow'}\n"},
             ctrl={"type": "handler"},
         )
-        core.events.register(0, "memory_write", "$MEM.control", "$MEM.h",
-                             phase="before", tier="kernel", kernel_mode=True)
+        resp = ListenEventInstruction("le", root.cid, {
+            "action": "policy", "op": "memory_write",
+            "policy": {"handler_ref": "$MEM.h"}, "assessors": [],
+        })
+        resp.execute(core, root)
+        assert root.user_batch.tool_responses[-1].content.startswith("操作")
         text = _control(core, root, {
             "action": "replace_root_registry", "roots": {"lib": "$MEM.lib"},
         })
-        assert text == "Interrupted: no"
+        assert text.startswith("Error: 最终策略拒绝")
         assert core.root_registry == {}
 
-    def test_after_event_is_minimal(self):
+    def test_result_trace_is_minimal(self):
         core, root = _core()
         seen = []
         core.events.add_observer(seen.append)
-        core.mem["h"] = MetaDict(data={"content": "def handle(event):\n    return {}\n"},
-                                 ctrl={"type": "handler"})
-        core.events.register(0, "memory_write", "$MEM.control", "$MEM.h",
-                             phase="after", kernel_mode=True)
         _control(core, root, {
             "action": "replace_root_registry", "roots": {"lib": "$MEM.lib"},
         })
-        after = [e for e in seen if e["event_type"] == "memory_write" and e["phase"] == "after"]
-        assert after
-        assert after[-1]["target"] == "$MEM.control"
-        assert after[-1]["payload"]["action"] == "replace_root_registry"
-        assert "root_registry" not in after[-1]["payload"]
+        results = [e for e in seen if e["event_type"] == "memory_write" and e["phase"] == "result"]
+        assert results
+        assert results[-1]["target"] == {"kind": "memory", "ref": "$MEM.control"}
+        assert "root_registry" not in results[-1]["facts"]
 
 
 class TestCapsSelfDescription:

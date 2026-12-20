@@ -54,7 +54,7 @@ def _finish(core, conv, result="结果"):
 class TestWaitingParentIsNotWoken:
     def test_notify_only_queues_while_waiting(self):
         core, parent, other, sub = _parent_with_sub()
-        core.events.deliver_notifies({"notify": [{"cid": parent.cid, "content": "事件消息"}]})
+        core.events._deliver_notifications([{"uid": parent.uid, "content": "事件消息"}])
         assert parent.user_batch.user_contents == ["事件消息"]
         assert parent.cid in core.dormant_ids(), "等待返回的父对话不能被 notify 唤醒"
         assert parent.cid not in core.ready_ids()

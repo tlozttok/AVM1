@@ -808,46 +808,14 @@ def _effect_delivery(core, effect) -> None:
         target.user_batch.add_user_content(content)
 
 
-def _effect_listener_register(core, effect) -> None:
-    from ..events.engine import listener_from_snapshot
-
-    data = effect.get("listener")
+def _effect_event_config_replace(core, effect) -> None:
+    data = effect.get("config")
     if not isinstance(data, dict):
-        raise VMMemoryError("listener_register 缺少 listener 载荷")
-    listener = listener_from_snapshot(data)
-    core.events.listeners.append(listener)
-    listener_id = listener.get("listener_id")
-    core.events.reserve_listener_id(listener_id)
-
-
-def _effect_listener_modify(core, effect) -> None:
-    from ..events.engine import listener_from_snapshot
-
-    listener_id = effect.get("listener_id")
-    replacement = listener_from_snapshot(effect["listener"])
-    for index, listener in enumerate(core.events.listeners):
-        if listener.get("listener_id") == listener_id:
-            core.events.listeners[index] = replacement
-            return
-    raise VMMemoryError(
-        f"listener_modify 的目标监听器 {listener_id} 不存在：日志与镜像/快照不匹配"
-    )
-
-
-def _effect_listener_cancel(core, effect) -> None:
-    listener_id = effect.get("listener_id")
-    core.events.listeners = [
-        listener for listener in core.events.listeners
-        if listener.get("listener_id") != listener_id
-    ]
-
-
-def _effect_listener_cancel_all(core, effect) -> None:
-    owner_cid = effect.get("owner_cid")
-    core.events.listeners = [
-        listener for listener in core.events.listeners
-        if listener.get("owner_cid") != owner_cid
-    ]
+        raise VMMemoryError("event_config_replace 缺少 config 载荷")
+    try:
+        core.events.load_config(data)
+    except Exception as e:
+        raise VMMemoryError(f"event_config_replace 配置不合法：{e}") from e
 
 
 def _effect_device_mount(core, effect) -> None:
@@ -918,10 +886,7 @@ _EFFECTS = {
     "conversation_close": _effect_conversation_close,
     "conversation_delete": _effect_conversation_delete,
     "delivery": _effect_delivery,
-    "listener_register": _effect_listener_register,
-    "listener_modify": _effect_listener_modify,
-    "listener_cancel": _effect_listener_cancel,
-    "listener_cancel_all": _effect_listener_cancel_all,
+    "event_config_replace": _effect_event_config_replace,
     "device_mount": _effect_device_mount,
     "device_unmount": _effect_device_unmount,
     "module_register": _effect_module_register,
@@ -939,8 +904,7 @@ CONVERSATION_EFFECTS = frozenset({
     "conversation_create", "conversation_roots", "conversation_groups",
     "conversation_attrs", "conversation_close", "conversation_delete",
     "delivery",
-    "listener_register", "listener_modify", "listener_cancel",
-    "listener_cancel_all",
+    "event_config_replace",
 })
 if set(_EFFECTS) != (WORLD_EFFECTS | CONVERSATION_EFFECTS):  # pragma: no cover - 开发期自检
     raise RuntimeError(

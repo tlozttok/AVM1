@@ -149,12 +149,6 @@ def build(port: int, host: str, tick: float) -> None:
     outputs.attach_core(core)
     core.mem.mount("state.log", StringDevice("最后一行"))
 
-    # 监听器编辑界面要有一条可改的记录；用不会触发的 memory_delete 事件。
-    core.events.register(
-        owner_cid=0, event_type="memory_delete", target="$MEM.state.tick",
-        handler_ref="$MEM.handlers.guard", phase="before",
-    )
-
     def emit_output():
         seq = 0
         while True:
@@ -167,6 +161,9 @@ def build(port: int, host: str, tick: float) -> None:
 
     init = core.start("你是 init 对话，按脚本行动。", "开始", "$MEM.model_params")
     init.name = "init"
+    core.events.tree.add(init, {
+        "parent": "memory_write.request", "role": "bus", "name": "audit",
+    })
 
     shell = core.start("你是 shell 服务对话，按脚本回声。", "", "$MEM.model_params")
     shell.name = "shell"

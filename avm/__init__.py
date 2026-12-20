@@ -4,7 +4,6 @@ from .core import Core, LMU, \
     MemoryReadInstruction, MemoryWriteInstruction, MemoryMakeInstruction, \
     EditMetadataInstruction, SendInstruction, CloseInstruction, ListenEventInstruction
 from .events.engine import EventSystem, EVENT_TYPES
-from .info_devices import ListenersDevice
 from .memory.tree import Memory
 from .types import MetaDict, MetaList, LinkNode, Conversation, UserMessageBatch, \
     SystemMessage, UserMessage, AssistantMessage, ToolMessage, message_to_api_dict

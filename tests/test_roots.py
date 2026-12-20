@@ -165,27 +165,30 @@ class TestRestrictedConversation:
         core._turn_events.clear()
         _call(core, conv, "memory_make", {"ref": "$work", "key": "x", "mem_type": "str"})
         targets = [e.get("target") for e in core._turn_events
-                   if e.get("event_type") == "memory_make" and e.get("phase") == "after"]
-        assert targets == ["$work.x"]
+                   if e.get("event_type") == "memory_make" and e.get("phase") == "result"]
+        assert targets and targets[-1]["kind"] == "memory"
+        assert targets[-1]["ref"] == "$work.x"
 
-    def test_listener_registration_resolves_alias(self):
-        from avm.types import MetaDict as MD
-
+    def test_user_can_attach_observe_node_with_alias_handler(self):
         core, conv = _core()
         core.mem["ws"] = MetaDict(data={})
-        core.mem["handler"] = MD(
-            data={"content": "def handle(event):\n    return {}\n",
-                  "condition": StrNode(json.dumps({"preset": "self.lifecycle"}))},
-            ctrl={"type": "handler"},
-        )
-        # handler_ref 经根表别名 $h 解析；监听条件用用户态 preset
-        _restrict(conv, {"work": ("ws",), "h": ("handler",)})
-        _call(core, conv, "memory_make", {"ref": "$work", "key": "d", "mem_type": "dict"})
-        _call(core, conv, "memory_make", {"ref": "$work.d", "key": "x", "mem_type": "str"})
-        _call(core, conv, "listen_event", {
-            "action": "listen", "handler_ref": "$h",
+        core.mem.make("$MEM", "u", "dict")
+        core.mem.make("$MEM.u", "h", "dict")
+        core.mem.make("$MEM.u.h", "content", "str")
+        core.mem.set("$MEM.u.h.content", "def handle(view):\n    return {}\n")
+        core.unwrap("$MEM.u.h", for_llm=False).set_ctrl({"type": "handler"})
+        core.events.tree.add(conv, {
+            "parent": "memory_read.result", "role": "bus", "name": "shared",
+            "access": {"kind": "all"}, "attach": {"kind": "all"},
+            "allow_roles": ["bus", "observe"],
         })
-        assert "listener_id=" in _last(conv)
+        _restrict(conv, {"work": ("ws",), "space": ("u",)})
+        _call(core, conv, "listen_event", {
+            "action": "apply",
+            "changes": [{"op": "add", "parent": "memory_read.result.shared",
+                         "role": "observe", "handler_ref": "$space.h"}],
+        })
+        assert _last(conv) == "事件树已更新"
 
     def test_kernel_conversation_keeps_old_behavior(self):
         core, conv = _core()

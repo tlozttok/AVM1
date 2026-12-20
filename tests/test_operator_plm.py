@@ -217,10 +217,10 @@ class TestThroughCore:
         _seed(core.mem, "$MEM.x", "")
         core.advance_conversation()
         writes = [e for e in core._turn_events if e["event_type"] == "memory_write"]
-        assert [e["phase"] for e in writes] == ["before", "after"]
-        assert writes[0]["source"] == {"kind": "core", "initiator_cid": panel.cid}
-        assert writes[1]["source"] == {"kind": "memory"}
-        assert writes[1]["target"] == "$MEM.x"
+        assert [e["phase"] for e in writes] == ["request", "result"]
+        assert writes[0]["source"]["uid"] == panel.uid and writes[0]["source"]["mode"] == "kernel"
+        assert writes[1]["source"]["uid"] == panel.uid
+        assert writes[1]["target"] == {"kind": "memory", "ref": "$MEM.x"}
 
     def test_unknown_tool_name_is_reported_to_the_runner(self, capsys):
         """面板能造出模型造得出的输入，包括未知工具名。

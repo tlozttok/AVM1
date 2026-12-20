@@ -41,7 +41,7 @@ base 不再预置统一命令入口 shell：命令台/命令分发由作者在�
 
 写用户态程序时：提示词只使用软件授予的根名（例如 `$lib`），不要写 `$MEM`；工具集按需要声明得尽量小；需要长期个体时由内核态对话创建（用户态是否能用 `create_cmd` 取决于工具集）。写内核态程序时：它持有 `$MEM` 与默认全部工具，负责建立权限层、建目录并授予根、注册程序。
 
-能力在创建时声明；创建之后，组与根、监听器的 priority/启停经 `$MEM.control` 的对应动作运行期改写（`.mode` / `.tools` 仍只读）。
+能力在创建时声明；创建之后，组与根经 `$MEM.control` 的对应动作运行期改写（`.mode` / `.tools` 仍只读）。
 
 ## 把对话组织进空间
 
@@ -81,17 +81,18 @@ create_cmd(..., space_path="T.U", member_name="worker")
 
 ## 记住返回通道不是默认的
 
-创建关系不构成返回通道。想让对方把结果发回来，在指令内容里说明（对方完成后用 `send_instruction` 投递回来），或注册事件监听（事件模型 v1 已实现，用 `listen_event` + Python 处理器 + `notify` 内部投递）。其他对话要知道结果，可以监听生命周期/内存事件并让 Core 用 `notify` 唤醒自己。
+创建关系不构成返回通道。想让对方把结果发回来，在指令内容里说明（对方完成后用 `send_instruction` 投递回来），或让镜像/OS 建立公共事件总线，在结果来源上挂 `observe` 节点并用 `notify` 唤醒自己。
 
-## 用 listen_event 表达等待
+## 用 listen_event 管理事件树与等待
 
-- 监听器是 `ctrl.type="handler"` 节点：`content` 是处理器代码，`condition` 数据叶子声明条件（events/phase/target/source）；每次事件在全新受限沙箱中执行，定义 `handle(event)` 返回 dict。
-- 用户态对话只能用命名条件子集（`inbox` / `self.lifecycle`），内核态可以写完整条件。内存监听注册不做所有者判定：策略由软件层的 Guard 监听器裁决（它监听 `listen_event` 的 before 事件，读解析后的条件）。
-- 处理器可返回 `action="replace"` 拦截 before 事件，或改写允许的 payload 字段；返回 `notify` 可让 Core 向指定对话投递消息并唤醒它。`priority` 只有内核态能设大于 0；`tier=kernel` 只有内核态可注册。
-- `notify` 不允许投递给当前对话（禁止自我投递）。
-- 注意：before 事件只表示「放行/改写」，不保证结果发生——后续处理器可能失败，因此 before 事件不是操作已完成的承诺。
+- `listen_event action=query` 只读查看可访问的来源、节点和采用位置，不产生事件。`action=apply` 用 `changes` 数组原子增改/移除节点；节点角色为请求侧 `bus`/`process`、结果侧 `bus`/`observe`。
+- 事件来源按父子形成分支树。同一来源的兄弟分支各拿独立副本，改写只影响自己的下级；`process` 返回 `{}`、`{"values": {...}, "flags": {...}}` 或 `{"drop": true}`，`observe` 返回 `{"notify": [非空字符串...]}`。`flags` 是数据，不是权限。
+- 原文保留在根来源。`send_instruction.content`（按收件人 `uid`，本人可用 `inbox`）、`memory_write.content`、`edit_metadata.value` 是输入采用位置，默认 `original`；`action=bind` 将其绑定到请求树中有权访问的分支。分支未命中、drop、出错或失权时回退原文并在轨迹的 `adopted` 中注明。
+- OS 通过 `action=policy` 为操作设置最终策略处理器和评分处理器数组。评分处理器各看最终事件的独立只读副本，只产生 `allow/reject/error/skipped` 记录；唯一最终策略处理器读取评分表做最终决定，策略代码自行决定合取、析取或忽略哪些判据。评分不是最终决定，策略错误不提交操作。
+- 节点可以声明 `access`/`attach`/`allow_roles`/`child_window`/`can_republish`。普通对话只能在自己可访问的总线窗口内挂节点；镜像可以开放公共总线或按订阅者解释 `self` 窗口。`notify_to` 对普通对话只能是自身 UID。
+- 旧 `listen_event listen/modify/cancel`、`condition`、`priority`、`tier`、`allow/replace` 和 Guard 监听器不再存在。
 
-更多细节见 [docs/runtime.md#事件模型-v1](runtime.md#事件模型-v1)。
+更多细节见 [docs/runtime.md 的「事件树与最终策略」](runtime.md#事件树与最终策略)。
 
 ## 消息是字符串
 
@@ -108,7 +109,7 @@ Python 程序对同样的输入序列只有同样的输出；非最后一条消�
 对写程序的人来说只有一条硬约定：**Python 程序的跨轮状态必须落在 `$MEM`**。PLM 的命名空间不序列化——恢复后执行器重建，Core 重放 system 消息（setup 代码），但历史里的 user/tool 消息不会被重新执行（副作用不能重复发生）。把状态存在命名空间变量里，恢复后就丢了。
 
 - 需要跨轮保留的中间结果写进内存树（普通节点或设备），这是唯一会随快照/日志恢复的状态；
-- 内存写、对话创建/关闭、投递、监听器变化会进回合日志；宿主侧特权操作（控制台屏蔽设备、就地编辑监听器）不在日志里；
+- 内存写、对话创建/关闭、投递和事件配置变化会进回合日志；宿主侧调试屏蔽设备不在日志里；
 - 恢复后的 cid 与快照一致；单对话检查点（`--checkpoint-in`）是调试子集，恢复后分配新 cid。
 
 ## 预算意识

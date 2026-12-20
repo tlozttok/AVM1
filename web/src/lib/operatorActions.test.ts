@@ -6,8 +6,6 @@ import {
   ctrlDel,
   ctrlSet,
   isValidMemoryKey,
-  listenerCancel,
-  listenerRegister,
   makeKeyFor,
   memoryDelete,
   memoryMake,
@@ -39,10 +37,6 @@ describe('operatorActions', () => {
     expect(createCmd('$MEM.p', '$MEM.para').arguments).toEqual({
       system_ref: '$MEM.p', para_ref: '$MEM.para',
     })
-    expect(listenerRegister('$MEM.h').arguments).toEqual({
-      action: 'listen', handler_ref: '$MEM.h', priority: 0,
-    })
-    expect(listenerCancel(3).arguments).toEqual({ action: 'cancel', listener_id: 3 })
   })
 
   it('键名规则与 list 追加', () => {

@@ -139,23 +139,17 @@ class TestRuntimeImport:
 
 
 class TestEventHandlerNamespace:
-    def _listener(self, code):
-        return {"listener_id": 1, "handler_code": code}
-
     def test_handler_json_works(self):
-        from avm.core import Core
-        core = Core()
-        handler = "def handle(event):\n    return {'content': json.dumps({'a': 1})}\n"
-        out = core.events._run_listener(self._listener(handler), {})
+        from avm.events import handlers
+        code = "def handle(view):\n    return {'content': json.dumps({'a': 1})}\n"
+        out = handlers.execute({"handler_code": code, "imports": ["json", "math", "re"]}, {})
         assert out == {"content": '{"a": 1}'}
 
     def test_handler_cannot_reach_json_submodule(self):
-        from avm.core import Core
-        from avm.events.engine import EventHandlerError
-        core = Core()
-        handler = "def handle(event):\n    return {'content': str(json.decoder)}\n"
-        with pytest.raises(EventHandlerError, match="AttributeError"):
-            core.events._run_listener(self._listener(handler), {})
+        from avm.events import handlers
+        code = "def handle(view):\n    return {'content': str(json.decoder)}\n"
+        with pytest.raises(handlers.HandlerError, match="AttributeError"):
+            handlers.execute({"handler_code": code, "imports": ["json", "math", "re"]}, {})
 
 
 class TestPLMImportIntegration:

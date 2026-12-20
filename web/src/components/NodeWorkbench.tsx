@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiSend, describeError } from '../api/client'
-import type { DeviceInfo, Listener, ListenersResponse, MemoryNode } from '../api/types'
+import type { DeviceInfo, MemoryNode } from '../api/types'
 import { useOperatorAction } from '../api/useOperatorAction'
 import type { FrameState } from '../lib/frames'
 import {
@@ -25,8 +25,6 @@ import {
   createCmd,
   ctrlDel,
   ctrlSet,
-  listenerCancel,
-  listenerRegister,
   makeKeyFor,
   memoryDelete,
   memoryMake,
@@ -115,7 +113,6 @@ export default function NodeWorkbench({
   const [ctrlKey, setCtrlKey] = useState('')
   const [ctrlValue, setCtrlValue] = useState('')
   const [newCtrlType, setNewCtrlType] = useState('')
-  const [listenCandidates, setListenCandidates] = useState<Listener[]>([])
   const [deviceArgs, setDeviceArgs] = useState<Record<number, string>>({})
   const [deviceResults, setDeviceResults] = useState<Record<number, string>>({})
   const [result, setResult] = useState<ResultNote | null>(null)
@@ -147,24 +144,6 @@ export default function NodeWorkbench({
     setNewCtrlType('')
   }, [node, ctrlType])
 
-  useEffect(() => {
-    if (!isHandlerType(ctrlType)) {
-      setListenCandidates([])
-      return
-    }
-    let alive = true
-    apiGet<ListenersResponse>('/api/listeners')
-      .then((response) => {
-        if (!alive) return
-        setListenCandidates(response.listeners.filter((listener) => listener.handler_ref === refName))
-      })
-      .catch(() => {
-        if (alive) setListenCandidates([])
-      })
-    return () => {
-      alive = false
-    }
-  }, [refName, ctrlType])
 
   // 工具响应到达：刷新内存树与对话清单；删除成功后回到无选中。
   useEffect(() => {
@@ -559,35 +538,11 @@ export default function NodeWorkbench({
                   {isHandlerType(ctrlType) ? (
                     <>
                       <button type="button" data-testid="node-view-listeners" disabled={busy} onClick={onOpenListeners}>
-                        查看监听器
+                        查看事件树
                       </button>
-                      <button
-                        type="button"
-                        data-testid="node-register-listener"
-                        disabled={busy || !handlerReady}
-                        onClick={() => void run(listenerRegister(refName))}
-                      >
-                        注册监听（listen_event）
-                      </button>
-                      {handlerReady ? null : (
-                        <span className="node-note" data-testid="node-register-blocked">
-                          必要参数未保存：{handlerMissing.join('、')}。先保存 handler 的 content / condition 再注册。
-                        </span>
-                      )}
-                      {listenCandidates.map((listener) => (
-                        <span key={listener.listener_id} className="node-listener">
-                          #{listener.listener_id} {String(listener.event_type)} · {String(listener.phase)}
-                          <button
-                            type="button"
-                            className="link"
-                            data-testid={`node-cancel-listener-${listener.listener_id}`}
-                            disabled={busy}
-                            onClick={() => void run(listenerCancel(listener.listener_id))}
-                          >
-                            取消
-                          </button>
-                        </span>
-                      ))}
+                      <span className="node-note">
+                        事件节点与采用位置通过 listen_event 的 apply / bind / policy 动作管理。
+                      </span>
                     </>
                   ) : null}
                 </div>

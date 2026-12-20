@@ -858,19 +858,19 @@ class TestSingleResponsePerCall:
         def boom(*args, **kwargs):
             raise ValueError("发布坏了")
 
-        monkeypatch.setattr("avm.core._publish_memory_after", boom)
+        monkeypatch.setattr("avm.events.runtime.EventSystem.complete", boom)
         core, conv = _core()
         _call(core, conv, "memory_make", {"ref": "$MEM", "key": "b", "mem_type": "str"})
         assert [r.tool_call_id for r in conv.user_batch.tool_responses] == ["c1"]
         assert _responses(conv)[0][0].startswith("Success created")
-        assert "after 事件发布失败" in capsys.readouterr().err
+        assert "结果观察失败" in capsys.readouterr().err
         Core._check_pairing(conv)  # 不抛
 
     def test_publish_failure_on_read_stays_one_response(self, monkeypatch):
         def boom(*args, **kwargs):
             raise ValueError("发布坏了")
 
-        monkeypatch.setattr("avm.core._publish_memory_after", boom)
+        monkeypatch.setattr("avm.events.runtime.EventSystem.complete", boom)
         core, conv = _core()
         core.mem["x"] = "value"
         _call(core, conv, "memory_read", {"ref": "$MEM.x"})

@@ -250,8 +250,7 @@ PYTHON_TOOL_SPECS = {
     "create_sub": (("system_ref", "user_ref", "para_ref"), ("space_path", "member_name")),
     "send_instruction": (("cid", "content"), ()),
     "close_conversation": (("uid",), ()),
-    "listen_event": (("action",), ("event_type", "target", "handler_ref", "listener_id", "phase",
-                                  "priority", "tier")),
+    "listen_event": (("action",), ("ref", "changes", "port", "source", "op", "policy", "assessors")),
 }
 
 
@@ -671,12 +670,12 @@ def _tool_create_sub(system_ref, user_ref, para_ref, space_path=None, member_nam
     return (yield ("create_sub", arguments))
 
 
-def _tool_listen_event(action, event_type=None, target=None, handler_ref=None,
-                       listener_id=None, phase=None, priority=None, tier=None):
+def _tool_listen_event(action, ref=None, changes=None, port=None, source=None,
+                       op=None, policy=None, assessors=None):
     arguments = {"action": action}
-    for key, value in (("event_type", event_type), ("target", target),
-                       ("handler_ref", handler_ref), ("listener_id", listener_id),
-                       ("phase", phase), ("priority", priority), ("tier", tier)):
+    for key, value in (("ref", ref), ("changes", changes), ("port", port),
+                       ("source", source), ("op", op), ("policy", policy),
+                       ("assessors", assessors)):
         if value is not None:
             arguments[key] = value
     return (yield ("listen_event", arguments))

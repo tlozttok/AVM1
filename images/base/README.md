@@ -33,9 +33,9 @@ base 里预置；无对话启动由 init 拉起 maintainer，恢复由 resume �
 （`$MEM.sys.programs.supervisor`）。
 
 - **init**（`$MEM.sys.programs.init`）：冷启动 / reboot 跑 `init()`：查看并设置
-  `power.state=on`，拉起缺失的 maintainer，登记 `$MEM.sys.handlers.avmrepo`。
-  AVMRepo 只对 `maintainer` 开放；要放行别的名字，改处理器代码后重新
-  `listen_event action=modify`。
+  `power.state=on`，拉起缺失的 maintainer，安装 `memory_read` 最终策略
+  `$MEM.sys.handlers.avmrepo_policy`。AVMRepo 只对 `maintainer` 开放；要放行别的名字，
+  改策略处理器内容后重新执行 `listen_event action=policy`。
 - **resume**（`$MEM.sys.programs.resume`）：只在 resume 模式由宿主 `resume` 中断唤醒；
   入口 `yield from resume(<last_exit>)`。它查看并设置 `power.state=on`，补齐缺失的
   maintainer，并写一条恢复记录。冷启动/reboot 时它休眠，由 init 承担同样的启动职责。

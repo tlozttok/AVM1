@@ -216,7 +216,6 @@ class TestDynamicRoots:
             {"x": []},                      # $MEM 根本身
             {"x": "lib"},                   # 不是段序列
             {"x": ["conversations"]},       # 控制面设备
-            {"x": ["listeners"]},
             {"x": ["roots"]},
             {"x": ["caps"]},
             {"x": ["lib", "sub"]},          # 与根注册表前缀冲突

@@ -106,14 +106,10 @@ def env(tmp_path):
     core.mem.mount("echo", EchoDevice())
     # web_root 指向一个空目录：这里断言「没构建」的分支，测试不依赖开发者是否跑过 npm build
     console = Console(core, web_root=str(tmp_path / "no-dist"))
-    listener_id = core.events.register(
-        owner_cid=0, event_type="memory_write", target="$MEM.own.child",
-        handler_ref="$MEM.h", phase="before",
-    )
     server = serve(console, port=0)
     base = f"http://127.0.0.1:{server.server_port}"
     try:
-        yield core, console, base, listener_id
+        yield core, console, base, None
     finally:
         server.shutdown()
         server.server_close()
@@ -186,13 +182,12 @@ class TestReadEndpoints:
         assert body["ref"] == "$MEM"
         assert "note" in body["node"]["children"]
 
-    def test_listeners(self, env):
-        core, console, base, listener_id = env
-        code, body = request(base, "GET", "/api/listeners")
+    def test_listeners_endpoint_is_read_only_tree_projection(self, env):
+        code, body = request(env[2], "GET", "/api/listeners")
         assert code == 200
-        assert body["listeners"][0]["listener_id"] == listener_id
-        assert body["listeners"][0]["enabled"] is True
-        assert "enabled" in body["editable_fields"]
+        assert body["listeners"] == []
+        assert body["editable_fields"] == []
+        assert "roots" in body and "policies" in body
 
     def test_devices(self, env):
         code, body = request(env[2], "GET", "/api/devices")
@@ -259,28 +254,8 @@ class TestDeviceActionByName:
 
 
 class TestWriteEndpoints:
-    def test_patch_listener_disable_and_enable(self, env):
-        core, console, base, listener_id = env
-        code, record = request(base, "PATCH", f"/api/listeners/{listener_id}",
-                               {"enabled": False})
-        assert code == 200
-        assert record["enabled"] is False
 
-        code, record = request(base, "PATCH", f"/api/listeners/{listener_id}",
-                               {"target": "$MEM.own.child", "enabled": True})
-        assert code == 200
-        assert record["enabled"] is True
 
-    def test_patch_listener_bad_field(self, env):
-        core, console, base, listener_id = env
-        code, body = request(base, "PATCH", f"/api/listeners/{listener_id}",
-                             {"owner_cid": 3})
-        assert code == 400
-        assert "不可改写" in body["error"]
-
-    def test_patch_missing_listener(self, env):
-        code, body = request(env[2], "PATCH", "/api/listeners/99", {"enabled": False})
-        assert code == 404
 
     def test_snapshot_and_diff(self, env):
         core, console, base, _ = env

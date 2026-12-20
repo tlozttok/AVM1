@@ -1011,8 +1011,8 @@ class TestEditMetadata:
 
     def test_device_node_has_no_ctrl(self):
         core, root = self._root()
-        content, _ = self._exec(core, root, {"ref": "$MEM.listeners", "type": "get"})
-        assert "带控制数据的节点" in content
+        content, _ = self._exec(core, root, {"ref": "$MEM.control", "type": "get"})
+        assert "不是带控制数据的节点" in content
 
     def test_invalid_ref_errors(self):
         core, root = self._root()

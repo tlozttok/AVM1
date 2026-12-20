@@ -193,7 +193,8 @@ class TestResume:
             ("", [{"call_id": "c1", "cmd_type": "memory_write",
                    "args": {"ref": "$MEM.src", "content": "v1"}}]),
             ("", [{"call_id": "c2", "cmd_type": "listen_event",
-                   "args": {"action": "listen", "handler_ref": "$MEM.handlers.h"}}]),
+                   "args": {"action": "apply", "changes": [
+                       {"op": "add", "parent": "memory_write.request", "role": "bus", "name": "audit"}]}}]),
             ("", [{"call_id": "c3", "cmd_type": "memory_write",
                    "args": {"ref": "$MEM.src", "content": "tail"}}]),
             ("done", []),
@@ -209,13 +210,12 @@ class TestResume:
     def test_resume_restores_conversations_listeners_schedule_and_seq(self, tmp_path):
         image, mine = self._run_with_listener(tmp_path)
         assert mine.mem["src"] == "tail"
-        assert len(mine.events.listeners) == 1
+        assert [n.get("name") for n in mine.events.tree.nodes] == ["audit"]
 
         resumed = boot(image, mode="resume", refresh_models=False)
 
         assert resumed.mem["src"] == "tail"
-        assert [listener.get("listener_id") for listener in resumed.events.listeners] == \
-            [listener.get("listener_id") for listener in mine.events.listeners]
+        assert resumed.events.serialize_config() == mine.events.serialize_config()
         assert resumed.active_conversation_id() == mine.active_conversation_id()
         assert resumed.ready_ids() == mine.ready_ids()
         assert resumed.dormant_ids() == mine.dormant_ids()

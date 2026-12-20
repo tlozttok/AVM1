@@ -226,16 +226,20 @@ export interface DevicesResponse {
 
 export interface Listener {
   listener_id: number
-  event_type: string
-  target: string | null
-  phase: string
-  handler_ref: string | null
-  enabled: boolean
+  parent?: string | number
+  path?: string | null
+  name?: string | null
+  role?: string
+  enabled?: boolean
+  owner_uid?: string | null
   [key: string]: unknown
 }
 
 export interface ListenersResponse {
   listeners: Listener[]
+  roots?: Record<string, unknown>[]
+  ports?: Record<string, unknown>
+  policies?: Record<string, unknown>
   editable_fields: string[]
 }
 

@@ -111,19 +111,16 @@ MAINTAINER_PROMPT = (
     "可以在$MEM.sys.impl_info里存放用户的非指令信息，以供以后参考"
 )
 
-# init 冷启动登记：只允许名为 maintainer 的对话读 AVMRepo。
-AVMREPO_HANDLER = (
-    "def handle(event):\n"
-    "    source = event.get('source') or {}\n"
-    "    conv = source.get('conversation') or {}\n"
-    "    if conv.get('name') == 'maintainer':\n"
-    "        return {'action': 'execute'}\n"
-    "    return {'action': 'replace',\n"
-    "            'response': 'Error: AVMRepo 只允许 maintainer 访问'}\n"
-)
-AVMREPO_CONDITION = (
-    '{"events": ["memory_read"], "phase": ["before"], '
-    '"target": {"kind": "subtree", "ref": "$MEM.AVMRepo"}}'
+# init 冷启动登记：AVMRepo 的 memory_read 最终策略只放行名为 maintainer 的对话。
+AVMREPO_POLICY = (
+    "def handle(view):\n"
+    "    target = view.get('target') or {}\n"
+    "    source = view.get('source') or {}\n"
+    "    ref = target.get('ref') if isinstance(target, dict) else ''\n"
+    "    if isinstance(ref, str) and (ref == '$MEM.AVMRepo' or ref.startswith('$MEM.AVMRepo.')):\n"
+    "        if source.get('name') != 'maintainer':\n"
+    "            return {'decision': 'reject', 'reason': 'AVMRepo 只允许 maintainer 访问'}\n"
+    "    return {'decision': 'allow'}\n"
 )
 
 
@@ -207,14 +204,13 @@ def build():
                     ),
                     "handlers": _dict(
                         {
-                            "avmrepo": _dict(
-                                {"content": _str(AVMREPO_HANDLER),
-                                 "condition": _str(AVMREPO_CONDITION)},
-                                meta="AVMRepo 访问监听：只放行 maintainer",
+                            "avmrepo_policy": _dict(
+                                {"content": _str(AVMREPO_POLICY)},
+                                meta="memory_read 最终策略：AVMRepo 只放行 maintainer",
                                 ctrl={"type": "handler"},
                             ),
                         },
-                        meta="事件处理器节点（init 冷启动注册）",
+                        meta="事件策略处理器节点（init 冷启动安装）",
                     ),
                     "programs": _dict(programs, meta="系统程序节点（OS 程序 + 作者程序）"),
                     "manual": _str(manual),
@@ -225,7 +221,7 @@ def build():
                         "shutdown 中断唤醒 supervisor；stopping 期间非 shutdown 对话共享"
                         "一份 instruction_budget，用尽即在安全点补 shutdown 中断，"
                         "处理程序自己的指令不扣；"
-                        "init 冷启动登记 sys.handlers.avmrepo，只允许 maintainer 读 AVMRepo；"
+                        "init 冷启动安装 memory_read 最终策略 sys.handlers.avmrepo_policy，只允许 maintainer 读 AVMRepo；"
                         "init 在冷启动/reboot 拉起服务并设置 power.state；"
                         "resume 只在 resume 模式运行，处理异常关机；"
                         "sys.manual 是作者前言；$MEM.manual 是技术手册设备（索引/章节/搜索）；"

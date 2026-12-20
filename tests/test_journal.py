@@ -188,20 +188,7 @@ class TestReplay:
         assert set(replayed._conv_by_cid) == {0, 1}
         assert_same_state(mine, replayed)
 
-    def test_listener_register_and_cancel_replay(self, tmp_path):
-        handler = {
-            "kind": "dict",
-            "ctrl": {"type": "handler"},
-            "value": {
-                "content": {"kind": "str",
-                            "value": "def handle(event):\n    return {}\n"},
-                "condition": {"kind": "str",
-                              "value": json.dumps({"events": ["memory_write"],
-                                                   "phase": ["before"],
-                                                   "target": {"kind": "exact",
-                                                              "ref": "$MEM.src"}})},
-            },
-        }
+    def test_event_config_apply_and_remove_replay(self, tmp_path):
         mem = {
             "model_params": {
                 "kind": "dict", "ctrl": {"type": "para"},
@@ -213,24 +200,22 @@ class TestReplay:
                     "value": {"content": {"kind": "str", "value": "sys"}},
                 }},
             },
-            "handlers": {"kind": "dict", "value": {"h": handler}},
-            "src": {"kind": "str", "value": "hello"},
         }
         responses = [
             ("", [{"call_id": "c1", "cmd_type": "listen_event",
-                   "args": {"action": "listen", "handler_ref": "$MEM.handlers.h"}}]),
+                   "args": {"action": "apply", "changes": [
+                       {"op": "add", "parent": "memory_write.request", "role": "bus", "name": "audit"}]}}]),
             ("", [{"call_id": "c2", "cmd_type": "listen_event",
-                   "args": {"action": "cancel", "listener_id": 1}}]),
+                   "args": {"action": "apply", "changes": [
+                       {"op": "remove", "ref": "memory_write.request.audit"}]}}]),
             ("done", []),
         ]
         image = write_image(tmp_path, mem=mem)
         mine = _run(image, responses)
-        assert mine.events.listeners == []
-
-        replayed, applied = _replay(image)
-        assert applied == 3
-        assert replayed.events.listeners == []
-        assert_same_state(mine, replayed)
+        assert not any(n.get("name") == "audit" for n in mine.events.tree.nodes)
+        restored, _ = _replay(image)
+        assert not any(n.get("name") == "audit" for n in restored.events.tree.nodes)
+        assert restored.events.serialize_config() == mine.events.serialize_config()
 
     def test_no_journal_means_no_records(self, tmp_path):
         image = write_image(tmp_path, journal=False)

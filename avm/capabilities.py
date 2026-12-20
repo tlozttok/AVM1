@@ -35,7 +35,7 @@ WHOAMI_DEFAULT_FIELDS = frozenset(WHOAMI_FIELDS)
 # 或运行期授予根指向（设备本身也不可作为普通根授予）。control 是唯一写入口；
 # module_loader 是单一用途命令设备，也不交给 guest 根。
 CONTROL_DEVICE_ROOTS = frozenset(
-    {"conversations", "listeners", "roots", "caps", "control", "module_loader",
+    {"conversations", "roots", "caps", "control", "module_loader",
      WHOAMI_ROOT_NAME}
 )
 MODE_USER = "user"

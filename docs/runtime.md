@@ -33,7 +33,7 @@
 - `create_sub` 是唯一例外：亚对话前插，立即执行；
 - 亚对话完成唤醒父对话时直接激活（同一调用链）；
 - **同一轮可声明多个 `create_sub`**：父对话要等**全部**亚对话返回后才恢复；每个亚对话返回后删除个体，早完成的不会提前唤醒父。
-- **亚对话用完即删**：完成写回父、或返回前被关闭，个体立即从对话表移除（级联删除它的子亚对话），监听器与执行器一并清理；`send_instruction` 之后报「对话不存在」。
+- **亚对话用完即删**：完成写回父、或返回前被关闭，个体立即从对话表移除（级联删除它的子亚对话），事件树节点与执行器一并清理；`send_instruction` 之后报「对话不存在」。
 - **等待亚对话返回的对话不参与调度**：它的历史里有一条未答的 tool 调用（`create_sub`），在被外部消息唤醒时只把内容放进待发批次，不进入就绪队列；调度器选中它也会退回休眠。亚对话结束后父对话立即运行（关闭未返回的亚对话同样先给父补一条 `Error:` 响应并把它插到就绪队首）——父子之间不会插入其他对话。
 - **恢复出的活跃对话原位续跑**：`Core.run()` 第一次进入时，合法的活跃对话不需要重新从就绪队列选人；没有活跃者才从队列选，非法活跃状态由安全点自检报告。
 
@@ -58,7 +58,7 @@
 "对话结束"有两种含义，必须区分：
 
 - **交互结束**：对话返回不含指令的结果，当前一轮执行完毕。对话个体依然存在，可被再次唤醒（再次被投递、事件回调等）。交互结束进入休眠。
-- **个体结束**：对话被内核级关闭指令 `close_conversation` 关闭（可由对话自身或其他对话调用，不需要对方回应）。参数是**历史 UID**，不是 cid；关闭后目标离开运行期表、cid 释放并可被新对话复用，PLM 状态释放，其注册的事件监听自动撤销。关闭时目标若还有待执行批次（已投递未执行的指令、未处理的通知），批次一并丢弃，工具响应里会说明（响应带 `cid` 与 `uid`）。
+- **个体结束**：对话被内核级关闭指令 `close_conversation` 关闭（可由对话自身或其他对话调用，不需要对方回应）。参数是**历史 UID**，不是 cid；关闭后目标离开运行期表、cid 释放并可被新对话复用，PLM 状态释放，其 UID 拥有的全部事件树节点级联移除，指向它们的采用绑定重置为 `original`。关闭时目标若还有待执行批次（已投递未执行的指令、未处理的通知），批次一并丢弃，工具响应里会说明（响应带 `cid` 与 `uid`）。
 
 **对话身份**：每个对话创建时得到不可变 UID（`u<generation>-<n>`，本代际内唯一）；cid 是运行期槽位，关闭后复用。历史记录以 UID 为主键，读取入口是根目录只读设备 `$MEM.history`（`.recent`、`.by_uid.<uid>`、`.by_uid.<uid>.messages`），日志是权威存储。`$MEM.conversations` 只列存活对话并显示 uid；关闭的对话不再出现在列表里。
 
@@ -76,8 +76,8 @@ Core 只执行指令，不做业务决策。全部指令如下：
 | `create_cmd` | 创建子对话（`system_ref` 必须指向 settingup 或 python 程序节点且 `content` 是字符串；可选 `space_path` 是相对当前归属空间的空间路径、`member_name` 是目标空间的局部名；只创建，返回 cid；子对话休眠等待指令；本对话保持活跃） | `system_ref`, `para_ref`, `space_path`?, `member_name`? |
 | `create_sub` | 创建亚对话（立即执行；完成自动写回并立即唤醒父；父子之间不插其他对话；**完成或关闭后立即删除个体**；`system_ref`/`para_ref` 要求同 `create_cmd`，`user_ref` 必须指向 str 节点；可选空间落点同 `create_cmd`） | `system_ref`, `user_ref`, `para_ref`, `space_path`?, `member_name`? |
 | `send_instruction` | 按 cid 投递指令内容（支持多播；只确认投递成功，不保证返回；投递后本对话继续执行，不自动休眠） | `cid`(int/列表), `content` |
-| `close_conversation` | 内核级关闭：按历史 UID 关闭对话（自身或他人，不需要对方回应）；关闭后离开运行期表、cid 释放、事件监听撤销，响应返回 `cid` 与 `uid`。亚对话不能关闭主对话（`Illegal:`）；亚对话被关闭时个体直接删除，父对话收到 `Error:` 响应 | `uid` |
-| `listen_event` | 注册/修改/取消事件监听；监听条件是 handler 节点 `condition` 数据叶子里声明的声明式条件；可带 `priority`/`tier` | `action`, `handler_ref`?, `listener_id`?, `priority`?, `tier`? |
+| `close_conversation` | 内核级关闭：按历史 UID 关闭对话（自身或他人，不需要对方回应）；关闭后离开运行期表、cid 释放、其事件树节点撤销，响应返回 `cid` 与 `uid`。亚对话不能关闭主对话（`Illegal:`）；亚对话被关闭时个体直接删除，父对话收到 `Error:` 响应 | `uid` |
+| `listen_event` | 管理事件树、输入采用位置和 OS 最终策略；`query` 只读，`apply`/`bind`/`policy` 经当前策略通过后提交 | `action`, `ref`?, `changes`?, `port`?, `source`?, `op`?, `policy`?, `assessors`? |
 
 **工具面按对话裁剪**：每个对话有一份工具集（指令名集合，见[对话能力与权限](#对话能力与权限)）。模型看到的工具 schema、PLM 注入的工具函数与 Core 实际接受的指令都按它过滤；宿主控制台 `/api/tools` 始终是全量 10 条。旧对话（无能力声明）默认全部 10 条。
 
@@ -117,7 +117,7 @@ MetaDict / MetaList 有两份元数据；字符串叶子只有控制数据：
 
 两者统称**元数据**：`memory_write` 对容器改的是描述，`edit_metadata` 改的是控制数据。
 
-Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不建节点、写已有字符串只改内容并保留它的 `ctrl`，`edit_metadata` 可自由 set/get/del `ctrl` 的任意键。字符串叶子只接受 `ctrl`，镜像里给它写 `meta` 会报 `ImageError`。内存监听注册不按节点所有权授权（见[监听注册权限](#监听注册权限)）。
+Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不建节点、写已有字符串只改内容并保留它的 `ctrl`，`edit_metadata` 可自由 set/get/del `ctrl` 的任意键。字符串叶子只接受 `ctrl`，镜像里给它写 `meta` 会报 `ImageError`。
 
 ### 字符串与链接
 
@@ -145,7 +145,7 @@ Core 不写节点所有权：`memory_make` 只创建节点，`memory_write` 不�
 
 运行期装卸设备是纯内存操作（`Memory.mount`/`unmount` 只改设备表与挂载点链接节点，不发事件），所以在指令执行中途调用是安全的。运行期装载的设备，重启复原依赖设备文件留在原路径；文件缺失时恢复失败并明确报错。镜像可以挂一台设备装载入口（base 的 `$MEM.device_loader` 是一例），把"宿主/操作员审批后挂载设备代码"拆成设备地址空间里的三步：写 `$MEM.device_loader.request.<名字>` 登记申请（只算哈希、不挂载），操作员在面板的设备动作里批准（设备记录 `approved_*`，仍不挂载），再写 `$MEM.device_loader.resume.<名字>`，由这条写指令调用 `mount_device_entry` 完成挂载并记 `device_mount`。它只是宿主入口的示例，不是 VM 规则——哪段代码可挂、何时挂、由谁挂是宿主/OS 的决定。base 的 `$MEM.pkgrepo`（`PackageRepoDevice`）是 OS 层包接入示例：只读接入，装载与安装归 OS，VM 不校验包格式。base 还挂了一台只读手册设备 `$MEM.manual`（索引/章节/搜索），内容在 `images/devices/manual/`。
 
-Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.listeners`（事件监听器列表）、`$MEM.history`（按 UID 的对话历史）、`$MEM.spaces`（对话空间与成员的只读映射）等；`$MEM.control` 是唯一控制写入口。监测器是宿主诊断设施，不是 `$MEM` 设备。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`、`$manual`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
+Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话详情）、`$MEM.scheduler`（活跃/就绪/休眠、预算与关机预算）、`$MEM.memory`（内存树摘要）、`$MEM.history`（按 UID 的对话历史）、`$MEM.spaces`（对话空间与成员的只读映射）等；`$MEM.control` 是唯一控制写入口。监测器是宿主诊断设施，不是 `$MEM` 设备。镜像可挂载自己的设备，例如 `$inputs`、`$outputs`、`$manual`（见[系统镜像](#系统镜像)）。这些挂载点和镜像设备一样在内存树里有链接节点，因此读 `$MEM` 根目录能看到它们。
 
 ### 挂载与链接节点
 
@@ -166,7 +166,7 @@ Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话�
 - 读/写/`memory_make`/`edit_metadata` 对别名透明，等同于操作真实目标；挂载它时同样会在挂载点物化链接节点。
 - 链接目标只允许 `$MEM` 开头的路径；允许链接指向链接（链式跟随），成环抛 `MemoryCircularReferenceError`，错误只含别名链。
 - 错误隐藏：LLM 看到的错误只包含别名路径；真实路径/异常详情输出到 stderr 给运行者。镜像加载期校验失败属于运行者诊断，可显示真实路径。
-- 事件透明：注册监听 target 为别名时，权限检查跟随真实目标（memory 目标不做所有者判定；device 走对方 `authorize_listener`）；after 事实事件由真实执行组件发布，但事件 target/payload 仍写别名。
+- 事件目标：节点 scope 与采用绑定按操作请求中的目标引用（别名）匹配；事件视图给来源、目标描述与数据，不暴露 canonical 内存路径。
 
 ### 模型目录（`$MEM.model_catalog`）
 
@@ -242,7 +242,7 @@ Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话�
 
 完整的能力模型、事件权限机制与镜像层安全程序写法见 [docs/capabilities.md](capabilities.md)。本节只列运行时要点。
 
-Core 提供权限机制的构件：每个对话的能力（`caps`）、地址空间、监听器分级与 10 条指令的 before/after 事件。**权限策略**（用监听器做 ACL、用控制面调整根、用 Guard 裁决监听注册）在镜像/软件层，Core 不内置 ACL 规则，也不预置保护监听器。
+Core 提供权限机制的构件：每个对话的能力（`caps`）、地址空间、事件树和 10 条指令的请求/结果事件。**权限策略**由镜像/OS 的事件节点、最终策略处理器和总线开放声明构成；Core 不内置 ACL 规则，也不预置保护策略。
 
 ### 对话能力（caps）
 
@@ -312,8 +312,8 @@ Core 提供权限机制的构件：每个对话的能力（`caps`）、地址空
 ### 当前边界
 
 - `.mode` / `.tools` 仍只读；组、根与自由元数据可经对话设备控制面运行期写入（见[内核信息与控制设备](#内核信息与控制设备)）。
-- 事件层权限机制：before 覆盖全部工具、载荷分 normal/kernel 两级、监听器 priority/allow/replace、`ctrl.type="handler"`（见[事件模型 v1](#事件模型-v1)）。
-- 节点级内存访问权限（读写规则、密码、访问回调）未实现；监听注册的内存目标授权由软件层 Guard 负责（见[监听注册权限](#监听注册权限)）。
+- 事件层权限机制：事件树节点、输入采用位置、独立评分处理器、每操作唯一最终策略处理器与总线开放策略（见[事件树与最终策略](#事件树与最终策略)）。
+- 节点级内存访问权限（读写规则、密码、访问回调）未实现。
 
 ## 对话间通信
 
@@ -324,7 +324,7 @@ Core 提供权限机制的构件：每个对话的能力（`caps`）、地址空
 想要结果，由对话自己决定等待方式：
 
 - **在内容里要求对方完成时通知自己**：对方把结论作为消息投递回来（仍走 `send_instruction`），收到时被唤醒；
-- **注册事件监听**：对"预期行为"（如某内存地址变化、某对话完成）注册监听，处理器返回 `notify` 时 Core 自动唤醒目标（见[事件模型 v1](#事件模型-v1)）。
+- **订阅事件事实**：在公共总线或允许的角色下挂事件节点；结果侧 `observe` 处理器返回 `notify` 时 Core 在后继投递中唤醒通知目标（见[事件树与最终策略](#事件树与最终策略)）。
 
 **父对话不是默认接收者**：创建关系不构成返回通道，AI 的思考不默认透露给其他 AI，输出默认写入共享内存。`create_cmd` 子对话结束时的纯文本输出没有落点（不写回父对话、不自动进 `$MEM.outputs`）；要留痕由程序自己 `memory_write`。
 
@@ -470,205 +470,51 @@ PLM 代码运行在受限环境：安全 builtins 白名单 + AST 检查（双�
 
 **内省属性**：除双下划线外，`gi_frame` / `gi_code` / `f_globals` / `f_builtins` / `f_local` / `f_back` / `f_code` / `tb_frame` / `tb_next` / `co_consts` / `co_code` 等帧/生成器/代码对象属性在 AST 检查里一律拒绝；guest 不能改写 `__builtins__`。
 
-**事件处理器**：处理器命名空间同样注入基线视图；导入白名单取注册时抄下的 owner 对话白名单（`listener["imports"]`），因此在注册时拥有 `caps.imports` 的对话，其处理器可以 import 对应模块（写入 `$MEM.listeners` 摘要的 `imports` 字段可查）；旧快照/旧日志的监听器没有该字段时按基线恢复，不静默扩权。
+**事件处理器**：处理器命名空间注入基线视图；导入白名单取节点/策略创建时创建者的 `caps.imports` 快照。节点和策略保存处理器代码与导入快照，改内存里的代码后需要通过新登记更新，不自动生效。
 
-## 事件模型 v1
+## 事件树与最终策略
 
-事件是瞬时 dict，不落盘；由 Core 单调递增生成 `event_id`。**发布者分工**：before 请求事件由 Core 发布（source 为 `{"kind":"core","initiator_cid":cid}`），after 事实事件由实际执行组件发布（Memory 发布 `{"kind":"memory"}`，设备发布 `{"kind":"device","path":"$MEM.<mount>"}`，Core 发布 `{"kind":"core"}`）。
+事件不再是一条可变监听链。一次操作有 `<op>.request` 与成功后的 `<op>.result` 根来源；每个操作节点都是来源，也是其父来源下的一条独立分支。
 
-### 事件载荷
+### 分支与数据
 
-每次派发（有监听器匹配时）在事件顶层构造：
+- 节点角色：请求侧 `bus`/`process`，结果侧 `bus`/`observe`。`bus` 无处理器，原样发出本分支事件；`process` 接收 `facts/values/flags/params`，返回 `{}`、`{"values": {...}, "flags": {...}}` 或 `{"drop": true}`；`observe` 只读取已提交结果和 flags，返回 `{"notify": [非空字符串...]}`。
+- 同一父来源下的节点收到父事件的独立副本；一个 `process` 修改 values/flags 只影响自己的输出分支和下级，不改父事件、兄弟分支或原文。串联改写通过把节点挂为下级表达；`order` 只决定遍历/通知次序。
+- 请求根事件保留原文。每个可改写字段是一个输入采用位置：`send_instruction.content@<uid>`（别名 `inbox`）、`memory_write.content`、`edit_metadata.value`；没有可改写字段的操作使用 `<op>.request` 采用位置承载 flags。采用位置默认绑定 `original`，可绑定同一操作请求树中的某个节点；被选分支未匹配、被 drop、出错或不再可访问时回退原文，并在评分/策略视图中标记 `adopted`。可选变换不会自动套用到其他消费方。
+- 每个事件的 flags 是普通 JSON 数据，不决定最终策略处理器、不代替权限门；`notify` 目标由 `observe` 节点的 `notify_to` 固定：用户创建时只能是自身 UID，内核态可指定其他 UID。通知只在操作提交后的结果观察中入队，不穿过 `send_instruction`、不产生事件。
 
-- `source.conversation`：发起者（before 的 `initiator_cid` 或 after 的 `payload.actor_cid`）的对话快照：`cid`、`identity`、`name`、`mode`、`groups`、`is_sub`、`is_python`、`parent_cid`、`state`、`para_ref`。
-- `target_info`：目标简单信息——`kind`（memory/device/conversation/listener/wildcard）、`ref`（请求别名）、`exists`、`type`、`meta`、`ctrl`、`ancestors`（从根到父的简单信息 `[{depth,type,meta,ctrl}]`，不含真实路径，深度上限 32）、`parent`（目标存在或最长存在前缀下的直接父节点信息）；目标不存在时（make/追加）给 `longest_existing_prefix`（最近存在前缀的别名、depth 与信息）；device 目标给 `device`（设备自述）、`mount`、`remainder`；conversation 目标给对话快照；listener 目标给监听器摘要。
-- 内部 `target_ref`：canonical 目标（跟随根别名、链接与 LinkDevice 透明挂载后的真实段序列），只用于匹配与 canonical 比较，不放进处理器载荷。
-- kernel 级追加（只有匹配到 kernel 级监听器时构造）：`target_full`（目标节点完整 JSON 安全数据）、`source_context`（来源对话消息列表，保最后 20 条，带 `total`/`truncated`）。
+### 唯一最终策略
 
-### before 事件（10 种工具全部可拦截）
+- 每个操作按 OS 配置执行独立评分处理器：各拿到最终事件的只读深拷贝，返回 `{"decision": "allow"|"reject", "reason"?}`；错误记为 `error`，scope 不匹配记为 `skipped`。评分处理器互不可见，结果表按名字保存状态与理由；不短路。
+- 系统为每个可准入请求事件绑定唯一最终策略处理器。它读取最终事件（含 flags、采用来源）和完整评分表，返回唯一 `allow`/`reject`。内核不解释/组合评分结果：AND、OR、阈值、忽略某判据都由策略代码决定。策略缺失时使用默认放行；策略出错或返回非法即阻断。最终策略只调用一次；结果事件不评分也不经过最终策略。
+- 公开类型和节点接口由 `listen_event` 管理；没有独立 `decide` 节点、`allow`/`replace` 动作、`priority`/`tier` 或 `condition` 数据。
 
-| event_type | source | target 格式 | 基础 payload |
-|---|---|---|---|
-| `memory_read` | core | 原 `ref` | `{"ref"}` |
-| `memory_write` | core | 原 `ref` | `{"ref", "content"}` |
-| `memory_make` | core | 新建完整路径 `ref.key` | `{"ref", "key", "mem_type"}` |
-| `memory_delete` | core | 原 `ref` | `{"ref"}` |
-| `edit_metadata` | core | 原 `ref` | `{"ref", "type", "key", "value"}` |
-| `send_instruction` | core（每个目标一条） | `"cid:<cid>"` | `{"cid", "content"}` |
-| `create_cmd` | core | `system_ref` 程序节点（别名） | `{"system_ref", "para_ref"}` |
-| `create_sub` | core | `system_ref` 程序节点（别名） | `{"system_ref", "user_ref", "para_ref"}` |
-| `close_conversation` | core | `"cid:<目标 cid>"` | `{"cid", "uid"}` |
-| `listen_event` | core | action=listen：handler 条件的 canonical 目标（无 target 时 `"*"`，预设目标为 `"cid:<自己>"`）；modify/cancel：`"listener:<id>"` | action=listen：`{"action", "handler_ref", "condition", "priority", "tier"}`（`condition` 是**解析后**的条件：events/phases/target/source，target 已 canonical 化；`priority`/`tier` 是请求值，可为 null）；modify/cancel：`{"action", "listener_id", "handler_ref", "priority"}` |
+### 总线开放与节点访问
 
-before 语义：操作被请求，不保证到达执行组件；可被 `allow` 放行短路、`replace` 阻断/改写或 `handler_error` 阻断。before 在指令参数校验**之前**分发（例如 `edit_metadata` 的 `type` 非法时也会先经过监听器）：监听器看到的是请求，不是一定会执行的合法操作。这四类生命周期事件的 before 可变 payload 不开放改写，只允许决策动作。
+每个节点保存 `access`（可发现/查询/绑定的群众）、`attach`（可挂下级的人群）、`allow_roles`（下级允许角色）、`child_window`（对直接子节点按子节点所有者解释的额外范围模板）和 `can_republish`（是否允许下级把可见范围扩展到 owner-only 之外）。`scope` 用 `target`/`source` 条件筛选进入分支的事件；`target.kind=self` 按节点所有者解析。访问按祖先链求交，事件从父分支进入子节点还要求子节点所有者属于父节点当前 `access`、角色在 `allow_roles` 中且子窗口匹配。策略收紧后现有节点不自动删除，但不再收到后续事件。
 
-### after 事件（10 种工具，成功时）
+根来源由内核固定，默认允许所有人查询、只有内核态可接入；镜像/OS 可以建立公共、分组或带 subscriber-relative 窗口（例如目标为订阅者自己）的总线，普通对话在获准总线窗口内订阅其他成员的事件，不再有“用户只能监听自身事件”的统一内核限制。节点关闭或显式移除时其子树一并移除，相关采用绑定重置为 `original`。
 
-| event_type | source | target | 基础 payload |
-|---|---|---|---|
-| `memory_read` | memory 或 device | 原 `ref` | `{"ref", "actor_cid", "result"}` |
-| `memory_write` | memory 或 device | 原 `ref`（追加写入的 target 仍是原 `ref`，真实地址在 `payload.address`） | `{"ref", "content", "actor_cid", "address"?}` |
-| `memory_make` | memory | 新建完整路径 | `{"ref", "key", "mem_type", "path", "actor_cid"}` |
-| `memory_delete` | memory | 原 `ref`（删除目标） | `{"ref", "deleted_type", "actor_cid"}` |
-| `edit_metadata` | memory | 原 `ref` | `{"ref", "type", "key", "value", "actor_cid"}` |
-| `send_instruction` | core | `"cid:<目标>"` | `{"cid", "content", "actor_cid"}` |
-| `create_cmd` | core | `"cid:<新 cid>"` | `{"cid", "actor_cid"}` |
-| `create_sub` | core | `"cid:<新 cid>"` | `{"cid", "actor_cid"}` |
-| `close_conversation` | core | `"cid:<被关闭 cid>"` | `{"cid", "uid", "actor_cid"}` |
-| `listen_event` | core | `"listener:<id>"` | `{"listener_id", "action", "actor_cid"}` |
+### `listen_event` 动作
 
-规则：失败、被 replace、handler_error 的操作不产生 after；after 的 action 固定为 `execute`，决策动作被忽略；after 阶段对 payload 的改写会并入事件，但操作已经执行完毕，不改变任何结果。
+| action | 参数 | 语义 |
+| --- | --- | --- |
+| `query` | `ref`? | 只读查看根/节点/可见子节点/自己的采用位置（内核态可见策略）；不产生事件、不运行处理器、不写日志 |
+| `apply` | `changes` | `{op:"add/update/remove", ...}` 数组原子改节点、access/attach/roles/window/角色脚本等；失败批不留半树 |
+| `bind` | `port`?, `source` | 绑定采用位置到 `original` 或同一操作请求树节点；`port` 省略为调用者自己的 `inbox` |
+| `policy` | `op`, `policy`, `assessors` | 内核态为操作设置最终策略（`{handler_ref, params?}` 或 null）与评分处理器列表 |
 
-### 监听器：类型、级别与顺序
+`apply`、`bind`、`policy` 都是 `listen_event` 操作请求，经过当时的请求树、评分和最终策略通过后才修改配置，并记一条 `event_config_replace` 效果；配置在提交后只影响后续求值（包括本 `listen_event` 自己的结果事件仍用开始时的树）。`query` 例外。失败、策略拒绝或策略错误不产生配置改动。
 
-- 监听器是 `ctrl.type="handler"` 节点：`content` 是处理器代码，`condition` 是声明式条件数据叶子。每次事件在全新受限沙箱命名空间执行（安全 builtins + 基线视图 `math`/`json`/`re`），不创建对话、不保留处理器实例状态；处理器可 import 的模块取**注册者对话**的白名单（注册时抄进 `listener["imports"]`，与代码/条件同一种快照语义；旧快照没有该字段时只有基线）。**处理器代码与条件在注册时抄副本**：之后改内存里的节点不会自动生效，必须 `listen_event action=modify` 一次重新解析。
-- 条件 schema（handler 节点 `condition`，JSON 字符串叶）：`events`（事件类型列表）、`phase`（before/after 列表）、`target`（`exact`/`subtree` + `$` 引用，或 `cid_owner`/`self_lifecycle`）、`source`（`mode`/`groups` 过滤）。匹配用 canonical 目标。
-- 用户态对话只能用命名条件子集（preset）：`inbox`（发往自己的 `send_instruction`）、`self.lifecycle`（自己相关的创建/关闭/监听生命周期事件）；自定义条件被拒绝。内核态可以写完整条件，`subtree` 或省略 target 用于全局监听（例如禁止访问表）。
-- 已删除的条件形态：`target.kind="owned_by_owner"`、`source.cid`、preset `own_work.memory` / `own_nodes.memory`。handler 节点使用它们时注册报「已移除」（使用错误，不是兼容入口）。
-- 旧式 `listen_event` 的 `event_type`/`target`/`phase` 参数已移除；`action=modify` 可更新 handler_ref 与/或 priority，并重新解析 handler 的条件。
-- 处理器必须定义可调用 `handle(event)`，返回 dict。返回的 `action` 在 before 阶段可为 `execute`（继续）、`replace`（拒绝/改写，原指令不执行）、`allow`（接受并短路，原指令照常执行）。
-- **级别（tier）**由注册者的模式决定：内核态对话注册的监听器可声明 `tier=kernel`；普通对话一律 `normal`，不采信 handler 节点自报。kernel 级拿正常载荷 + `target_full` + `source_context`；normal 级拿不到这两个重块。
-- **顺序**：`priority` 降序，同优先级按 `listener_id`（注册顺序）升序。`priority` 是非负整数，缺省 0；`priority>0` 与 `tier=kernel` 只有内核态对话可设置。首个 `allow`/`replace` 短路；`execute` 继续；管道结束仍无决定则执行原指令。
-- `allow` 只有 kernel 级监听器可返回；normal 级返回 `allow` 视为处理器错误（before fail closed：原指令不执行、调用者收到 Error）。
-- 处理器可改的 payload 字段：`memory_write.content`、`send_instruction.content`、`edit_metadata.value`（仅原操作 `type=set`）。身份字段不可改。
-- 处理器可返回 `notify`：`[{"cid": int, "content": str}]`，由 Core 在管道结束后内部投递（与 `send_instruction` 相同语义，但不产生事件、不递归）。**不允许自我投递**：before 阶段视为处理器错误；after 阶段丢弃该条并记入 `handler_errors`。**notify 的目标授权按监听器所有者模式限制**：用户态监听器只能通知注册者自己（否则处理失败）；内核态监听器可通知任意存活对话，由镜像层策略负责。`send_instruction` 不受这条限制。
-- before 处理器错误返回 `action="handler_error"` 的事件结果：管道停止、原指令不执行、已累积的 notify 仍投递。after 处理器错误 fail open：记录 stderr、跳过该处理器的 notify、继续后续监听器。监听器失败计数与最近错误写进 `$MEM.listeners`。
+### 持久化与观测
 
-### 事件匹配与 canonical 目标
-
-- 事件对象内部有 canonical `target_ref`：按发起对话根表展开别名、跟随链接与 LinkDevice 后的真实目标（`("memory", 段序列)` / `("device", 挂载键, 剩余段)` / `("cid", id)` / `("listener", id)` / `("*",)`）。
-- `_match` 用 canonical 目标比较：用户态对话在根 `lib`（→ `$MEM.lib`）下的 `$lib.x` 上产生的事件，会命中内核态安全对话注册在 `$MEM.lib.x` 上的监听器；同一节点用别名与真实路径注册的监听器互相命中。处理器看到的 `target` 与 `target_info.ref` 仍是请求别名。
-
-### 监听注册权限
-
-- 内存目标：Core **不做节点所有者判定**（节点上没有 `ctrl.owner`，也没有别的所有权数据）。监听注册策略由软件层的 Guard 监听器负责：`listen_event` 的 before 事件携带解析后的条件（canonical target 与 `source`），Guard 可以 `replace` 拒绝或 `allow` 放行。镜像没有装 Guard 时注册不受限——这是默认行为，不是漏洞，策略由镜像作者负责装上。
-- 设备目标：`listen_event` 的新式条件路径同样不做目标授权——设备 `authorize_listener(event_type, remainder, owner_cid)` 只在宿主侧注册/更新路径上调用；设备路径的监听注册由 Guard 按 canonical target 裁决（待作者确认，见 [docs/capabilities.md](capabilities.md) 的讨论区）。
-- `send_instruction`：普通对话只能监听发往自己的消息（`cid:<自己>`）；内核态可监听任意 cid。
-- `close_conversation`：普通对话只能监听关闭自己的事件；内核态可监听任意 cid。
-- `create_cmd` / `create_sub`：生命周期事件不做所有者判定；普通对话只能监听自己相关的事件，内核态可监听任意程序节点。
-- `listen_event` 自身：普通对话只能使用命名条件子集；内核态可以用完整条件与 subtree/任意事件范围。
-- 条件 target 为 `subtree` 或省略 target 时可用于任意范围监听；这只对内核态开放（用户态受 preset 限制）。
-- `tier=kernel` 与 `priority>0` 只有内核态对话可注册；`listen_event` 的 before 事件再给 Guard 一次否决机会。
-- `modify` / `cancel` 只允许注册该监听器的对话执行；modify 可改 handler_ref 与 priority，tier/event_type/target/phase 不可改。
-
-### Guard 监听器
-
-Guard 是软件层（镜像/OS 程序）注册的一个普通内核态监听器，不是 Core 的内置组件：
-
-- 处理器节点 `condition` 形如 `{"events": ["listen_event"], "phase": ["before"]}`，以 `tier=kernel`、`priority>0` 注册，因此先于普通监听器的裁决执行。
-- 处理器从 `event.payload.condition` 读解析后的条件（`target.kind` / `target.refs` / `source`），从 `event.source.conversation` 读注册者的 `mode`/`groups`；返回 `{"action": "replace", "response": "..."}` 拒绝，或 `{"action": "allow"}` 放行。
-- `listen_event action=listen` 的 before 事件目标就是条件目标的 canonical ref（无 target 时 `"*"`，`cid_owner`/`self_lifecycle` 为 `"cid:<cid>"`），所以 Guard 也可以只用条件注册，不解析 payload。
-- `EventSystem.register` 是宿主/内部受信任入口，不经过 Guard；Guard 只管对话的 `listen_event` 指令。
-
-### 监听器生命周期
-
-- **监听器生命周期跟随对话、不跟随 target**：关闭对话时撤销它的全部监听；目标路径后来被 `memory_delete` 删除时监听器悬空（不删、不报错），路径重建后会重新生效。
-- 条件同时包含 before 与 after 时，一次成功操作会调用处理器两次；after 阶段返回决策动作被忽略。
-- 目标对话可以注册发往自己的 `send_instruction` before 监听并 `replace`，效果是静默丢弃自己的收件箱。
-- 亚对话被关闭时自动撤销其监听。
+- 事件配置包括节点（含处理器代码/导入快照）、访问/窗口策略、采用位置绑定、每操作策略/评分配置和 `next_listener_id`；与对话一样持久化。快照写 `event_config`（快照版本 6），日志写完整 `event_config_replace` 效果（对话态效果，`reboot` 由 init 重建）；恢复只替换配置，不运行处理器、不重算采用、不重评或重发通知。旧 `listeners` 快照段和旧监听器日志效果不受支持。
+- `$MEM.listeners` 与相关控制动作已移除；观测使用 `listen_event action=query` 与控制台只读事件树接口。`last_turn.events` 记录请求/结果轨迹：`event_id`、`event_type`、`phase`（request/result）、`action`、`source/target` 描述、`facts/values/flags`、`adopted`、`verdicts`、`policy`、`branches`；结果记录另含 `notifications`。
+- 事件瞬时，不写每事件业务日志；仅配置变化写配置效果。设备自改事件与设备 `after_event` 钩子当前未接入新事件层。
 
 ### 内核信息与控制设备
 
-内核设备按用途分四类：
-
-| 类 | 设备 | 语义 |
-| --- | --- | --- |
-| 观测面（只读） | `$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.listeners`、`$MEM.roots`、`$MEM.caps`、`$MEM.module_catalog`、`$MEM.spaces` | 读运行时状态；写入返回 `Error:` |
-| 控制 | `$MEM.control` | 唯一控制写入口；一条 JSON 命令、一个动作、默认拒绝 |
-| 单一用途命令 | `$MEM.module_loader` | 模块注册；不并入 `control` |
-| 镜像设备 | 镜像 `devices` 段挂载的设备 | 各自定义，与内核设备分开 |
-
-`conversations` / `listeners` / `roots` / `caps` / `control` / `module_loader` 是内核保留设备：镜像 `security.roots` 与运行期授予根都不能指向它们（设备本身也不可作为普通根授予）。`$MEM.spaces` 是只读映射，可按整个设备授予根；设备内部路径不能作为根目标。
-
-**`$MEM.control`**（唯一控制写入口）
-
-写入一个 JSON 对象，一次一个动作：
-
-```json
-{"action": "set_conversation_roots", "cid": 3, "roots": {"lib": "$MEM.lib"}}
-{"action": "set_listener_priority", "listener_id": 7, "priority": 20}
-```
-
-| action | 字段 | 语义 |
-| --- | --- | --- |
-| `set_conversation_groups` | `cid`, `groups` | 整体替换组（JSON 字符串数组，去重） |
-| `set_conversation_roots` | `cid`, `roots` | 整体替换非 core 根表（JSON 对象 `根名 -> "$MEM..."`） |
-| `set_conversation_meta` | `cid`, `meta` | 整体替换自由元数据（字符串→字符串） |
-| `set_conversation_meta_key` | `cid`, `key`, `value` | 单键写入自由元数据 |
-| `set_listener_priority` | `listener_id`, `priority` | 非负整数，上限 10000 |
-| `set_listener_enabled` | `listener_id`, `enabled` | `true` / `false` |
-| `replace_root_registry` | `roots` | 整体替换根注册表 |
-| `set_root` | `name`, `target` | 单条新增/替换根注册表 |
-
-规则：
-
-- **默认拒绝**：未知 action、未知字段、缺字段、类型/范围错误 → `Illegal:`；目标对话/监听器不存在或已关闭 → `Error:`；被安全监听器 replace → `Interrupted:`。一次写入只允许一个动作，没有批量命令。
-- **真相在 Core 运行时对象**：动作改 `Conversation.caps` / `Conversation.attrs` / 监听器记录 / 根注册表，不写内存树；读对应只读设备返回实时值。
-- **日志效果**：`set_conversation_roots` → `conversation_roots`；groups → `conversation_groups`；meta/meta_key → `conversation_attrs`；listener priority/enabled → `listener_modify`（完整快照）；根注册表 → `root_registry`（世界类效果，`reboot` 也重放）。
-- **授权由镜像层策略做**：写入是普通 `memory_write`，before target 是 `$MEM.control`，payload 的 `content` 是命令 JSON；镜像层 Guard 解析 `action` 做 allow/replace。设备自己先做动作白名单与结构校验。控制设备的写入口不接收调用者读取上下文；写入在 Core 里由普通事件管道处理。
-- **寻址**：对话动作使用运行期 `cid`，监听器动作使用 `listener_id`；控制动作不接受 UID（UID 只用于已关闭对话的历史身份）。cid 会复用、listener_id 跨代际会重发，控制动作不提供持久引用保证；调用者应先读 `$MEM.conversations` / `$MEM.listeners`。
-- **只有根表含 `MEM` 的内核态对话能命名 `$MEM.control`**；它不可授予给用户态对话。
-- **after 事件最小化**：只带 `action` 与目标 id，不重复完整值。
-
-**`$MEM.conversations`**（只读）
-
-| 路径 | 语义 |
-| --- | --- |
-| `$MEM.conversations` | 按状态分组的列表 + uid/para/python/mode/groups 摘要 |
-| `$MEM.conversations.<cid>` | 详情（含 uid/mode/groups/根名/工具数/meta 键） |
-| `...<cid>.groups` | JSON 字符串数组 |
-| `...<cid>.roots` | JSON 对象 `{根名: {"target": "$MEM...", "core": bool}}` |
-| `...<cid>.meta` | JSON 对象（字符串→字符串） |
-| `...<cid>.meta.<key>` | 字符串 |
-| `...<cid>.mode` / `.tools` | 字符串 / JSON 数组 |
-| `...<cid>.context` | JSON 对象：`messages` / `chars` / `tool_messages` / `last_error` / `context_limit`；`last_error` 是最近一次执行失败（API 或 PLM 执行器）的分类信息，成功一轮后清空 |
-| `...<cid>.messages` | 对话历史 transcript（`role` / `content`；assistant 带 `tool_calls` / `reasoning_content`，tool 带 `tool_call_id`）；供总结/回收软件读取，不含未消费的待发批次 |
-| `...<cid>.batch` | JSON 对象 `{user_contents, tool_responses}`：未消费批次全文（投递内容 + 工具响应），不截断 |
-| `...<cid>.last_turn.events` | JSON 数组：最近一次已提交回合的事件摘要（`event_id` / `event_type` / `phase` / `target` / `source` / `action`，可选 `error` / `handler_errors`）；保留最近 50 条、字段截到 200 字符，运行期缓存，不进快照/日志 |
-
-**`$MEM.scheduler`**（只读）：`active` / `ready` / `dormant` / `budget` / `shutdown_budget`。通过 `memory_read` 读取字段时是 JSON 文本：`active` 是 cid 或 `null`，`ready` 与 `dormant` 是 JSON 数组（按 cid 排序的集合，顺序不代表执行顺序），`budget` 是 `"已用/上限"`，`shutdown_budget` 是数字文本；宿主直接读取保留原类型。不提供"下一个"提示。
-
-**`$MEM.history`**（根目录只读设备，日志为权威存储）
-
-| 路径 | 语义 |
-| --- | --- |
-| `$MEM.history` | 本代际记录数、最近结束的 UID 列表与用法 |
-| `$MEM.history.recent` | 最近结束的 UID（JSON 数组） |
-| `$MEM.history.by_uid.<uid>` | JSON 摘要：cid/结束时 cid、name、parent_uid、para_ref、mode、created_seq/closed_seq、end、message_count |
-| `$MEM.history.by_uid.<uid>.messages` | 完整消息 JSON（含工具调用与结果） |
-
-UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历史不跨代际查询。读 `$MEM.history` 需要根目录访问权限，设备本身不另设 ACL。
-
-**`$MEM.listeners`**（只读）
-
-| 路径 | 语义 |
-| --- | --- |
-| `$MEM.listeners` / `.<id>` | 列表与详情（含 priority/tier/enabled、错误计数） |
-| `...<id>.priority` | 十进制字符串 |
-| `...<id>.enabled` | `true` / `false` |
-| `...<id>.<其他字段>` | 事件类型/目标/phase/tier/handler_ref |
-
-**`$MEM.roots`**（只读）
-
-| 路径 | 语义 |
-| --- | --- |
-| `$MEM.roots` | 根注册表 JSON |
-| `$MEM.roots.<name>` | 该根目标别名 |
-
-运行期注册的根在后续创建对话的 `caps.roots` 中可按名字引用；校验与镜像 `security.roots` 共用：根名、目标前缀无关、保留区（内核保留设备路径）、与其他存活对话根表前缀无关。只有根表含 `MEM` 的内核态对话能命名。
-
-**`$MEM.caps`**（只读）：`<cid>` 给能力摘要（cid/identity/name/mode/groups/roots/tools/imports，带 core 标记）；用户态对话根表自动带保留根 `caps -> $MEM.caps.<cid>`。调用者读取自己的 caps 时按 `caps.whoami_fields` 过滤摘要、单字段和根名捷径；内核按 cid 读取其他对话仍是完整摘要。写入拒绝。
-
-**`$MEM.whoami`**（只读）：按读取上下文的调用者返回该对话的基础信息摘要；`$whoami` 根固定指向它。字段缺省为 `cid`、`uid`、`identity`、`name`、`mode`、`groups`、`roots`、`tools`、`imports`，创建时由父对话能力和程序节点的 `whoami_fields` 收窄。设备不接收 cid 作为查询参数，无调用者上下文的字段读取不能返回某个对话的内容。
-
-旧写路径失败行为：写 `$MEM.conversations.<cid>.groups/roots/meta`、`$MEM.listeners.<id>.priority/enabled`、`$MEM.roots` 一律返回 `Error: ... 是只读设备；写走 $MEM.control`，状态不变。`$MEM.control` 的失败行为见上。
-
-### 设备自改
-
-- 事件本身瞬时，不提供 `$MEM.events` 历史、不写盘。
-- `Core.emit_device_event(device_path, target, payload)` 是设备自改事件入口：只支持 `memory_write` before，source 为设备自身路径，target 必须属于 `$MEM.<device_path>`（用 `split_path` 判定，避免字符串前缀误匹配）；返回处理后的 event，设备据此决定是否执行自改。
-- 设备路径的 after 事件不由 `emit_device_event` 产生；设备可在操作成功后通过 `after_event(event_type, remainder, result)` 返回纯 payload，由 Core 统一包装成 after 事件。v1 不实现设备异步自发 after 事件。
-
+`$MEM.conversations`、`$MEM.scheduler`、`$MEM.memory`、`$MEM.history`、`$MEM.spaces`、`$MEM.roots`、`$MEM.caps`、`$MEM.module_catalog` 等只读设备保留；`$MEM.control` 保留对话 groups/roots/meta 与根注册表动作。监听器的 `priority`/`enabled` 控制动作已删除。旧 `$MEM.listeners.<id>.*` 写入路径随设备一起不再存在；事件配置管理改由 `listen_event` 工具动作和执行其结果策略完成。
 ## 系统镜像
 
 一个 JSON 文件 + 若干设备 Python 文件 = 一个标准 AVM 系统镜像。规范见 [docs/system-image.md](system-image.md)，要点：
@@ -693,7 +539,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 `boot(image, mode="auto"|"resume"|"reboot"|"reset", restore=..., checkpoint_in=...)` 与 CLI `--mode auto|resume|reboot|reset`（默认 `auto`）选择世界从哪来：
 
-| 模式 | 世界来源 | 对话/监听器/调度 | 日志 |
+| 模式 | 世界来源 | 对话/事件配置/调度 | 日志 |
 |---|---|---|---|
 | `resume` | 最近快照 + 日志尾部重放 | 从快照恢复，不跑 init | 续当前代际 |
 | `reboot` | 最近快照的世界段（内存/安全配置/para/设备来源表）+ 日志尾部里的世界类效果 | 全部丢弃，init 重跑，`next_cid` 来自快照 | 归档当前代际日志，开新代际 |
@@ -701,7 +547,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 | `auto`（默认） | 快照可读则等价 `resume`，否则等价 `reset` | 与等价模式相同 | 与等价模式相同 |
 
 - `resume` 与 `reboot` 都**需要可读快照**：没有快照直接拒绝并提示 `reset`（日志不能单独重建对话）。`restore=<path>` 等价于显式给出快照的 `resume`；`checkpoint_in` 只用于冷启动（`reset`）。`auto` 没有"镜像 + 日志重放"的冷启动路径。
-- `reboot` 只重放世界类效果：`memory_set` / `memory_make` / `memory_delete` / `memory_attach` / `memory_detach` / `edit_metadata` / `device_mount` / `device_unmount`；消息、批次、调度、对话创建/关闭/根授予、投递、监听器效果一律跳过。
+- `reboot` 只重放世界类效果：`memory_set` / `memory_make` / `memory_delete` / `memory_attach` / `memory_detach` / `edit_metadata` / `device_mount` / `device_unmount`；消息、批次、调度、对话创建/关闭/根授予、投递、事件配置效果一律跳过。
 - **恢复报告**：`boot` 把 `recovery` 写到 `core.recovery` 并打印一行——`mode`、`source`（cold / snapshot）、`world_source`（image / snapshot / snapshot+journal）、`snapshot_seq`、`replayed`（重放记录数）、`world_effects`（世界效果数）、`generation`、`next_cid`、`guest_programs`（角色 → cid）、`interrupt_vectors`、`last_exit`（`normal` / `forced` / `unknown`）、`restored`（重建数量，仅展示）与 `warnings`。`last_exit` 只是数据：VM 不替 OS 写 `$MEM.sys.boot.*`。
 
 **guest 程序**（镜像 `meta.guest_programs`，可选）：把角色名映射到程序节点引用，角色限定 `resume` / `idle` / `shutdown`，宿主的中断向量名就是角色名。
@@ -722,15 +568,15 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 ### 承诺
 
-分工来自"谁能持久化"：程序的状态由程序自己写进 `$MEM`；对话没有办法把自己的上下文写进 `$MEM`，所以内核代存它的消息历史、身份与待发批次；运行态（执行器、监听器、设备实例、调度队列）按数据重建。
+分工来自"谁能持久化"：程序的状态由程序自己写进 `$MEM`；对话没有办法把自己的上下文写进 `$MEM`，所以内核代存它的消息历史、身份与待发批次；运行态（执行器、事件节点与策略、设备实例、调度队列）按数据重建。
 
 **硬承诺**：已提交回合对 `$MEM` 的变更（数据与程序），以及各对话的消息历史、身份（cid / name / para / caps / attrs）与待发批次，重启后一致。依据是回合日志与快照；快照是日志的缓存。
 
-**软承诺（重建结果，不是契约）**：监听器、调度队列、设备表按日志与快照重建；设备实例重新构造；LLM 对话沿用消息历史，Python 对话重放 system 消息（命名空间变量不恢复）。
+**软承诺（重建结果，不是契约）**：事件配置、调度队列、设备表按日志与快照重建；设备实例重新构造；LLM 对话沿用消息历史，Python 对话重放 system 消息（命名空间变量不恢复）。
 
 运行期模块注册的描述随快照 `module_specs` 与日志世界效果 `module_register` 恢复；恢复时重新加载宿主文件/模块，文件缺失按恢复失败处理。设备来源表与模块注册描述都属于「世界」的一部分，`reboot` 重放世界类效果时同样恢复模块目录。
 
-**明确不承诺**：设备内部状态与设备副作用；未提交回合的副作用（可能已经发生，日志里没有）；宿主特权操作（控制台屏蔽、直接改监听器、外部输入中未读的部分）；调度队列逐字段一致。
+**明确不承诺**：设备内部状态与设备副作用；未提交回合的副作用（可能已经发生，日志里没有）；宿主特权操作（控制台屏蔽、事件配置调试写入、外部输入中未读的部分）；调度队列逐字段一致。
 
 日志只对产生它的镜像有效：换镜像视为新的世界。显式 `--restore` 严格——读不出来就报错；`auto` 在镜像声明了 `snapshot_to` 且文件可读时等价 `resume`，否则等价 `reset`；快照能读但引用的设备文件缺失时明确失败。
 
@@ -740,8 +586,8 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 一条记录是**有序变化序列**（`v=5`，完整形状见 `avm/persistence/journal.py` 模块 docstring）：`{"v": 5, "generation", "seq", "cid", "at", "changes": [...]}`。`changes` 按执行顺序列出：
 
-- `message`：本轮真正追加进历史的消息（上一轮指令产生的 tool 响应、投递进来的 user 内容、assistant 消息）——按实际追加记，不按生成它的效果推导：before 事件处理器可以改写 payload，指令最终写入的值才是状态；
-- `effect`：语义效果——内存写/建/删、`edit_metadata`、对话创建/关闭/删除、投递、监听器注册/修改/取消、设备装卸。重放期间不调模型、不派发事件、不访问设备；设备写只记审计条目（`device_write`），重放时跳过；
+- `message`：本轮真正追加进历史的消息（上一轮指令产生的 tool 响应、投递进来的 user 内容、assistant 消息）——按实际追加记，不按生成它的效果推导：事件树采用后的值才是指令最终使用的值；
+- `effect`：语义效果——内存写/建/删、`edit_metadata`、对话创建/关闭/删除、投递、`event_config_replace`、设备装卸。重放期间不调模型、不派发事件、不访问设备；设备写只记审计条目（`device_write`），重放时跳过；
 - `batch`：待发批次；只在相对上次提交有变化时写（带 `cid`，可能落在别的对话上——投递给目标加输入）；
 - `scheduler`：调度增量（活跃对话、就绪/休眠的增删、finished、预算计数、下一个 cid），只在有变化时写。增量基线是该对话上次提交后的调度状态；装载/快照恢复后对齐，所以第一次提交包含 `run()` 之前的活跃选择。
 
@@ -753,7 +599,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 **读取**：`Journal` 在内存中维护每条记录的字节偏移（按 `seq-1` 索引）。`iter_records(after_seq)` 从对应偏移开始读，重放和历史增量查询不再解析并跳过前面的全部记录；文件在 `Journal` 对象之外被改写时退回顺序扫描。偏移表不落盘，启动仍会扫描一次完整日志建立它。`truncate` 改写既有前缀时递增日志版本；`$MEM.history` 的增量索引发现版本变化就重建，避免沿用被删除的记录。
 
-记录点：内存写入口在指令执行体里记（带调用者地址空间与事件处理后的真实值）；对话生命周期在 `_build_conversation` 的指令入口、`_close_conversation`、`_delete_conversation` 与亚对话返回/关闭时记投递；动态授予根记 `conversation_roots`；监听器在 `EventSystem.register/register_condition/modify/cancel/cancel_all_for_owner` 记。宿主侧特权操作（控制台屏蔽设备、就地编辑监听器）不记录。
+记录点：内存写入口在指令执行体里记（带调用者地址空间与事件处理后的真实值）；对话生命周期在 `_build_conversation` 的指令入口、`_close_conversation`、`_delete_conversation` 与亚对话返回/关闭时记投递；动态授予根记 `conversation_roots`；事件配置在每次 `listen_event apply/bind/policy` 提交或所有者关闭级联后写一条 `event_config_replace`。宿主侧调试屏蔽设备不记录。
 
 重放（`Core.replay_journal`）：按 seq 连续应用，不连续直接报错；流式逐条读、逐条应用（内存只留一条记录）；应用位置 `_journal_seq` 推进，同一段日志重放两次第二次是空操作（幂等）。日志是 JSONL，每条记录 flush；默认每条 `fsync`，`meta.journal_sync="batch"` 时按批同步。半行/坏行之后的内容按未提交处理——半截日志重放等于上一条提交后的状态。
 
@@ -761,9 +607,9 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 ### 重启快照（snapshot，缓存）
 
-`avm/persistence/snapshot.py`；`format="avm.snapshot"`、`version=5`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、监听器、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 cid/parent_cid/待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
+`avm/persistence/snapshot.py`；`format="avm.snapshot"`、`version=6`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、`event_config`、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 cid/parent_cid/待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
 
-`Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）；写盘使用紧凑 JSON（无缩进），快照格式版本仍为 5。`Core.restore_from(path)` 顺序：清空调度/对话/监听器 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 cid 重建对话与父子引用 → 恢复监听器 → 安全配置/para_ref/下一个 cid → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
+`Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）；写盘使用紧凑 JSON（无缩进），快照格式版本为 6。`Core.restore_from(path)` 顺序：清空调度/对话/事件配置 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 cid 重建对话与父子引用 → 恢复事件配置 → 安全配置/para_ref/下一个 cid → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
 
 **设备哈希校验**：恢复文件型设备时用来源表记录的 `sha256` 重新核对设备文件，不一致拒绝恢复（`SnapshotError`，含设备名、路径与期望/实际哈希）；来源表缺少 `sha256` 的快照直接拒绝恢复并提示重新审批装载。快照里的 `approved_sha256` 只是历史审批事实，不参与本次核对。设备文件缺失同样明确失败。
 
@@ -774,7 +620,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 ### 边界
 
 - 不做日志自动压缩；代际归档由 `reboot`/`reset` 在启动时完成，同一代际的尾部长度仍由定时快照 + 手动 `truncate(seq)` 控制。不做并发与调度状态机改动。
-- 宿主侧外部输入目前只有调试通道 `POST /api/io/input`：发布到宿主侧 IO 总线，不进日志、不产生事件、不重放。正式输入/输出按操作面板计划改成可扩展 IO 底层（宿主 IO 总线 + `$MEM` 里的设备前端），尚未实现。宿主直接改批次/监听器同样不在日志里。
+- 宿主侧外部输入目前只有调试通道 `POST /api/io/input`：发布到宿主侧 IO 总线，不进日志、不产生事件、不重放。正式输入/输出按操作面板计划改成可扩展 IO 底层（宿主 IO 总线 + `$MEM` 里的设备前端），尚未实现。宿主直接改批次/事件配置同样不在日志里。
 
 ## 调试与观测
 
@@ -798,7 +644,7 @@ UID 在本代际内唯一；`reset` 归档日志、开新代际，旧代际历�
 
 - **触发**：`KernelPanic`（不变量被破坏）与未捕获异常逃出 `run()`；`RunnerStop`（运行者选退出）与 Ctrl+C 不转储。
 - **落点**：`<镜像目录>/out/<镜像名>.core.json`；镜像顶层 `core_dump_to` 可覆盖，`core_dump: false` 关闭；宿主 `--core-dump <path>` / `--no-core-dump` 优先。
-- **内容**：`format`/`when`/`image`/`host_flags`、`error`（类型、消息、traceback、`panicked`）、`scheduler`、`memory`（与 `persist_to` 同格式，不截断）、每个对话的状态与历史（保最后 200 条，`messages_truncated` 标出）与待发批次、`listeners`、`devices`、`interrupts`、监测帧（保最后 200 帧）、`truncated`。
+- **内容**：`format`/`when`/`image`/`host_flags`、`error`（类型、消息、traceback、`panicked`）、`scheduler`、`memory`（与 `persist_to` 同格式，不截断）、每个对话的状态与历史（保最后 200 条，`messages_truncated` 标出）与待发批次、`event_nodes`、`devices`、`interrupts`、监测帧（保最后 200 帧）、`truncated`。
 - **转储自身不抛**：任何一段序列化失败降级为占位；写文件失败只记 stderr，不改变原始异常与退出码。
 - 文件含提示词与 API 参数等敏感内容：只落在本机镜像目录，不自动上传。
 
@@ -835,9 +681,9 @@ cd web && npm run dev                    # 开发期：Vite 代理 /api 到 AVM_
 - **API 暂停生命周期**：`core.run()` 返回且 `core.paused` 为真时，宿主把 `lifecycle` 置为 `paused`，HTTP 服务保持存活；`/api/state` 增 `paused` / `pause_reason` / `pause_category`，`POST /api/system/resume` 调 `core.clear_api_pause()` 并唤醒主线程重新进入 `core.run()`。恢复默认续跑被暂停的对话；但 -1 面板对话有待处理的行为（通道里排队的操作员动作、待派发的 `operator` 中断、已投给它还没消费的输入）时，先挂一次 `operator` 中断让面板跑一轮处理，面板让出后再回原对话（作者 2026-11-26 定，实现见 `Lifecycle.resume_api_pause`）。暂停期间请求关机会先清暂停、唤醒主线程，让 shutdown 中断能在安全点派发；force-stop 仍按秒数放行。终端宿主 `main.py` 打印原因后等回车；非 tty / EOF 按退出处理（写回内存）。
 - **操作员对话（保留 cid -1）**：cid 是作者规定的保留值，不参与正常分配；控制台在 `boot` 返回后、`core.run()` 之前把 `plm.operator` 通道绑到它，没有就创建。对话随日志正常恢复：日志里出现它的回合而它还不存在时（只靠日志恢复），重放先补建它，回合按普通记录应用；快照不保存它本身（负 cid 是宿主对话，控制台启动时按固定 cid 重建），但以它为父的子对话会在恢复时挂回重建出的面板对话。**隐藏标记在对话 attrs**（`host: "console"`、`hidden: "1"`），不是内存树节点：对普通对话隐藏——`$MEM.conversations` / `$MEM.scheduler` / `$MEM.caps` 列表与监测帧过滤，`send_instruction` / `close_conversation` 与 `$conv.<cid>` / `$batch.<cid>` 一律按「不存在」处理；隐藏只由对话 `attrs` 决定，cid 不参与判定。隐藏只是显示与寻址策略，不影响恢复，宿主控制台自己仍能看到它（`/api/state` 与 `/api/conversations/-1`）。它的 `caps` 是完整权限且**不在创建时固定**：模块目录变化后，注册/取用时按当前可授予目录刷新导入白名单（普通对话不追溯）。初始进休眠队列、不进就绪队列——只有中断能激活。它活跃就等于全局暂停（其他对话都不推进）。`POST /api/interrupt` 挂起 `operator` 中断（在下一个安全点生效；`core.run()` 已返回时不再生效），`POST /api/resume` 让它结束本轮、让出执行权。`POST /api/action` 提交一条动作，未暂停时先自动中断；未知工具名有意允许（响应里有 `known_tool` 与提示）。
 - **读取端点**：`GET /api/state`（运行状态、调度、对话（不过滤 cid -1）、中断、屏蔽账本、生命周期、API 暂停、恢复报告、IO 总线状态）、`/api/tools`（十条指令表）、`/api/conversations/<cid>`、`/api/memory`（可带 `ref`，整树无分页）、`/api/memory/diff?from=&to=`、`/api/listeners`、`/api/devices`、`/api/events`（SSE：面板输出与调度变化的有序流，按 `seq` 增量读）、`/api/io/stream?after=`（SSE：宿主 IO 输出流）。
-- **介入端点**：`POST /api/action`（面板对话执行一条工具调用）、`POST /api/io/input`（调试输入 → 宿主 IO 总线，200 返回 `debug: true`）、`POST /api/system/shutdown`（挂 shutdown 中断通知 OS，见下）、`POST /api/system/resume`（清除 API 暂停并唤醒主线程继续 run）、`POST /api/system/force-stop`（操作员强制退出，见下）、`POST /api/device-action`（调设备自己声明的调试动作，可按动作名或 index；如给 `$inputs` 投喂一行、批准或拒绝 `$MEM.device_loader` 的装载申请）、`/api/memory/snapshot`、`PATCH /api/listeners/<id>`（就地启停监听器、改 priority/tier）、`POST|DELETE /api/mask/memory`、`/api/mask/device`（临时摘下一个内存节点或卸载一台设备，`DELETE` 还原；调试原语不产生事件）、`POST /api/session/acquire|release`（单客户端席位）。
+- **介入端点**：`POST /api/action`（面板对话执行一条工具调用）、`POST /api/io/input`（调试输入 → 宿主 IO 总线，200 返回 `debug: true`）、`POST /api/system/shutdown`（挂 shutdown 中断通知 OS，见下）、`POST /api/system/resume`（清除 API 暂停并唤醒主线程继续 run）、`POST /api/system/force-stop`（操作员强制退出，见下）、`POST /api/device-action`（调设备自己声明的调试动作，可按动作名或 index；如给 `$inputs` 投喂一行、批准或拒绝 `$MEM.device_loader` 的装载申请）、`/api/memory/snapshot`、只读事件树面板 `GET /api/listeners`（不再提供 PATCH）、`POST|DELETE /api/mask/memory`、`/api/mask/device`（临时摘下一个内存节点或卸载一台设备，`DELETE` 还原；调试原语不产生事件）、`POST /api/session/acquire|release`（单客户端席位）。
 - **关机与强制退出**：`POST /api/system/shutdown` 不执行关机语义，只挂 `shutdown` 中断通知镜像声明的处理程序（中断是 VM 通知软件的通道）；面板占执行权（系统空闲态）时，关机按钮同时在操作员通道提交一次 `{"end": True}`，让阻塞的面板回合回到安全点才能派发中断。OS 软件收尾后写 `$MEM.sys.power.state = "off"`，宿主在安全点看到该边沿后写快照并退出。没有声明 shutdown 处理程序时请求停在挂起（warning），VM 不自行断电；请求关机 `force_stop_after` 秒后可用 `POST /api/system/force-stop` 强制退出——**不写快照、不写 clean**，响应 `{"status": "force-stopped", "snapshot_written": false}`。
-- **界面当前接的**：四段式操作面板（顶栏状态 / 左资源栏 + 中工作台 / 底部系统日志条 / 底部调试抽屉）。顶栏只报一个状态：已停止、关机中、API 暂停（带分类与原因，恢复走 `POST /api/system/resume`）、操作员接管、空闲、运行中——空闲与操作员接管按最近一次中断派发区分，面板 cid 不再作为「活跃对话」展示。资源栏是对话列表（按 `is_python` 分组、按 cid 平铺排序；`create_cmd` 的创建关系只在小字里标父 cid，不画成树，和进程列表一样）与内存树（行上标节点类型与 `ctrl.type`）。中工作台按选中对象切换：对话 → 命令台（该对话的历史 + 一行输入；发送以面板对话 cid -1 的身份 `send_instruction`，随后 `POST /api/resume` 让出执行权；默认目标是名字为 `shell` 的对话（若存在），选中其它对话即切换目标；已投递未执行的输入单列「已投递、待执行」）；内存节点 → 三个区域（① 节点类型 str/dict/list/link 的编辑操作：正文/描述、`memory_make`、`memory_delete`（str 叶子、空容器、树链接可删，删除前内联确认）；② 数据类型 `ctrl.type` 的快捷修改、结构校验与类型动作——程序节点启动为常驻对话、handler 注册/查看监听；启动与注册只认节点上已保存的 `content` / `para_ref` / `condition`，快捷修改未保存的草稿不参与，缺项时按钮禁用并列出缺项；控制数据 ctrl 对任何非设备节点都可以 set/del/新增（没有 `ctrl.type` 的节点还能在这里直接设置类型），链接节点的 ctrl 只读（引用进入目标）；③ 设备节点的类型、挂载、自述与设备自己声明的调试动作（`GET /api/devices` 列出动作，`POST /api/device-action` 可按动作名或 index 调用）。设备挂载点在树里是链接节点。底部系统日志条订阅 `/api/io/stream`（`$MEM.outputs`，默认一行、展开成列表，可过滤来源/通知与清屏）。调试抽屉默认收起：原始动作（以 cid -1 直接执行任意指令的保留通道，含未知工具与错误路径、原始 JSON 兜底）、面板对话（cid -1：操作员每次动作的 `tool_call` 与 `tool_result` 按 `call_id` 成对列出，用来查看原始调用收到的工具返回值）、事件流、监听器编辑、IO 调试输入（`POST /api/io/input`，不进日志、不重放）、值暂存区、对话原始详情（历史/user_batch/metadata）、系统信息（恢复摘要、中断派发、客户端席位、IO 总线）。屏蔽还原、快照与 diff 视图、设备动作全量仍只有后端端点。
+- **界面当前接的**：四段式操作面板（顶栏状态 / 左资源栏 + 中工作台 / 底部系统日志条 / 底部调试抽屉）。顶栏只报一个状态：已停止、关机中、API 暂停（带分类与原因，恢复走 `POST /api/system/resume`）、操作员接管、空闲、运行中——空闲与操作员接管按最近一次中断派发区分，面板 cid 不再作为「活跃对话」展示。资源栏是对话列表（按 `is_python` 分组、按 cid 平铺排序；`create_cmd` 的创建关系只在小字里标父 cid，不画成树，和进程列表一样）与内存树（行上标节点类型与 `ctrl.type`）。中工作台按选中对象切换：对话 → 命令台（该对话的历史 + 一行输入；发送以面板对话 cid -1 的身份 `send_instruction`，随后 `POST /api/resume` 让出执行权；默认目标是名字为 `shell` 的对话（若存在），选中其它对话即切换目标；已投递未执行的输入单列「已投递、待执行」）；内存节点 → 三个区域（① 节点类型 str/dict/list/link 的编辑操作：正文/描述、`memory_make`、`memory_delete`（str 叶子、空容器、树链接可删，删除前内联确认）；② 数据类型 `ctrl.type` 的快捷修改、结构校验与类型动作——程序节点启动为常驻对话、handler 查看事件树；启动只认节点上已保存的 `content` / `para_ref`，事件节点通过 `listen_event` 管理，快捷修改未保存的草稿不参与，缺项时按钮禁用并列出缺项；控制数据 ctrl 对任何非设备节点都可以 set/del/新增（没有 `ctrl.type` 的节点还能在这里直接设置类型），链接节点的 ctrl 只读（引用进入目标）；③ 设备节点的类型、挂载、自述与设备自己声明的调试动作（`GET /api/devices` 列出动作，`POST /api/device-action` 可按动作名或 index 调用）。设备挂载点在树里是链接节点。底部系统日志条订阅 `/api/io/stream`（`$MEM.outputs`，默认一行、展开成列表，可过滤来源/通知与清屏）。调试抽屉默认收起：原始动作（以 cid -1 直接执行任意指令的保留通道，含未知工具与错误路径、原始 JSON 兜底）、面板对话（cid -1：操作员每次动作的 `tool_call` 与 `tool_result` 按 `call_id` 成对列出，用来查看原始调用收到的工具返回值）、事件流、只读事件树、IO 调试输入（`POST /api/io/input`，不进日志、不重放）、值暂存区、对话原始详情（历史/user_batch/metadata）、系统信息（恢复摘要、中断派发、客户端席位、IO 总线）。屏蔽还原、快照与 diff 视图、设备动作全量仍只有后端端点。
 - **边界**：面板对话的消息随每次动作增长，且不能存检查点（v1 检查点不支持 Python 对话）；面板输出是容量 4000 条的有界环形缓冲，丢弃数记在状态里；`GET /api/devices` 的动作账本只留最近 50 条；`GET /api/memory?ref=` 落在阻塞读的命名子键（当前只有 `next`，如 `$MEM.inputs.next`）上会挂起，操作面板不再提供手填路径的读取入口，抽屉里的调试输入与原始动作仍可达这条路径；`/api/memory` 把 str 叶子与 dict/list/link 一样显式导出（`{kind:"str", value, ctrl}`），节点工作台的控制数据区域对任何非设备节点都可查看、set/del、新增 `ctrl`（落点仍是 `edit_metadata`）。面板对话的工具返回值有两条查看途径：事件流里的 `tool_call`/`tool_result`，以及调试抽屉的「面板对话（cid -1）」页签（按 `call_id` 配对，数据源是操作员通道的 SSE 缓冲，容量见事件流上限）；`GET /api/conversations/-1` 仍可读面板对话的完整历史。命令台的发送是两次既有端点的顺序组合：快速连发时后一条命令可能落到下一个安全点执行。
 
 ### 思维链内容

@@ -229,7 +229,7 @@ class TestPersistence:
 
 
 class TestEventTransparency:
-    def test_alias_register_no_owner_check_and_after_memory(self):
+    def test_alias_request_and_result_targets(self):
         core = Core()
         root = _new_root(core)
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
@@ -240,25 +240,13 @@ class TestEventTransparency:
         _seed(core.mem, "$MEM.box.msg", "v")
         _mount(core, "alias", "$MEM.box.msg")
 
-        core.mem["h"] = _python_node(
-            "def handle(event):\n    return {}"
-        )
-        # Core 不再按节点 owner 授权 memory 监听（注册授权交给软件层 Guard）
-        lid = core.events.register(0, "memory_read", "$MEM.alias", "$MEM.h", phase="before")
-        assert lid == 1
-        assert core.events.register(1, "memory_read", "$MEM.alias", "$MEM.h", phase="before") == 2
-
-        # before 事件 target 是别名
         MemoryReadInstruction("tc", 0, {"ref": "$MEM.alias"}).execute(core, root)
-        before = [e for e in core._turn_events if e["phase"] == "before"]
-        assert before[-1]["target"] == "$MEM.alias"
-        assert {k: v for k, v in before[-1]["source"].items() if k != "conversation"} == {"kind": "core", "initiator_cid": 0}
-        # after 事件 source 是 memory（真实目标为 memory），target 仍是别名
-        after = [e for e in core._turn_events if e["phase"] == "after"]
-        assert after[-1]["source"] == {"kind": "memory"}
-        assert after[-1]["target"] == "$MEM.alias"
+        req = [e for e in core._turn_events if e["event_type"] == "memory_read" and e["phase"] == "request"][-1]
+        res = [e for e in core._turn_events if e["event_type"] == "memory_read" and e["phase"] == "result"][-1]
+        assert req["target"] == {"kind": "memory", "ref": "$MEM.alias"}
+        assert res["target"] == {"kind": "memory", "ref": "$MEM.alias"}
 
-    def test_alias_after_payload_ref_is_alias(self):
+    def test_alias_result_facts_do_not_expose_real_target(self):
         core = Core()
         root = _new_root(core)
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
@@ -268,13 +256,7 @@ class TestEventTransparency:
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
         _mount(core, "alias", "$MEM.box.msg")
-        core.mem["h"] = _python_node(
-            "def handle(event):\n    return {'notify': [{'cid': 1, 'content': json.dumps(event['payload'], ensure_ascii=False)}]}"
-        )
-        core.events.register(0, "memory_read", "$MEM.alias", "$MEM.h", phase="after")
-
         MemoryReadInstruction("tc", 0, {"ref": "$MEM.alias"}).execute(core, root)
-
-        payload = json.loads(sink.user_batch.user_contents[0])
-        assert payload["ref"] == "$MEM.alias"
-        assert "$MEM.box" not in payload["ref"]
+        res = [e for e in core._turn_events if e["event_type"] == "memory_read" and e["phase"] == "result"][-1]
+        assert res["facts"] == {"ref": "$MEM.alias", "result": "v"}
+        assert "$MEM.box" not in json.dumps(res["target"]) + json.dumps(res["facts"])

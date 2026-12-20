@@ -148,7 +148,7 @@ def state_view(core):
     return {
         key: doc[key]
         for key in ("scheduler", "next_cid", "memory", "security", "para_ref",
-                    "conversations", "listeners", "devices", "device_specs")
+                    "conversations", "event_config", "devices", "device_specs")
     }
 
 

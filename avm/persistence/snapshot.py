@@ -25,7 +25,6 @@ import json
 import os
 import time
 
-from ..events.engine import listener_from_snapshot, listener_to_snapshot
 from .journal import apply_scheduler, scheduler_to_snapshot
 from ..modules import (
     MODULE_CATALOG, SecurityError as ModuleSecurityError,
@@ -36,7 +35,7 @@ from ..memory.tree import Memory
 from ..types import MetaDict
 
 SNAPSHOT_FORMAT = "avm.snapshot"
-SNAPSHOT_VERSION = 5
+SNAPSHOT_VERSION = 6
 
 
 class SnapshotError(ValueError):
@@ -84,7 +83,7 @@ def snapshot(core) -> dict:
             core.get_conversation(cid).to_snapshot()
             for cid in sorted(core.conversations) if cid >= 0
         ],
-        "listeners": [listener_to_snapshot(listener) for listener in core.events.listeners],
+        "event_config": core.events.serialize_config(),
         "devices": [
             {"mount": mount, "type": type(device).__name__,
              "id": getattr(device, "device_id", None)}
@@ -160,7 +159,7 @@ def restore(core, doc: dict) -> None:
     core.install_host_devices()
     _rebuild_modules(core, doc)
     host_children = _rebuild_conversations(core, doc)
-    _rebuild_listeners(core, doc)
+    _rebuild_event_config(core, doc)
     _restore_security_and_pointer(core, doc)
     core.journal_generation = _generation_of(doc)
     apply_scheduler(core, doc.get("scheduler"), source="重启快照")
@@ -375,21 +374,13 @@ def _reattach_host_children(core, children: list) -> None:
         conv.parent = parent
 
 
-def _rebuild_listeners(core, doc: dict) -> None:
-    listeners = doc.get("listeners") or []
-    if not isinstance(listeners, list):
-        raise SnapshotError("快照 listeners 段必须是数组")
-    core.events.listeners = []
-    core.events.reset_listener_ids()
-    core.events.reset_event_ids()
-    for data in listeners:
-        try:
-            listener = listener_from_snapshot(data)
-        except (TypeError, ValueError) as e:
-            raise SnapshotError(f"快照里的监听器记录不合法：{e}") from e
-        core.events.listeners.append(listener)
-        listener_id = listener.get("listener_id")
-        core.events.reserve_listener_id(listener_id)
+def _rebuild_event_config(core, doc: dict) -> None:
+    if "event_config" not in doc:
+        raise SnapshotError("快照缺少 event_config 段")
+    try:
+        core.events.load_config(doc.get("event_config"))
+    except (TypeError, ValueError) as e:
+        raise SnapshotError(f"快照里的 event_config 不合法：{e}") from e
 
 
 def _restore_security_and_pointer(core, doc: dict) -> None:

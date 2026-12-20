@@ -169,9 +169,9 @@ def test_cold_boot_and_idle_is_panel_blocking():
         assert core.interrupts.vectors["idle"] == console.panel.cid
         assert core.interrupts.vectors["shutdown"] == 2
         assert 0 in core.dormant_ids()
-        # init 冷启动登记了 AVMRepo 访问监听（只放行 maintainer）。
-        assert len(core.events.listeners) == 1
-        assert core.events.listeners[0]["event_type"] == "memory_read"
+        # init 冷启动安装了 memory_read 最终策略（AVMRepo 只放行 maintainer）。
+        config = core.events.policies.config_for("memory_read")
+        assert config["policy"] and config["policy"]["handler_ref"] == "$MEM.sys.handlers.avmrepo_policy"
         # 手册是镜像预置的普通 str 节点。
         with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
                   encoding="utf-8") as f:

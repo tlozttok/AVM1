@@ -508,14 +508,13 @@ def _next_cid_from(doc: dict) -> int:
 
 def _restored_counts(core: Core) -> dict:
     """快照恢复后重建了什么：数量只做展示，取不到就给 0，不影响启动。"""
-    listeners = getattr(core.events, "listeners", None)
     try:
-        listener_count = len(listeners) if listeners is not None else 0
-    except TypeError:
-        listener_count = 0
+        node_count = len(core.events.tree.nodes)
+    except Exception:
+        node_count = 0
     return {
         "conversations": len(core.conversations),
-        "listeners": listener_count,
+        "event_nodes": node_count,
         "devices": len(core.mem.mounted_devices()),
     }
 

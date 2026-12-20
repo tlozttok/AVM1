@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Dict, Optional, Type
 
 from .capabilities import MODE_KERNEL
-from .events.engine import build_event
 from .exceptions import IllegalOperationError, MemoryKeyNotFoundError, VMMemoryError
 from .persistence.journal import conversation_create_payload
 from .memory.nodes import check_new_key
@@ -89,18 +88,19 @@ def _condition_before_target(condition: dict) -> tuple:
     return "*", ("*",)
 
 
-def _dispatch_before_event(core: 'Core', conv: Conversation, event_type: str, target: str,
-                           payload: dict, target_ref=None):
-    """构造并派发一条 before 事件（10 条指令共用）；返回处理后的 event。"""
-    event = build_event(
-        core, event_type, "before", conv=conv, target=target,
-        payload=payload, target_ref=target_ref,
+def _request(core: 'Core', conv: Conversation, op: str, *, target: str = "", kind: str = "memory",
+             uid=None, name=None, facts=None, values=None):
+    """构造本次请求并完成事件树、采用、评分与最终策略；返回 PreparedRequest。"""
+    return core.events.request(
+        op, conv, target=target, target_kind=kind, target_uid=uid, target_name=name,
+        facts=facts or {}, values=values or {}, space=conv.space(),
     )
-    event = core.events.dispatch(event)
-    core.events.deliver_notifies(event)
-    if event["action"] == "handler_error":
-        _report_tool_error(conv, event["response"])
-    return event
+
+
+def _blocked(core: 'Core', conv: Conversation, call_id: str, prep) -> None:
+    if prep.error:
+        _report_tool_error(conv, prep.error)
+    conv.user_batch.add_tool_response(prep.error, call_id)
 
 
 _INSTRUCTION_ERRORS = (VMMemoryError, KeyError, IndexError, TypeError, ValueError)
@@ -232,18 +232,16 @@ def _check_create_placement_args(args) -> Optional[str]:
 
 
 def _check_listen_event_args(args) -> Optional[str]:
-    """listen_event：action 决定 handler_ref / listener_id 的必填组合。"""
+    """listen_event：四种动作的必填组合；语义由事件系统继续裁决。"""
     action = args.get("action")
-    if action == "listen":
-        if args.get("handler_ref") is None:
-            return "action=listen 时必须提供 handler_ref"
-    if action == "modify":
-        if args.get("listener_id") is None:
-            return "action=modify 时必须提供 listener_id"
-        if args.get("handler_ref") is None and args.get("priority") is None:
-            return "action=modify 时必须提供 handler_ref 或 priority"
-    if action == "cancel" and args.get("listener_id") is None:
-        return "action=cancel 时必须提供 listener_id"
+    if action not in ("query", "apply", "bind", "policy"):
+        return f"action 必须是 query/apply/bind/policy，得到 {action!r}"
+    if action == "apply" and "changes" not in args:
+        return "action=apply 时必须提供 changes"
+    if action == "bind" and "source" not in args:
+        return "action=bind 时必须提供 source"
+    if action == "policy" and "op" not in args:
+        return "action=policy 时必须提供 op"
     return None
 
 
@@ -253,34 +251,6 @@ def _respond_error(conv: Conversation, call_id: str, exc: BaseException, *, hint
     conv.user_batch.add_tool_response(f"{prefix}: {exc}{hint}", call_id)
 
 
-def _publish_after_safely(conv: Conversation, label: str, publish) -> None:
-    """执行一次 after 事实事件发布，失败只记 stderr（fail-open）。
-
-    发布属于观测面：它失败不该改调用者看到的工具响应，更不该让同一个工具调用出现
-    第二条响应——那会破坏 assistant 的 tool_calls 与 tool 消息一一配对（配对不变量）。
-    """
-    try:
-        publish()
-    except Exception as e:
-        _report_tool_error(conv, f"{label} 的 after 事件发布失败（{type(e).__name__}: {e}），已忽略")
-
-
-def _publish_core_after_safely(core: 'Core', event_type: str, conv: Conversation, target: str,
-                               payload: dict, source_kind: str = "core",
-                               target_ref=None) -> None:
-    """发布一条 Core / 内存侧 after 事实事件，失败只记 stderr（fail-open）。
-
-    与 `_publish_after_safely` 同一件事，只是把 `core.events.publish_after_event`
-    的参数原样接过来，省掉每处一层 lambda。
-    """
-    _publish_after_safely(
-        conv,
-        event_type,
-        lambda: core.events.publish_after_event(
-            event_type, conv, target, payload, source_kind=source_kind,
-            target_ref=target_ref,
-        ),
-    )
 
 
 class Instruction:
@@ -328,15 +298,10 @@ class MemoryReadInstruction(Instruction):
     ref: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        event = build_event(core, "memory_read", "before", conv=conv, target=self.ref,
-                            payload={"ref": self.ref},
-                            target_ref=_canonical_ref(core, self.ref, conv.space()))
-        event = core.events.dispatch(event)
-        core.events.deliver_notifies(event)
-        if event["action"] == "handler_error":
-            _report_tool_error(conv, event["response"])
-        if event["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(event["response"], self.call_id)
+        prep = _request(core, conv, "memory_read", target=self.ref,
+                        facts={"ref": self.ref})
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
         try:
             content = core.unwrap(self.ref, for_llm=True, space=conv.space())
@@ -344,25 +309,15 @@ class MemoryReadInstruction(Instruction):
             _respond_error(conv, self.call_id, e)
             return
         if not isinstance(content, str):
-            # 值域：进 LLM 可见通道的必须是字符串。$conv.N 这类伪地址会返回活对象；
-            # 内存里也可能留着非字符串的叶子（早期写入或镜像预置）。
             conv.user_batch.add_tool_response(
                 f"Error: {self.ref} 的值是 {type(content).__name__}，不能作为工具响应", self.call_id
             )
             return
         conv.user_batch.add_tool_response(content, self.call_id)
-        _publish_after_safely(
-            conv,
-            "memory_read",
-            lambda: core.publish_memory_after(
-                "memory_read",
-                conv,
-                self.ref,
-                {"ref": self.ref, "actor_cid": conv.cid, "result": content},
-                result={"result": content},
-                space=conv.space(),
-            ),
-        )
+        try:
+            core.events.complete(prep, {"ref": self.ref, "result": content})
+        except Exception as e:
+            _report_tool_error(conv, f"memory_read 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
 
 class MemoryWriteInstruction(Instruction):
@@ -392,23 +347,12 @@ class MemoryWriteInstruction(Instruction):
     content: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        event = build_event(
-            core,
-            "memory_write",
-            "before",
-            conv=conv,
-            target=self.ref,
-            payload={"ref": self.ref, "content": self.content},
-            target_ref=_canonical_ref(core, self.ref, conv.space()),
-        )
-        event = core.events.dispatch(event)
-        core.events.deliver_notifies(event)
-        if event["action"] == "handler_error":
-            _report_tool_error(conv, event["response"])
-        if event["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(event["response"], self.call_id)
+        prep = _request(core, conv, "memory_write", target=self.ref,
+                        facts={"ref": self.ref}, values={"content": self.content})
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
-        content = event["payload"]["content"]
+        content = prep.values.get("content", self.content)
         try:
             address = core.mem.set(self.ref, content, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
@@ -418,26 +362,16 @@ class MemoryWriteInstruction(Instruction):
             _respond_error(conv, self.call_id, e, hint=hint)
             return
         _note_memory_write(core, conv, self.ref, content)
-        after_payload = {"ref": self.ref, "content": content, "actor_cid": conv.cid}
+        facts = {"ref": self.ref, "content": content}
         if address is not None:
-            # 列表追加：-1 换成了真实下标，响应给出可寻址地址
             conv.user_batch.add_tool_response(f"Success appended str at {address}", self.call_id)
-            after_payload["address"] = address  # 真实地址放 payload；after 的 target 仍是原 ref
+            facts["address"] = address
         else:
             conv.user_batch.add_tool_response(f"Success set: {self.ref}", self.call_id)
-        _publish_after_safely(
-            conv,
-            "memory_write",
-            lambda: core.publish_memory_after(
-                "memory_write",
-                conv,
-                self.ref,
-                after_payload,
-                result={"content": content},
-                follow_target=address,
-                space=conv.space(),
-            ),
-        )
+        try:
+            core.events.complete(prep, facts)
+        except Exception as e:
+            _report_tool_error(conv, f"memory_write 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
 
 class MemoryMakeInstruction(Instruction):
@@ -469,25 +403,13 @@ class MemoryMakeInstruction(Instruction):
 
     def execute(self, core: 'Core', conv: Conversation):
         target = f"{self.ref}.{self.key}" if self.ref != "$MEM" else f"$MEM.{self.key}"
-        event = build_event(
-            core,
-            "memory_make",
-            "before",
-            conv=conv,
-            target=target,
-            payload={"ref": self.ref, "key": self.key, "mem_type": self.mem_type},
-            target_ref=_canonical_ref(core, target, conv.space()),
-        )
-        event = core.events.dispatch(event)
-        core.events.deliver_notifies(event)
-        if event["action"] == "handler_error":
-            _report_tool_error(conv, event["response"])
-        if event["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(event["response"], self.call_id)
+        prep = _request(core, conv, "memory_make", target=target,
+                        facts={"ref": self.ref, "key": self.key, "mem_type": self.mem_type})
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
         try:
-            address = core.mem.make(self.ref, self.key, self.mem_type,
-                                     space=conv.space())
+            address = core.mem.make(self.ref, self.key, self.mem_type, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
             _respond_error(conv, self.call_id, e)
             return
@@ -496,31 +418,19 @@ class MemoryMakeInstruction(Instruction):
                 "memory_make", ref=self.ref, key=self.key, mem_type=self.mem_type,
                 space=_effect_space(conv),
             )
-        # 真实地址：链上新建的段与 -1 追加段都带真实下标，调用者据此可寻址
         if self.key == "-1":
             conv.user_batch.add_tool_response(f"Success created {self.mem_type} at {address}", self.call_id)
         else:
             conv.user_batch.add_tool_response(
                 f"Success created {self.mem_type} at {address}, key={self.key!r}", self.call_id
             )
-        _publish_after_safely(
-            conv,
-            "memory_make",
-            lambda: core.publish_memory_after(
-                "memory_make",
-                conv,
-                address,
-                {
-                    "ref": self.ref,
-                    "key": self.key,
-                    "mem_type": self.mem_type,
-                    "path": address,
-                    "actor_cid": conv.cid,
-                },
-                result={"key": self.key, "mem_type": self.mem_type, "path": address},
-                space=conv.space(),
-            ),
-        )
+        try:
+            result_prep = prep
+            result_target = core.events._make_target("memory", address)
+            core.events.complete(result_prep, {"key": self.key, "mem_type": self.mem_type, "path": address},
+                                 target=result_target)
+        except Exception as e:
+            _report_tool_error(conv, f"memory_make 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
 
 class MemoryDeleteInstruction(Instruction):
@@ -546,21 +456,10 @@ class MemoryDeleteInstruction(Instruction):
     ref: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        event = build_event(
-            core,
-            "memory_delete",
-            "before",
-            conv=conv,
-            target=self.ref,
-            payload={"ref": self.ref},
-            target_ref=_canonical_ref(core, self.ref, conv.space(), follow_final=False),
-        )
-        event = core.events.dispatch(event)
-        core.events.deliver_notifies(event)
-        if event["action"] == "handler_error":
-            _report_tool_error(conv, event["response"])
-        if event["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(event["response"], self.call_id)
+        prep = _request(core, conv, "memory_delete", target=self.ref,
+                        facts={"ref": self.ref})
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
         try:
             deleted_type, address = core.mem.delete(self.ref, space=conv.space())
@@ -570,15 +469,11 @@ class MemoryDeleteInstruction(Instruction):
         if core.is_journaling():
             core.note_effect("memory_delete", ref=self.ref, space=_effect_space(conv))
         conv.user_batch.add_tool_response(f"Success deleted {deleted_type} at {address}", self.call_id)
-        _publish_core_after_safely(
-            core,
-            "memory_delete",
-            conv,
-            address,
-            {"ref": address, "deleted_type": deleted_type, "actor_cid": conv.cid},
-            source_kind="memory",
-            target_ref=_canonical_ref(core, address, conv.space(), follow_final=False),
-        )
+        try:
+            core.events.complete(prep, {"ref": address, "deleted_type": deleted_type},
+                                 target=core.events._make_target("memory", address))
+        except Exception as e:
+            _report_tool_error(conv, f"memory_delete 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
 
 class EditMetadataInstruction(Instruction):
@@ -611,24 +506,14 @@ class EditMetadataInstruction(Instruction):
         op = getattr(self, "type", None)
         key = getattr(self, "key", None)
         value = getattr(self, "value", None)
-        # 在参数合法性校验之前先分发 before 事件；处理器可以 replace 短路。
-        event = build_event(
-            core,
-            "edit_metadata",
-            "before",
-            conv=conv,
-            target=self.ref,
-            payload={"ref": self.ref, "type": op, "key": key, "value": value},
-            target_ref=_canonical_ref(core, self.ref, conv.space()),
-        )
-        event = core.events.dispatch(event)
-        core.events.deliver_notifies(event)
-        if event["action"] == "handler_error":
-            _report_tool_error(conv, event["response"])
-        if event["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(event["response"], self.call_id)
+        initial_values = {"value": value} if op == "set" and isinstance(value, str) else {}
+        prep = _request(core, conv, "edit_metadata", target=self.ref,
+                        facts={"ref": self.ref, "type": op, "key": key},
+                        values=initial_values)
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
-        value = event["payload"].get("value")
+        value = prep.values.get("value", value)
         if op not in ("set", "get", "del"):
             conv.user_batch.add_tool_response(
                 f"Illegal: edit_metadata 的 type 必须是 set/get/del，得到 {op!r}", self.call_id
@@ -646,36 +531,30 @@ class EditMetadataInstruction(Instruction):
             )
             return
         if op == "set":
-            self._ctrl_set(core, conv, node, key, value)
+            self._ctrl_set(core, conv, node, key, value, prep)
         elif op == "get":
-            self._ctrl_get(core, conv, node, key, value)
+            self._ctrl_get(core, conv, node, key, value, prep)
         else:
-            self._ctrl_del(core, conv, node, key, value)
+            self._ctrl_del(core, conv, node, key, value, prep)
 
     def _respond(self, conv, text: str) -> None:
-        """把结果作为本次工具调用的响应写回（三条分支共用，省掉 call_id 重复）。"""
         conv.user_batch.add_tool_response(text, self.call_id)
 
-    def _publish_after(self, core: 'Core', conv, op: str, key, value) -> None:
-        """写后事件。三种操作只差 payload 里的 type，其余完全相同——
-        原先五个分支各抄了一遍，缩进还抄歪了。"""
-        _publish_core_after_safely(
-            core,
-            "edit_metadata",
-            conv,
-            self.ref,
-            {"ref": self.ref, "type": op, "key": key, "value": value, "actor_cid": conv.cid},
-            source_kind="memory",
-            target_ref=_canonical_ref(core, self.ref, conv.space()),
-        )
+    def _complete(self, core, conv, prep, facts):
+        try:
+            core.events.complete(prep, facts)
+        except Exception as e:
+            _report_tool_error(conv, f"edit_metadata 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
-    def _ctrl_set(self, core: 'Core', conv, node, key, value) -> None:
-        """type=set：key/value 都必需（value 可以是空字符串，但不能缺）。"""
+    def _ctrl_set(self, core: 'Core', conv, node, key, value, prep) -> None:
         if not key:
             self._respond(conv, "Illegal: edit_metadata type=set 时 key 必须是非空字符串")
             return
         if value is None:
             self._respond(conv, "Illegal: edit_metadata type=set 时 value 必需（可以是空字符串）")
+            return
+        if not isinstance(value, str):
+            self._respond(conv, f"Error: value 必须是字符串，得到 {type(value).__name__}")
             return
         ctrl = dict(node.get_ctrl() or {})
         ctrl[key] = value
@@ -686,10 +565,9 @@ class EditMetadataInstruction(Instruction):
                 space=_effect_space(conv),
             )
         self._respond(conv, f"ctrl.{key} = {value!r} 已写入")
-        self._publish_after(core, conv, "set", key, value)
+        self._complete(core, conv, prep, {"ref": self.ref, "type": "set", "key": key, "value": value})
 
-    def _ctrl_get(self, core: 'Core', conv, node, key, value) -> None:
-        """type=get：不带 key 返回整个 ctrl（JSON）；带 key 返回值。读失败不发写后事件。"""
+    def _ctrl_get(self, core: 'Core', conv, node, key, value, prep) -> None:
         ctrl = dict(node.get_ctrl() or {})
         if not key:
             self._respond(conv, json.dumps(ctrl, ensure_ascii=False) if ctrl else "{}")
@@ -698,10 +576,9 @@ class EditMetadataInstruction(Instruction):
         else:
             self._respond(conv, f"Error: ctrl 中没有键 {key}")
             return
-        self._publish_after(core, conv, "get", key, value)
+        self._complete(core, conv, prep, {"ref": self.ref, "type": "get", "key": key})
 
-    def _ctrl_del(self, core: 'Core', conv, node, key, value) -> None:
-        """type=del：key 必需且必须已存在。"""
+    def _ctrl_del(self, core: 'Core', conv, node, key, value, prep) -> None:
         if not key:
             self._respond(conv, "Illegal: edit_metadata type=del 时 key 必需")
             return
@@ -717,7 +594,7 @@ class EditMetadataInstruction(Instruction):
                 space=_effect_space(conv),
             )
         self._respond(conv, f"ctrl.{key} 已删除")
-        self._publish_after(core, conv, "del", key, value)
+        self._complete(core, conv, prep, {"ref": self.ref, "type": "del", "key": key})
 
 
 class CreateInstruction(Instruction):
@@ -747,13 +624,12 @@ class CreateInstruction(Instruction):
     para_ref: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        before = _dispatch_before_event(
-            core, conv, "create_cmd", self.system_ref,
-            {"system_ref": self.system_ref, "para_ref": self.para_ref},
-            target_ref=_canonical_ref(core, self.system_ref, conv.space()),
-        )
-        if before["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(before["response"], self.call_id)
+        prep = _request(core, conv, "create_cmd", target=self.system_ref,
+                        facts={"system_ref": self.system_ref, "para_ref": self.para_ref,
+                               "space_path": getattr(self, "space_path", None),
+                               "member_name": getattr(self, "member_name", None)})
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
         space_path = getattr(self, "space_path", None)
         member_name = getattr(self, "member_name", None)
@@ -768,27 +644,22 @@ class CreateInstruction(Instruction):
                                         space=conv.space(), home_space=home_space,
                                         member_name=member_name)
         except _INSTRUCTION_ERRORS as e:
-            # system_ref 不是程序节点或引用不存在：错误作为工具响应返回，不创建对话，本对话保持活跃可自纠
             _respond_error(conv, self.call_id, e)
             return
-        # 带名字的对话必然来自 settingup 文件：name 是节点数据字段，不是元信息
         if isinstance(node, MetaDict):
             name = node.get("name")
             if isinstance(name, str) and name:
                 child.name = name
-        # 子对话创建后进入休眠，等待 send_instruction 投递指令
         core.sleep(child.cid)
         if core.is_journaling():
             core.note_effect("conversation_create", **conversation_create_payload(core, child))
-        _publish_core_after_safely(core,
-            "create_cmd",
-            conv,
-            f"cid:{child.cid}",
-            {"cid": child.cid, "actor_cid": conv.cid},
-            source_kind="core",
-            target_ref=("cid", child.cid),
-        )
         conv.user_batch.add_tool_response(f"Success created: cid={child.cid}", self.call_id)
+        try:
+            core.events.complete(prep, {"uid": child.uid, "name": child.name, "is_sub": False},
+                                 target=core.events._make_target("conversation", "",
+                                                                 target_uid=child.uid, target_name=child.name))
+        except Exception as e:
+            _report_tool_error(conv, f"create_cmd 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
 
 class CreateSubInstruction(Instruction):
@@ -820,13 +691,13 @@ class CreateSubInstruction(Instruction):
     para_ref: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        before = _dispatch_before_event(
-            core, conv, "create_sub", self.system_ref,
-            {"system_ref": self.system_ref, "user_ref": self.user_ref, "para_ref": self.para_ref},
-            target_ref=_canonical_ref(core, self.system_ref, conv.space()),
-        )
-        if before["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(before["response"], self.call_id)
+        prep = _request(core, conv, "create_sub", target=self.system_ref,
+                        facts={"system_ref": self.system_ref, "user_ref": self.user_ref,
+                               "para_ref": self.para_ref,
+                               "space_path": getattr(self, "space_path", None),
+                               "member_name": getattr(self, "member_name", None)})
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
         space_path = getattr(self, "space_path", None)
         member_name = getattr(self, "member_name", None)
@@ -846,24 +717,20 @@ class CreateSubInstruction(Instruction):
                                       space=conv.space(), home_space=home_space,
                                       member_name=member_name)
         except _INSTRUCTION_ERRORS as e:
-            # system_ref 不是程序节点或引用不存在：错误作为工具响应返回，不创建对话，本对话保持活跃可自纠
             _respond_error(conv, self.call_id, e)
             return
-        sub.append_user_message(user_content)  # 亚对话的任务在创建时直接给出
+        sub.append_user_message(user_content)
         sub.metadata["call_id"] = self.call_id
-        # 父进入休眠等待亚对话完成，完成时由 core 唤醒（_on_conversation_finished）
-        core.prioritize(sub.cid)  # 亚对话插队：它的任务在创建时就已给定，先跑
+        core.prioritize(sub.cid)
         core.sleep(conv.cid)
         if core.is_journaling():
             core.note_effect("conversation_create", **conversation_create_payload(core, sub))
-        _publish_core_after_safely(core,
-            "create_sub",
-            conv,
-            f"cid:{sub.cid}",
-            {"cid": sub.cid, "actor_cid": conv.cid},
-            source_kind="core",
-            target_ref=("cid", sub.cid),
-        )
+        try:
+            core.events.complete(prep, {"uid": sub.uid, "name": sub.name, "is_sub": True},
+                                 target=core.events._make_target("conversation", "",
+                                                                 target_uid=sub.uid, target_name=sub.name))
+        except Exception as e:
+            _report_tool_error(conv, f"create_sub 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
 
 class SendInstruction(Instruction):
@@ -954,40 +821,27 @@ class SendInstruction(Instruction):
         return delivered_cids, blocked, failed
 
     def _deliver_one(self, core: 'Core', conv: Conversation, target: Conversation) -> tuple:
-        """向单个目标投递一条内容，返回 (delivered / blocked / failed, 说明文本)。"""
-        event = build_event(
-            core,
-            "send_instruction",
-            "before",
-            conv=conv,
-            target=f"cid:{target.cid}",
-            payload={"cid": target.cid, "content": self.content},
-            target_ref=("cid", target.cid),
-        )
-        event = core.events.dispatch(event)
-        core.events.deliver_notifies(event)
-        if event["action"] == "handler_error":
-            _report_tool_error(conv, event["response"])
-            return "failed", event["response"]
-        if event["action"] == "replace":
-            return "blocked", event["response"]
-        content = event["payload"]["content"]
-        # 简单投递：内容原样放入目标对话的输入批次，不包装 JSON 信封
+        """向单个目标投递：每个目标各自经过分支、采用、评分和最终策略。"""
+        prep = _request(core, conv, "send_instruction", kind="conversation",
+                        uid=target.uid, name=target.name,
+                        facts={"target_uid": target.uid},
+                        values={"content": self.content})
+        if not prep.allowed:
+            if prep.policy == "reject":
+                return "blocked", prep.error
+            _report_tool_error(conv, prep.error)
+            return "failed", prep.error
+        content = prep.values.get("content", self.content)
         target.user_batch.add_user_content(content)
         core.note_effect("delivery", to_cid=target.cid, user_contents=[content])
-        # 事实事件按"消息已被接受"发布：等待返回的目标只入批次、也照样有 after。
-        # TODO(issue): send_instruction 事实事件的语义需进一步研究
-        _publish_core_after_safely(core,
-            "send_instruction",
-            conv,
-            f"cid:{target.cid}",
-            {"cid": target.cid, "content": content, "actor_cid": conv.cid},
-            source_kind="core",
-            target_ref=("cid", target.cid),
-        )
-        # 等亚对话返回的对话：消息只入批次，不唤醒；亚对话结束后父对话先跑。
+        try:
+            core.events.complete(prep, {"uid": target.uid, "name": target.name, "content": content},
+                                 target=core.events._make_target("conversation", "",
+                                                                 target_uid=target.uid, target_name=target.name))
+        except Exception as e:
+            _report_tool_error(conv, f"send_instruction 的结果观察失败（{type(e).__name__}: {e}），已忽略")
         if not core.is_waiting_for_return(target):
-            core.wake(target.cid)  # 排队调度：被唤醒者进队列末尾
+            core.wake(target.cid)
         return "delivered", None
 
     def _report(self, conv: Conversation, resolved: list,
@@ -1065,30 +919,23 @@ class CloseInstruction(Instruction):
             _report_tool_error(conv, msg)
             conv.user_batch.add_tool_response(f"Illegal: {msg}", self.call_id)
             return
-        before = _dispatch_before_event(
-            core, conv, "close_conversation", f"cid:{target.cid}",
-            {"cid": target.cid, "uid": target.uid},
-            target_ref=("cid", target.cid),
-        )
-        if before["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(before["response"], self.call_id)
+        prep = _request(core, conv, "close_conversation", kind="conversation",
+                        uid=target.uid, name=target.name, facts={"uid": self.uid})
+        if not prep.allowed:
+            _blocked(core, conv, self.call_id, prep)
             return
         dropped = bool(target.user_batch.tool_responses or target.user_batch.user_contents)
         dropped = dropped or core.is_ready(target.cid)
         cid = target.cid
         uid = target.uid
         core._close_conversation(cid)
-        _publish_core_after_safely(core,
-            "close_conversation",
-            conv,
-            f"cid:{cid}",
-            {"cid": cid, "uid": uid, "actor_cid": conv.cid},
-            source_kind="core",
-            target_ref=("cid", cid),
-        )
         hint = "，其待执行批次已丢弃" if dropped else ""
         conv.user_batch.add_tool_response(
             f"对话 cid={cid}（uid={uid}）已关闭（finished）{hint}", self.call_id)
+        try:
+            core.events.complete(prep, {"uid": uid})
+        except Exception as e:
+            _report_tool_error(conv, f"close_conversation 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
 
 class ListenEventInstruction(Instruction):
@@ -1098,26 +945,28 @@ class ListenEventInstruction(Instruction):
         "function": {
             "name": "listen_event",
             "description": (
-                "注册/修改/取消事件监听。action=listen：只给 handler_ref（ctrl.type=handler "
-                "节点：content 定义 `def handle(event)`，condition 是 JSON 字符串叶，含 "
-                "events/phase/target/source），注册时解析并抄副本；之后改节点需 action=modify。"
-                "priority 降序执行（默认 0；>0 仅内核态可设）；tier=normal/kernel（kernel 载荷"
-                "含 target_full、source_context，仅内核态可注册）。before 处理器返回 execute"
-                "（继续）或 replace（阻断原指令，把 response 返回调用者）；allow 仅 kernel 级"
-                "可用；after 的决策被忽略。处理器可返回 notify=[{cid,content}] 由 Core 投递"
-                "（禁止自我投递）。注册/修改/取消只允许监听器所有者；cancel 需要 listener_id。"
-                "handler 在受限沙箱执行（math/json/re 与基线视图），不创建对话、不保留状态。"
-                "条件 target 支持 exact/subtree + `$` 引用、cid_owner、self_lifecycle；source "
-                "支持 mode/groups 过滤；用户态只能用命名 preset（inbox/self.lifecycle）。"
+                "管理事件树、输入采用位置与 OS 策略。action=query 只读查询事件树（可带 ref）；"
+                "action=apply 用 changes 数组原子增加/更新/移除节点；action=bind 把输入采用位置"
+                "绑定到 original 或同一操作请求树中的节点；action=policy 仅内核态，为一个操作"
+                "设置唯一最终策略处理器和评分处理器列表。apply/bind/policy 自身也是 listen_event "
+                "请求，经过当前事件树、评分和最终策略通过后才提交配置。"
+                "节点角色：请求侧 bus/process，结果侧 bus/observe；process 可改 values/flags 或 drop "
+                "本分支；observe 返回 notify 字符串列表。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["listen", "modify", "cancel"], "description": "listen 注册 / modify 改 handler 或 priority / cancel 取消"},
-                    "handler_ref": {"type": "string", "description": "ctrl.type=handler 的节点引用（listen/modify 用）"},
-                    "listener_id": {"type": "integer", "description": "注册响应中的监听器 id，modify 和 cancel 时必填"},
-                    "priority": {"type": "integer", "description": "监听优先级，非负整数，缺省 0；大的先执行"},
-                    "tier": {"type": "string", "enum": ["normal", "kernel"], "description": "载荷级别，缺省 normal"},
+                    "action": {"type": "string", "enum": ["query", "apply", "bind", "policy"]},
+                    "ref": {"type": "string", "description": "query 的根/节点 id/路径"},
+                    "changes": {"type": "array", "items": {"type": "object"},
+                                "description": "apply：{op:add/update/remove,...} 数组；add 需 parent/role 等节点字段，update 需 ref 与 fields，remove 需 ref"},
+                    "port": {"type": "string", "description": "bind：输入采用位置；省略表示调用者自己的 inbox"},
+                    "source": {"type": "string", "description": "bind：original 或同一操作请求树的节点引用"},
+                    "op": {"type": "string", "description": "policy：要配置的操作名"},
+                    "policy": {"anyOf": [{"type": "object"}, {"type": "null"}],
+                               "description": "policy：{handler_ref, params?} 或 null（默认放行）"},
+                    "assessors": {"type": "array", "items": {"type": "object"},
+                                  "description": "policy：评分处理器数组 {name, handler_ref, params?, scope?}"},
                 },
                 "required": ["action"],
             }
@@ -1125,126 +974,16 @@ class ListenEventInstruction(Instruction):
     }
 
     def execute(self, core: 'Core', conv: Conversation):
-        action = getattr(self, "action", None)
-        if action not in ("listen", "modify", "cancel"):
-            conv.user_batch.add_tool_response(
-                f"Illegal: listen_event 的 action 必须是 listen/modify/cancel，得到 {action!r}",
-                self.call_id,
-            )
-            return
-        # before 事件：监听注册/修改/取消本身也受事件层检查与软件 Guard 裁决。
-        # action=listen 先解析 handler 的 condition，before 载荷带解析后的条件；
-        # 注册在 before 通过后进行，不再重复解析。
-        prepared = self._prepare_before(core, conv, action)
-        if prepared is None:
-            return
-        b_target, b_payload, b_ref, parsed_condition = prepared
-        before = _dispatch_before_event(core, conv, "listen_event", b_target, b_payload, target_ref=b_ref)
-        if before["action"] in ("replace", "handler_error"):
-            conv.user_batch.add_tool_response(before["response"], self.call_id)
-            return
+        args = {}
+        for name in ("action", "ref", "changes", "port", "source", "op", "policy", "assessors"):
+            if hasattr(self, name):
+                args[name] = getattr(self, name)
         try:
-            response, listener_id = self._apply(core, conv, action, parsed_condition)
-            # 三种动作的写后事件只差 payload 里的 action，其余相同
-            _publish_core_after_safely(core,
-                "listen_event",
-                conv,
-                f"listener:{listener_id}",
-                {"listener_id": listener_id, "action": action, "actor_cid": conv.cid},
-                source_kind="core",
-                target_ref=("listener", listener_id),
-            )
-            conv.user_batch.add_tool_response(response, self.call_id)
+            response = core.events.listen_event(conv, args)
         except _INSTRUCTION_ERRORS as e:
             _respond_error(conv, self.call_id, e)
-
-    def _prepare_before(self, core: 'Core', conv: Conversation, action: str) -> Optional[tuple]:
-        """构造 before 事件的 (target, payload, target_ref, 解析后的条件)；已回复错误时返回 None。"""
-        listener_id = getattr(self, "listener_id", None)
-        if action != "listen":
-            return (
-                f"listener:{listener_id}",
-                {"action": action, "listener_id": listener_id,
-                 "handler_ref": getattr(self, "handler_ref", None),
-                 "priority": getattr(self, "priority", None)},
-                ("listener", listener_id) if isinstance(listener_id, int) else None,
-                None,
-            )
-        handler_ref = getattr(self, "handler_ref", None)
-        if handler_ref is None:
-            conv.user_batch.add_tool_response(
-                "Illegal: action=listen 时必须提供 handler_ref", self.call_id
-            )
-            return None
-        try:
-            parsed_condition = core.events.parse_condition(
-                conv.cid, handler_ref, space=conv.space(),
-                kernel_mode=(conv.caps.mode == "kernel"),
-            )
-        except _INSTRUCTION_ERRORS as e:
-            _respond_error(conv, self.call_id, e)
-            return None
-        b_target, b_ref = _condition_before_target(parsed_condition)
-        return (
-            b_target,
-            {
-                "action": action,
-                "event_type": getattr(self, "event_type", None),
-                "condition": parsed_condition,
-                "handler_ref": handler_ref,
-                "priority": getattr(self, "priority", None),
-                "tier": getattr(self, "tier", None),
-            },
-            b_ref,
-            parsed_condition,
-        )
-
-    def _apply(self, core: 'Core', conv: Conversation, action: str,
-               parsed_condition) -> tuple:
-        """执行注册/修改/取消，返回 (工具响应文本, listener_id)。"""
-        if action == "listen":
-            return self._register(core, conv, parsed_condition)
-        if action == "modify":
-            return self._modify(core, conv)
-        return self._cancel(core, conv)
-
-    def _register(self, core: 'Core', conv: Conversation, parsed_condition) -> tuple:
-        priority = getattr(self, "priority", 0)
-        tier = getattr(self, "tier", None) or "normal"
-        listener_id = core.events.register_condition(
-            conv.cid, getattr(self, "handler_ref", None), space=conv.space(),
-            tier=tier, priority=0 if priority is None else priority,
-            kernel_mode=(conv.caps.mode == "kernel"),
-            condition=parsed_condition,
-        )
-        return f"listener_id={listener_id} 已注册", listener_id
-
-    def _modify(self, core: 'Core', conv: Conversation) -> tuple:
-        listener_id = getattr(self, "listener_id", None)
-        handler_ref = getattr(self, "handler_ref", None)
-        if listener_id is None or (handler_ref is None and getattr(self, "priority", None) is None):
-            raise IllegalOperationError(
-                "action=modify 时必须提供 listener_id，以及 handler_ref 或 priority 至少一个"
-            )
-        if (
-            getattr(self, "event_type", None) is not None
-            or getattr(self, "target", None) is not None
-            or getattr(self, "phase", None) is not None
-            or getattr(self, "tier", None) is not None
-        ):
-            raise IllegalOperationError(
-                "action=modify 只允许修改 handler_ref/priority，不能改 event_type/target/phase/tier"
-            )
-        core.events.modify(listener_id, conv.cid, handler_ref, space=conv.space(),
-                           priority=getattr(self, "priority", None))
-        return f"listener_id={listener_id} 已更新", listener_id
-
-    def _cancel(self, core: 'Core', conv: Conversation) -> tuple:
-        listener_id = getattr(self, "listener_id", None)
-        if listener_id is None:
-            raise IllegalOperationError("action=cancel 时必须提供 listener_id")
-        core.events.cancel(listener_id, conv.cid)
-        return f"listener_id={listener_id} 已取消", listener_id
+            return
+        conv.user_batch.add_tool_response(response, self.call_id)
 
 
 def _instruction_registry() -> Dict[str, Type[Instruction]]:

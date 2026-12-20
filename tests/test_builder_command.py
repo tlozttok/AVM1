@@ -164,10 +164,7 @@ def test_create_builds_all_node_kinds_end_to_end():
     condition = json.loads(core.unwrap("$MEM.handlers.h.condition", for_llm=False))
     assert condition == {"events": ["memory_write"], "phase": ["before"]}
     assert core.unwrap("$MEM.handlers.h.name", for_llm=False) == "h"
-    # condition 是合法 JSON，能被事件系统解析（节点在机制上可用）。
-    parsed = core.events.parse_condition(0, "$MEM.handlers.h", kernel_mode=True)
-    assert parsed["events"] == ["memory_write"]
-    assert parsed["phases"] == ["before"]
+    # handler 节点仍可带说明性 condition 数据；新事件树不读取它。
 
     para = core.unwrap("$MEM.sys.para.builder_test", for_llm=False)
     assert para.get_ctrl() == {"type": "para"}

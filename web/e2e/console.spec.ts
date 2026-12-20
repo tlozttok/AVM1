@@ -181,7 +181,7 @@ test('节点工作台：区域一节点类型编辑 + 区域二 ctrl.type 快捷
   await expect(page.getByTestId('node-ctrl-link-note')).toContainText('只读')
 })
 
-test('handler 节点：区域二类型动作是监听（注册/查看）', async ({ page }) => {
+test('handler 节点：区域二类型动作为查看事件树', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('topbar-status')).toContainText('空闲')
 
@@ -190,10 +190,7 @@ test('handler 节点：区域二类型动作是监听（注册/查看）', async
   await tree.locator('[data-ref="$MEM.handlers.guard"]').click()
 
   await expect(page.getByTestId('node-ctrl-type')).toContainText('ctrl.type=handler')
-  await expect(page.getByTestId('node-region-type')).toContainText('监听')
-  await page.getByTestId('node-register-listener').click()
-  await expect(page.getByTestId('node-result')).toContainText('已注册')
-
+  await expect(page.getByTestId('node-region-type')).toBeVisible()
   await page.getByTestId('node-view-listeners').click()
   await expect(page.getByTestId('debug-drawer-body')).toBeVisible()
   await expect(page.getByTestId('listener-editor')).toBeVisible()
@@ -275,13 +272,8 @@ test('调试抽屉：原始动作与面板对话工具返回值、事件流、�
 
   await page.getByTestId('drawer-tab-listeners').click()
   const editor = page.getByTestId('listener-editor')
-  // 前面的 handler 用例会新注册监听器，所以只断言列表非空、改第一条
+  await expect(editor).toContainText('只读')
   await expect(editor.getByTestId('listener-row').first()).toBeVisible()
-  await editor.getByTestId('listener-edit').first().click()
-  await editor.getByTestId('listener-field-enabled').uncheck()
-  await editor.getByTestId('listener-save').click()
-  await expect(editor.getByTestId('listener-result')).toContainText('已更新')
-  await expect(editor.getByTestId('listener-row').first()).toContainText('停用')
 
   await page.getByTestId('drawer-tab-system').click()
   await expect(page.getByTestId('drawer-pane-system')).toContainText('生命周期')

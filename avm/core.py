@@ -38,14 +38,14 @@ from .modules import (
     grantable_module_names, module_descriptor, register_module_from_source,
     register_module as register_catalog_module,
 )
-from .events.engine import EventSystem, build_event, EVENT_TYPES
+from .events.engine import EventSystem, EVENT_TYPES
 from .persistence.journal import (
     JOURNAL_RECORD_VERSION, Journal, JournalError, apply as apply_journal_record,
     conversation_create_payload, scheduler_delta,
 )
 from .info_devices import (
     CapsDevice, ControlDevice, ConversationsDevice, HistoryDevice, RootsDevice,
-    SchedulerDevice, ListenersDevice, MemorySummaryDevice, SpacesDevice, WhoamiDevice,
+    SchedulerDevice, MemorySummaryDevice, SpacesDevice, WhoamiDevice,
 )
 from .interrupts import InterruptTable
 from .scheduler import Scheduler
@@ -60,9 +60,7 @@ from .instructions import (
     SendInstruction, CloseInstruction, ListenEventInstruction,
     _instruction_registry, _build_tools, _build_imports,
     _effect_space, _note_memory_write, _report_tool_error, _canonical_ref,
-    _condition_before_target, _dispatch_before_event,
     _parameters_of, _value_matches, _validate_instruction_args, _respond_error,
-    _publish_after_safely, _publish_core_after_safely,
     _INSTRUCTION_ERRORS, _UNEXECUTED_TOOL_RESPONSE,
     instruction_registry, build_tools, build_imports,
 )
@@ -121,43 +119,6 @@ def _summarize_turn_events(events) -> List[dict]:
             item["source"] = source[:_LAST_TURN_FIELD_LIMIT] + "..."
         out.append(item)
     return out
-
-
-def _publish_memory_after(
-    core: 'Core',
-    event_type: str,
-    conv: Conversation,
-    target: str,
-    payload: dict,
-    result: Optional[dict] = None,
-    follow_target: Optional[str] = None,
-    space=None,
-) -> None:
-    """读取/写入成功后发布 memory/device after 事实事件。
-
-    事件 target 用调用者给的地址（append 时保持原 ref，带 -1）；追设备能力时要
-    一个可解析的地址，追加写入由调用方通过 follow_target 传真实下标地址。
-    `space` 是发起对话的地址上下文（根表）。
-    """
-    follow = core.mem.follow_link_target(follow_target or target, space=space)
-    if follow[0] == "memory":
-        core.events.publish_after_event(
-            event_type, conv, target, payload, source_kind="memory",
-            target_ref=("memory", tuple(follow[1])),
-        )
-        return
-    _, mount_key, remainder = follow
-    device = core.mem.devices[mount_key]
-    extra = device.after_event(event_type, remainder, result or {})
-    if extra is None:
-        return
-    merged = dict(extra)
-    merged["ref"] = target
-    merged["actor_cid"] = conv.cid
-    core.events.publish_after_event(
-        event_type, conv, target, merged, device_path=mount_key,
-        target_ref=("device", mount_key, tuple(remainder)),
-    )
 
 
 
@@ -674,7 +635,6 @@ class Core:
             "scheduler": lambda: SchedulerDevice(self),
             "memory": lambda: MemorySummaryDevice(self),
             "history": lambda: HistoryDevice(self),
-            "listeners": lambda: ListenersDevice(self),
             "roots": lambda: RootsDevice(self),
             "caps": lambda: CapsDevice(self),
             "whoami": lambda: WhoamiDevice(self),
@@ -1658,7 +1618,7 @@ class Core:
         self._finished.add(cid)
         self._closed_uids[cid] = uid
         self.scheduler.drop_from_schedule(cid)
-        self.events.cancel_all_for_owner(cid)
+        self.events.cancel_all_for_owner(uid)
         self._forget_guest_binding(cid)
         self.drop_executor(cid)  # 释放 PLM 状态（命名空间等）
         # 关闭即释放 cid：个体离开运行期表，历史身份留在 uid；cid 可被新对话复用。
@@ -1685,7 +1645,7 @@ class Core:
         self._closed_uids.pop(cid, None)
         self.scheduler.drop_from_schedule(cid)
         self._finished.discard(cid)
-        self.events.cancel_all_for_owner(cid)
+        self.events.cancel_all_for_owner(uid)
         self._forget_guest_binding(cid)
         self.drop_executor(cid)
         self._journal_batch.pop(cid, None)
@@ -1985,17 +1945,6 @@ class Core:
             para = MetaDict(data={"model": "gpt-4"})
         return para
 
-    def publish_memory_after(self, event_type: str, conv: Conversation, target: str,
-                             payload: dict, result: Optional[dict] = None,
-                             follow_target: Optional[str] = None, space=None) -> None:
-        """供指令集发布 memory/device after 事实事件（计划 S1）。
-
-        instructions.py 不 import Core；指令经 core 对象调用本方法，Core 内的
-        `_publish_memory_after` 保持可被测试替换（monkeypatch avm.core 上的名字）。
-        """
-        return _publish_memory_after(self, event_type, conv, target, payload,
-                                     result=result, follow_target=follow_target,
-                                     space=space)
 
     @property
     def lmu(self):
@@ -2540,9 +2489,9 @@ class Core:
         except Exception as e:
             frames = [{"error": f"帧序列化失败：{type(e).__name__}: {e}"}]
         try:
-            listeners = [dict(x) for x in self.events.listeners]
+            event_nodes = [dict(x) for x in self.events.tree.nodes]
         except Exception as e:
-            listeners = [{"error": f"{type(e).__name__}: {e}"}]
+            event_nodes = [{"error": f"{type(e).__name__}: {e}"}]
         try:
             memory = self.mem.to_image_dict()
         except Exception as e:
@@ -2570,7 +2519,7 @@ class Core:
                 self._conversation_dump(self._conv_by_cid[cid], limit)
                 for cid in sorted(self._conv_by_cid)
             ],
-            "listeners": listeners,
+            "event_nodes": event_nodes,
             "devices": [
                 {"mount": mount, "type": type(dev).__name__, "id": getattr(dev, "device_id", None)}
                 for mount, dev in list(self.mem.devices.items())
@@ -2892,32 +2841,6 @@ class Core:
             return ("device", follow[1], tuple(follow[2]) + suffix)
         return ("memory", tuple(segments))
 
-    def emit_device_event(self, device_path: str, target: str, payload: dict) -> dict:
-        """设备自改事件入口（v1）。
-
-        device_path 是内存设备挂载路径（不含 $MEM 前缀），例如 "io"。
-        只支持 memory_write before 事件；target 必须位于该设备路径下。
-        走正常 before 管道，并返回处理后的 event，设备据此决定是否执行自改。
-        """
-        if device_path not in self.mem.devices:
-            raise VMMemoryError(f"设备 {device_path} 未挂载")
-        split = self.mem.split_path(target)
-        if len(split) != 3 or split[0] != "device" or split[1] != device_path:
-            raise VMMemoryError(
-                f"设备自改事件 target 必须属于 $MEM.{device_path}：{target}"
-            )
-        event = build_event(
-            self,
-            "memory_write",
-            "before",
-            target=target,
-            payload=payload,
-            source={"kind": "device", "path": "$MEM." + device_path},
-            target_ref=("device", split[1], tuple(split[2])),
-        )
-        event = self.events.dispatch(event)
-        self.events.deliver_notifies(event)
-        return event
 
     def unwrap(self, value, for_llm=True, space=None):
         if not value.startswith("$"):
