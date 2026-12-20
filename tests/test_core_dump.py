@@ -21,7 +21,7 @@ def _read(path):
 def _core():
     core = Core()
     conv = core.start("sys", "hello")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 
@@ -37,11 +37,11 @@ class TestDumpCore:
         assert doc["error"]["panicked"] is True
         assert "调度互斥" in doc["error"]["message"]
         assert "不是恢复输入" in doc["note"]
-        assert doc["scheduler"]["active"] == conv.cid
+        assert doc["scheduler"]["active"] == conv.uid
         assert "x" in doc["memory"]["value"]
         assert [d["mount"] for d in doc["devices"] if d["mount"] == "control"]
         brief = doc["conversations"][0]
-        assert brief["cid"] == conv.cid and brief["state"] == "active"
+        assert brief["uid"] == conv.uid and brief["state"] == "active"
         assert brief["messages"][0]["role"] == "system"
 
     def test_unhandled_defect_keeps_the_traceback(self, tmp_path):

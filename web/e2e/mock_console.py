@@ -3,7 +3,7 @@
 
 起真后端（`avm.console` 的 `Console` + `serve`），执行器是脚本化的 MockLMU：
 
-- `init` 对话（cid 0）第一轮写一次 `$MEM.state.tick`（产生可观测的内存变化与事件），
+- `init` 对话第一轮写一次 `$MEM.state.tick`（产生可观测的内存变化与事件），
   第二轮返回纯文本结束交互 → 系统空闲，面板对话取得执行权（顶栏显示「空闲」）；
 - `shell` 对话（名字来自节点数据，用于命令台默认目标）平时休眠，收到
   `send_instruction` 后回一句 `shell 收到：<内容>` 然后结束交互；
@@ -37,14 +37,12 @@ from avm.types import LinkNode, MetaDict, StrNode  # noqa: E402
 
 def _dormant(core: Core, conversation) -> None:
     """把刚创建的对话从就绪队列移到休眠：启动时只有 init 会跑。"""
-    if conversation.cid in core._ready_cids:
-        core._ready_cids.remove(conversation.cid)
-    if conversation.cid not in core._dormant_cids:
-        core._dormant_cids.append(conversation.cid)
+    core.scheduler.remove_ready(conversation.uid)
+    core.scheduler.add_dormant(conversation.uid)
 
 
 class ScriptedLMU:
-    """按 cid 记账的假执行器：产出真实的指令、事件与内存变化。"""
+    """按 uid 记账的假执行器：产出真实的指令、事件与内存变化。"""
 
     def __init__(self, tick_seconds: float = 0.05):
         self.tick_seconds = tick_seconds
@@ -52,14 +50,14 @@ class ScriptedLMU:
 
     def exec(self, conversation, para):
         time.sleep(self.tick_seconds)
-        n = self.rounds.get(conversation.cid, 0) + 1
-        self.rounds[conversation.cid] = n
-        name = conversation.name or f"cid-{conversation.cid}"
+        n = self.rounds.get(conversation.uid, 0) + 1
+        self.rounds[conversation.uid] = n
+        name = conversation.name or f"conv-{conversation.uid}"
 
         if name == "init":
             if n == 1:
                 tool, args = "memory_write", {"ref": "$MEM.state.tick", "content": "tick 1"}
-                call_id = f"mock-{conversation.cid}-{n}"
+                call_id = f"mock-{conversation.uid}-{n}"
                 text = f"init 第 {n} 轮"
                 conversation.append_assistant_message(
                     text,
@@ -129,11 +127,10 @@ def build(port: int, host: str, tick: float) -> None:
         data={
             "guard": MetaDict(
                 data={
-                    "content": "def handle(event):\n    return {}\n",
-                    "condition": StrNode(json.dumps({"events": ["close_conversation"], "phase": ["before"]})),
+                    "content": "def handle(view):\n    return {}\n",
                 },
-                ctrl={"type": "handler", "priority": "0"},
-                metadata="监听处理器（e2e 夹具）",
+                ctrl={"type": "handler"},
+                metadata="事件处理器（e2e 夹具）",
             ),
         },
         metadata="监听处理器",
@@ -162,14 +159,15 @@ def build(port: int, host: str, tick: float) -> None:
     init = core.start("你是 init 对话，按脚本行动。", "开始", "$MEM.model_params")
     init.name = "init"
     core.events.tree.add(init, {
-        "parent": "memory_write.request", "role": "bus", "name": "audit",
+        "parent": "memory_write.request", "role": "process", "name": "audit",
+        "handler_ref": "$MEM.handlers.guard",
     })
 
     shell = core.start("你是 shell 服务对话，按脚本回声。", "", "$MEM.model_params")
     shell.name = "shell"
     _dormant(core, shell)
 
-    # 由 shell 创建的子对话：列表里平铺显示，只在小字里标父 cid（不画成树）
+    # 由 shell 创建的子对话：列表里平铺显示，只在小字里标父路径（不画成树）
     helper = core.start("你是 shell 拉起的子对话，按脚本回声。", "", "$MEM.model_params")
     helper.name = "helper"
     helper.parent = shell
@@ -191,7 +189,7 @@ def build(port: int, host: str, tick: float) -> None:
             console.running = False
 
     threading.Thread(target=run_core, name="mock-core", daemon=True).start()
-    print(f"[mock-console] http://{host}:{server.server_port}/ 面板 cid={console.panel.cid}",
+    print(f"[mock-console] http://{host}:{server.server_port}/ 面板 uid={console.panel.uid}",
           file=sys.stderr, flush=True)
     threading.Event().wait()
 

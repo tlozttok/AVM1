@@ -9,19 +9,19 @@ test.describe.configure({ mode: 'serial' })
 const CONSOLE_URL = process.env.AVM_CONSOLE_URL ?? 'http://127.0.0.1:8791'
 
 interface ConversationRow {
-  cid: number
   uid: string
+  path: string
   name: string | null
   identity: string
 }
 
-async function shellCid(page: import('@playwright/test').Page): Promise<number> {
+async function shellPath(page: import('@playwright/test').Page): Promise<string> {
   const state = (await (await page.request.get('/api/state')).json()) as {
     conversations: ConversationRow[]
   }
   const shell = state.conversations.find((conv) => conv.name === 'shell' || conv.identity === 'shell')
   if (!shell) throw new Error('mock 里没有 shell 对话')
-  return shell.cid
+  return shell.path
 }
 
 test('首屏：顶栏空闲、资源栏、命令台默认 shell、系统日志条、抽屉收起', async ({ page }) => {
@@ -32,14 +32,14 @@ test('首屏：顶栏空闲、资源栏、命令台默认 shell、系统日志�
   // 左栏：对话树与内存树都在
   await expect(page.getByTestId('conversation-list')).toContainText('init')
   await expect(page.getByTestId('conversation-list')).toContainText('shell')
-  // 由 shell 创建的子对话平铺成独立一行（不缩进成树），父 cid 只作小字标注
+  // 由 shell 创建的子对话平铺成独立一行（不缩进成树），父路径只作小字标注
   await expect(page.getByTestId('conversation-list')).toContainText('helper')
   await expect(page.getByTestId('conversation-parent').first()).toContainText('←')
-  const helperCid = (
-    await (await page.request.get('/api/state')).json() as { conversations: { cid: number; name: string | null }[] }
-  ).conversations.find((conv) => conv.name === 'helper')?.cid
-  expect(helperCid).toBeTruthy()
-  const helperPad = await page.getByTestId(`conversation-item-${helperCid}`).evaluate(
+  const helperUid = (
+    await (await page.request.get('/api/state')).json() as { conversations: { uid: string; name: string | null }[] }
+  ).conversations.find((conv) => conv.name === 'helper')?.uid
+  expect(helperUid).toBeTruthy()
+  const helperPad = await page.getByTestId(`conversation-item-${helperUid}`).evaluate(
     (el) => getComputedStyle(el).paddingLeft,
   )
   expect(helperPad).toBe('8px')
@@ -48,11 +48,11 @@ test('首屏：顶栏空闲、资源栏、命令台默认 shell、系统日志�
   await expect(tree.locator('[data-ref="$MEM.alias"]')).toContainText('→ $MEM.note')
 
   // 主入口：命令台默认目标是 shell，输入行就绪
-  const cid = await shellCid(page)
+  const path = await shellPath(page)
   const deck = page.getByTestId('command-deck')
   await expect(deck).toBeVisible()
-  await expect(deck).toContainText(`cid ${cid}`)
-  await expect(deck).toContainText('操作员以 cid -1 身份发 send_instruction')
+  await expect(deck).toContainText(path)
+  await expect(deck).toContainText('操作员以面板对话身份向')
   await expect(page.getByTestId('command-input')).toBeEnabled()
 
   // 调试能力默认收起，底部系统日志条在（后台线程持续写 $MEM.outputs）
@@ -222,7 +222,7 @@ test('状态语义：空闲时暂停不可用；运行中暂停 → 操作员接
   const worker = state.conversations.find((conv) => conv.name === 'worker' || conv.identity === 'worker')
   expect(worker).toBeTruthy()
   await page.request.post('/api/action', {
-    data: { tool: 'send_instruction', arguments: { cid: worker!.cid, content: 'go' } },
+    data: { tool: 'send_instruction', arguments: { target: worker!.path, content: 'go' } },
   })
   await page.request.post('/api/resume', { data: {} })
   await expect(page.getByTestId('topbar-status')).toContainText('运行中')
@@ -239,7 +239,7 @@ test('状态语义：空闲时暂停不可用；运行中暂停 → 操作员接
   await expect(page.getByTestId('topbar-status')).toContainText(/运行中|空闲/)
 
   await page.request.post('/api/action', {
-    data: { tool: 'close_conversation', arguments: { uid: worker!.uid } },
+    data: { tool: 'close_conversation', arguments: { target: worker!.path } },
   })
   await page.request.post('/api/resume', { data: {} })
   await expect(page.getByTestId('topbar-status')).toContainText('空闲（等待操作员）')
@@ -250,7 +250,7 @@ test('状态语义：空闲时暂停不可用；运行中暂停 → 操作员接
   await expect(page.getByTestId('topbar-shutdown-confirm')).toHaveCount(0)
 })
 
-test('调试抽屉：原始动作与面板对话工具返回值、事件流、监听器、系统信息', async ({ page }) => {
+test('调试抽屉：原始动作与面板对话工具返回值、事件流、事件树、系统信息', async ({ page }) => {
   await page.goto('/')
   await expect(page.getByTestId('topbar-status')).toContainText('空闲')
 
@@ -258,7 +258,7 @@ test('调试抽屉：原始动作与面板对话工具返回值、事件流、�
   await expect(page.getByTestId('debug-drawer-body')).toBeVisible()
   await expect(page.getByTestId('drawer-pane-raw')).toBeVisible()
 
-  // 原始动作：执行一次 memory_read，然后在「面板对话（cid -1）」页看它收到的返回值
+  // 原始动作：执行一次 memory_read，然后在「面板对话」页看它收到的返回值
   await page.getByTestId('action-tool').selectOption('memory_read')
   await page.getByTestId('action-field-ref').fill('$MEM.note.v')
   await page.getByTestId('action-submit').click()

@@ -92,16 +92,16 @@ class TestMakeAndEdit:
         core.mem.make("$MEM", "deep", "dict")
         _mount(core, "alias", "$MEM.deep")
 
-        EditMetadataInstruction("em", root.cid, {"ref": "$MEM.alias", "type": "set", "key": "type", "value": "para"}).execute(core, root)
+        EditMetadataInstruction("em", root.uid, {"ref": "$MEM.alias", "type": "set", "key": "type", "value": "para"}).execute(core, root)
         assert core.mem["deep"].get_ctrl()["type"] == "para"
 
         # owner 成为普通 ctrl 键：set/del 都允许（不再由 Core 维护）
         root.user_batch.clear()
-        EditMetadataInstruction("em2", root.cid, {"ref": "$MEM.alias", "type": "set", "key": "owner", "value": "9"}).execute(core, root)
+        EditMetadataInstruction("em2", root.uid, {"ref": "$MEM.alias", "type": "set", "key": "owner", "value": "9"}).execute(core, root)
         assert "已写入" in root.user_batch.tool_responses[-1].content
         assert core.mem["deep"].get_ctrl()["owner"] == "9"
         root.user_batch.clear()
-        EditMetadataInstruction("em3", root.cid, {"ref": "$MEM.alias", "type": "del", "key": "owner"}).execute(core, root)
+        EditMetadataInstruction("em3", root.uid, {"ref": "$MEM.alias", "type": "del", "key": "owner"}).execute(core, root)
         assert "已删除" in root.user_batch.tool_responses[-1].content
         assert "owner" not in core.mem["deep"].get_ctrl()
 
@@ -235,7 +235,7 @@ class TestEventTransparency:
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core.add_dormant(sink.cid)
+        core.add_dormant(sink.uid)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
         _mount(core, "alias", "$MEM.box.msg")
@@ -252,7 +252,7 @@ class TestEventTransparency:
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
         sink = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core.add_dormant(sink.cid)
+        core.add_dormant(sink.uid)
         core.mem.make("$MEM", "box", "dict")
         _seed(core.mem, "$MEM.box.msg", "v")
         _mount(core, "alias", "$MEM.box.msg")

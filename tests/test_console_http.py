@@ -26,7 +26,7 @@ class MockLMU:
     def exec(self, conversation, para):
         if self.on_exec is not None:
             self.on_exec(conversation)
-        return (f"done-{conversation.cid}", [], None)
+        return (f"done-{conversation.uid}", [], None)
 
 
 class EchoDevice(MemoryDevice):
@@ -58,11 +58,11 @@ def _advance_panel(core, console):
     "本轮自己让出"，不再跑工具响应那一步。Core.run 的循环会连续推进同一
     活跃对话，这里照做：直到保留对话让出执行权（`end` 动作结束本轮）。
     """
-    if console.panel.cid in core.dormant_ids():
-        core.remove_dormant(console.panel.cid)
-    core.set_active(console.panel.cid)
+    if console.panel.uid in core.dormant_ids():
+        core.remove_dormant(console.panel.uid)
+    core.set_active(console.panel.uid)
     for _ in range(10):  # 输入路径每回合只有 memory_write + end 两步
-        if core.active_conversation_id() != console.panel.cid:
+        if core.active_conversation_id() != console.panel.uid:
             return
         core.advance_conversation()
 
@@ -133,20 +133,20 @@ class TestReadEndpoints:
         core, console, base, _ = env
         code, state = request(base, "GET", "/api/state")
         assert code == 200
-        assert state["schedule"]["panel_cid"] == console.panel.cid
+        assert state["schedule"]["panel_uid"] == console.panel.uid
         assert state["interrupts"]["vectors"] == {
-            "operator": console.panel.cid,
-            "idle": console.panel.cid,
+            "operator": console.panel.uid,
+            "idle": console.panel.uid,
         }
         assert state["panel"]["channel"]["dropped"] == 0
         assert state["mask"] == {"memory": [], "devices": []}
-        assert [c["cid"] for c in state["conversations"]] == [console.panel.cid]
+        assert [c["uid"] for c in state["conversations"]] == [console.panel.uid]
         assert state["conversations"][0]["status"] == "dormant"
         assert state["conversations"][0]["uid"] == console.panel.uid
 
     def test_conversation_detail(self, env):
         core, console, base, _ = env
-        code, conv = request(base, "GET", f"/api/conversations/{console.panel.cid}")
+        code, conv = request(base, "GET", f"/api/conversations/{console.panel.uid}")
         assert code == 200
         assert conv["is_python"] is True
         assert conv["uid"] == console.panel.uid
@@ -185,9 +185,9 @@ class TestReadEndpoints:
     def test_listeners_endpoint_is_read_only_tree_projection(self, env):
         code, body = request(env[2], "GET", "/api/listeners")
         assert code == 200
-        assert body["listeners"] == []
+        assert body["roots"] and body["finalizers"] == []
         assert body["editable_fields"] == []
-        assert "roots" in body and "policies" in body
+        assert "policies" not in body
 
     def test_devices(self, env):
         code, body = request(env[2], "GET", "/api/devices")
@@ -406,9 +406,9 @@ class TestInterventionFlow:
         second_ran = threading.Event()
 
         def on_exec(conv):
-            if conv.cid == first.cid:
+            if conv.uid == first.uid:
                 core.interrupts.raise_("operator")
-            elif conv.cid == second.cid:
+            elif conv.uid == second.uid:
                 second_ran.set()
 
         core.lmu.on_exec = on_exec
@@ -419,10 +419,10 @@ class TestInterventionFlow:
             assert code == 200
             assert body["requested"] is True
 
-            assert wait_for(lambda: core.active_conversation_id() == console.panel.cid), "面板没有取得执行权"
+            assert wait_for(lambda: core.active_conversation_id() == console.panel.uid), "面板没有取得执行权"
             code, state = request(base, "GET", "/api/state")
             assert state["panel"]["active"] is True
-            assert state["schedule"]["ready"][0] == second.cid
+            assert state["schedule"]["ready"][0] == second.uid
 
             code, body = request(base, "POST", "/api/action", {
                 "tool": "memory_write",
@@ -435,7 +435,7 @@ class TestInterventionFlow:
             # 等"写入落地"而不是"键存在"：from_panel 上面被种成空串，键一开始就在，
             # 用 `in` 判断等于不等——动作是异步执行的，会偶发断言到空串。
             assert wait_for(lambda: core.mem.get("from_panel") == "v"), "面板动作应当被执行"
-            assert core.active_conversation_id() == console.panel.cid
+            assert core.active_conversation_id() == console.panel.uid
 
             code, body = request(base, "POST", "/api/action",
                                  {"tool": "nope", "arguments": {}})
@@ -448,7 +448,7 @@ class TestInterventionFlow:
             # 两个对话都收尾后系统空闲：执行权再次交给面板（阻塞等操作员），
             # Core 停在面板的推理里不返回；面板只是系统空闲态的承载者。
             assert wait_for(
-                lambda: second_ran.is_set() and core.active_conversation_id() == console.panel.cid
+                lambda: second_ran.is_set() and core.active_conversation_id() == console.panel.uid
             ), "收尾后没有回到面板空闲态"
             assert thread.is_alive(), "面板阻塞保持活跃，Core 不应返回"
         finally:
@@ -487,19 +487,19 @@ class TestInterventionFlow:
         release = threading.Event()
 
         def on_exec(conv):
-            if conv.cid == first.cid:
+            if conv.uid == first.uid:
                 core.interrupts.raise_("operator")
-            elif conv.cid == second.cid:
+            elif conv.uid == second.uid:
                 release.wait(timeout=5)  # 拖住 Core，让中断留在挂起状态
 
         core.lmu.on_exec = on_exec
         thread = threading.Thread(target=core.run, daemon=True)
         thread.start()
         try:
-            assert wait_for(lambda: core.active_conversation_id() == console.panel.cid)
+            assert wait_for(lambda: core.active_conversation_id() == console.panel.uid)
             request(base, "POST", "/api/resume")
 
-            assert wait_for(lambda: core.active_conversation_id() == second.cid), "被打断的对话应当先跑"
+            assert wait_for(lambda: core.active_conversation_id() == second.uid), "被打断的对话应当先跑"
             code, body = request(base, "POST", "/api/action", {
                 "tool": "memory_write",
                 "arguments": {"ref": "$MEM.auto", "content": "v"},
@@ -542,7 +542,7 @@ class TestEventStream:
                     break
             assert payload is not None, "SSE 没有送出任何帧"
             assert payload["type"] == "schedule"
-            assert payload["data"]["panel_cid"] == console.panel.cid
+            assert payload["data"]["panel_uid"] == console.panel.uid
         finally:
             response.close()
 
@@ -554,7 +554,7 @@ class TestEventStream:
                 "tool": "memory_write",
                 "arguments": {"ref": "$MEM.sse", "content": "v"},
             })
-            core.interrupts.register("operator", console.panel.cid)
+            core.interrupts.register("operator", console.panel.uid)
             core.interrupts.raise_("operator")
             core.interrupts.dispatch()
             core.advance_conversation()  # 面板取走动作、Core 执行、事件被观察者转发
@@ -632,4 +632,4 @@ class TestFrontendFiles:
         """静态托管没把 /api/* 抢走。"""
         code, body = request(web_env[1], "GET", "/api/state")
         assert code == 200
-        assert body["schedule"]["panel_cid"] == web_env[0].panel.cid
+        assert body["schedule"]["panel_uid"] == web_env[0].panel.uid

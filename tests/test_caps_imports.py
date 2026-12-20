@@ -153,6 +153,6 @@ class TestExecutorPropagation:
     def test_caps_self_description_exposes_imports(self):
         core = _core()
         conv = self._python_conv(core, {"itertools"})
-        summary = json.loads(core.unwrap(f"$MEM.caps.{conv.cid}", for_llm=False))
+        summary = json.loads(core.unwrap(f"$MEM.caps.{conv.path}", for_llm=False))
         assert summary["imports"]["base"] == list(BASE_MODULES)
         assert summary["imports"]["granted"] == ["itertools"]

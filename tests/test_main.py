@@ -78,7 +78,7 @@ def _make_checkpoint(tmp_path):
     conv = core.start("sys", "hello")
     conv.append_assistant_message("done")
     cp = tmp_path / "cp.json"
-    core.save_conversation(conv.cid, str(cp))
+    core.save_conversation(conv.uid, str(cp))
     return str(cp)
 
 

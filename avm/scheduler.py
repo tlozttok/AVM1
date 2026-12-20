@@ -1,6 +1,6 @@
 """调度状态与预算：活跃位置、就绪/休眠队列和指令预算的单一写入者。
 
-调度器只持有调度决定需要的事实：当前活跃 cid、就绪队列、休眠队列、激活预算
+调度器只持有调度决定需要的事实：当前活跃 uid、就绪队列、休眠队列、激活预算
 与关机共享预算。对话历史、等待配对、调用链和终结记录不在这里；Core 在构造时
 注入三组查询（`is_waiting`、`same_chain`、`is_finished`），调度器按机器规则
 改变状态时使用它们，不读取对话内容，也不执行指令或事件。
@@ -11,15 +11,15 @@ from typing import Callable, List, Optional
 
 class Scheduler:
     def __init__(self, *, instruction_budget: int = 50,
-                 is_waiting: Callable[[int], bool],
-                 same_chain: Callable[[Optional[int], int], bool],
-                 is_finished: Callable[[int], bool]):
-        self._active_cid: Optional[int] = None
-        self._ready_cids: List[int] = []
-        self._dormant_cids: List[int] = []
+                 is_waiting: Callable[[str], bool],
+                 same_chain: Callable[[Optional[str], int], bool],
+                 is_finished: Callable[[str], bool]):
+        self._active_uid: Optional[str] = None
+        self._ready_cids: List[str] = []
+        self._dormant_cids: List[str] = []
         self._instruction_budget: int = int(instruction_budget)
         self._activation_instructions: int = 0
-        self._shutdown_cid: Optional[int] = None
+        self._shutdown_uid: Optional[str] = None
         self._shutdown_budget: int = 0
         self._shutdown_idle_handed: bool = False
         self._is_waiting = is_waiting
@@ -31,27 +31,27 @@ class Scheduler:
     # ------------------------------------------------------------------
 
     @property
-    def active_cid(self) -> Optional[int]:
-        return self._active_cid
+    def active_uid(self) -> Optional[str]:
+        return self._active_uid
 
     def schedule_state(self) -> dict:
         """调度状态快照：{active, ready, dormant}；两个队列是副本。"""
         return {
-            "active": self._active_cid,
+            "active": self._active_uid,
             "ready": list(self._ready_cids),
             "dormant": list(self._dormant_cids),
         }
 
-    def is_ready(self, cid: int) -> bool:
-        return cid in self._ready_cids
+    def is_ready(self, uid: str) -> bool:
+        return uid in self._ready_cids
 
-    def is_dormant(self, cid: int) -> bool:
-        return cid in self._dormant_cids
+    def is_dormant(self, uid: str) -> bool:
+        return uid in self._dormant_cids
 
-    def ready_ids(self) -> List[int]:
+    def ready_ids(self) -> List[str]:
         return list(self._ready_cids)
 
-    def dormant_ids(self) -> List[int]:
+    def dormant_ids(self) -> List[str]:
         return list(self._dormant_cids)
 
     @property
@@ -75,73 +75,73 @@ class Scheduler:
     # 队列操作
     # ------------------------------------------------------------------
 
-    def wake(self, cid: int) -> None:
+    def wake(self, uid: str) -> None:
         """唤醒：从休眠/就绪中摘掉后，排到就绪队列末尾。"""
-        if cid in self._dormant_cids:
-            self._dormant_cids.remove(cid)
-        if cid in self._ready_cids:
-            self._ready_cids.remove(cid)
-        self._ready_cids.append(cid)
+        if uid in self._dormant_cids:
+            self._dormant_cids.remove(uid)
+        if uid in self._ready_cids:
+            self._ready_cids.remove(uid)
+        self._ready_cids.append(uid)
 
-    def prioritize(self, cid: int) -> None:
+    def prioritize(self, uid: str) -> None:
         """插队：从休眠摘掉后放到就绪队列最前。"""
-        if cid in self._dormant_cids:
-            self._dormant_cids.remove(cid)
-        if cid not in self._ready_cids:
-            self._ready_cids.insert(0, cid)
+        if uid in self._dormant_cids:
+            self._dormant_cids.remove(uid)
+        if uid not in self._ready_cids:
+            self._ready_cids.insert(0, uid)
 
-    def sleep(self, cid: int) -> None:
+    def sleep(self, uid: str) -> None:
         """置为休眠：不再参与就绪排队。"""
-        if cid not in self._dormant_cids:
-            self._dormant_cids.append(cid)
+        if uid not in self._dormant_cids:
+            self._dormant_cids.append(uid)
 
-    def add_ready(self, cid: int) -> None:
+    def add_ready(self, uid: str) -> None:
         """只往就绪队列末尾补一个（不动休眠集合）。日志重放/恢复装载用。"""
-        if cid not in self._ready_cids:
-            self._ready_cids.append(cid)
+        if uid not in self._ready_cids:
+            self._ready_cids.append(uid)
 
-    def remove_ready(self, cid: int) -> None:
-        if cid in self._ready_cids:
-            self._ready_cids.remove(cid)
+    def remove_ready(self, uid: str) -> None:
+        if uid in self._ready_cids:
+            self._ready_cids.remove(uid)
 
-    def add_dormant(self, cid: int) -> None:
-        if cid not in self._dormant_cids:
-            self._dormant_cids.append(cid)
+    def add_dormant(self, uid: str) -> None:
+        if uid not in self._dormant_cids:
+            self._dormant_cids.append(uid)
 
-    def remove_dormant(self, cid: int) -> None:
-        if cid in self._dormant_cids:
-            self._dormant_cids.remove(cid)
+    def remove_dormant(self, uid: str) -> None:
+        if uid in self._dormant_cids:
+            self._dormant_cids.remove(uid)
 
-    def drop_from_schedule(self, cid: int) -> None:
+    def drop_from_schedule(self, uid: str) -> None:
         """从两个队列里彻底摘掉；不改活跃位。"""
         for queue in (self._ready_cids, self._dormant_cids):
-            while cid in queue:
-                queue.remove(cid)
+            while uid in queue:
+                queue.remove(uid)
 
-    def set_active(self, cid: Optional[int]) -> None:
+    def set_active(self, uid: Optional[str]) -> None:
         """指定活跃对话；None 表示无活跃。"""
-        self._active_cid = cid
+        self._active_uid = uid
 
     def clear_active(self) -> None:
-        self._active_cid = None
+        self._active_uid = None
 
-    def activate(self, cid: int) -> None:
+    def activate(self, uid: str) -> None:
         """把指定对话放到活跃位置，同时把它从就绪/休眠队列摘掉。"""
-        if cid in self._dormant_cids:
-            self._dormant_cids.remove(cid)
-        if cid in self._ready_cids:
-            self._ready_cids.remove(cid)
-        self._active_cid = cid
+        if uid in self._dormant_cids:
+            self._dormant_cids.remove(uid)
+        if uid in self._ready_cids:
+            self._ready_cids.remove(uid)
+        self._active_uid = uid
 
-    def resume(self, cid: int) -> None:
+    def resume(self, uid: str) -> None:
         """直接恢复一个等待返回的父对话；已终结的对话不再激活。"""
-        if self._is_finished(cid):
+        if self._is_finished(uid):
             return
-        self.activate(cid)
+        self.activate(uid)
 
     def restore_schedule(self, active, ready, dormant) -> None:
         """整体装入调度状态（日志重放 / 快照恢复用）；三个参数都是完整状态。"""
-        self._active_cid = active
+        self._active_uid = active
         self._ready_cids = list(ready)
         self._dormant_cids = list(dormant)
 
@@ -149,7 +149,7 @@ class Scheduler:
     # 选择与抢占
     # ------------------------------------------------------------------
 
-    def pick_next_active(self) -> Optional[int]:
+    def pick_next_active(self) -> Optional[str]:
         """从就绪队列选下一个活跃者；等待返回的个体退回休眠。"""
         while self._ready_cids:
             picked = self._ready_cids.pop(0)
@@ -160,20 +160,20 @@ class Scheduler:
                 continue
             if picked in self._dormant_cids:
                 self._dormant_cids.remove(picked)
-            if not self._same_chain(self._active_cid, picked):
+            if not self._same_chain(self._active_uid, picked):
                 self._activation_instructions = 0  # 调用链断开：新链重新给满预算
-            self._active_cid = picked
+            self._active_uid = picked
             return picked
-        self._active_cid = None
+        self._active_uid = None
         return None
 
     def preempt(self, target: int) -> dict:
         """中断夺取执行权：活跃者插回队首，目标从队列摘出并成为活跃者。
 
-        返回 `{"action": "noop"|"switch", "preempted": cid|None}`；目标是否
+        返回 `{"action": "noop"|"switch", "preempted": uid|None}`；目标是否
         存在、是否已终结、是否在等亚对话由中断表和调用方在进入前确认。
         """
-        current = self._active_cid
+        current = self._active_uid
         if current == target:
             return {"action": "noop", "preempted": None}
         preempted = None
@@ -183,7 +183,7 @@ class Scheduler:
         self.drop_from_schedule(target)
         if not self._same_chain(current, target):
             self._activation_instructions = 0
-        self._active_cid = target
+        self._active_uid = target
         return {"action": "switch", "preempted": preempted}
 
     # ------------------------------------------------------------------
@@ -191,16 +191,16 @@ class Scheduler:
     # ------------------------------------------------------------------
 
     @property
-    def shutdown_cid(self) -> Optional[int]:
-        return self._shutdown_cid
+    def shutdown_uid(self) -> Optional[str]:
+        return self._shutdown_uid
 
     @property
     def shutdown_budget(self) -> int:
-        return self._shutdown_budget if self._shutdown_cid is not None else 0
+        return self._shutdown_budget if self._shutdown_uid is not None else 0
 
     @property
     def shutdown_active(self) -> bool:
-        return self._shutdown_cid is not None
+        return self._shutdown_uid is not None
 
     @property
     def shutdown_idle_handed(self) -> bool:
@@ -209,13 +209,13 @@ class Scheduler:
     def set_shutdown_idle_handed(self, value: bool) -> None:
         self._shutdown_idle_handed = bool(value)
 
-    def begin_shutdown_budget(self, cid: int) -> None:
-        self._shutdown_cid = cid
+    def begin_shutdown_budget(self, uid: str) -> None:
+        self._shutdown_uid = uid
         self._shutdown_budget = self._instruction_budget
         self._shutdown_idle_handed = False
 
     def end_shutdown_budget(self) -> None:
-        self._shutdown_cid = None
+        self._shutdown_uid = None
         self._shutdown_budget = 0
         self._shutdown_idle_handed = False
         self._activation_instructions = 0

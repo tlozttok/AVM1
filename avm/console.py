@@ -426,38 +426,38 @@ class ConsoleView:
         core = self.core
         sched = core.schedule_state()
         return {
-            "active_cid": sched["active"],
+            "active_uid": sched["active"],
             "ready": sched["ready"],
             "dormant": sched["dormant"],
             "finished": core.finished_ids(),
             "instruction_budget": core.instruction_budget,
             "activation_instructions": core.activation_instructions,
-            "panel_cid": self.panel.cid,
+            "panel_uid": self.panel.uid,
         }
 
-    def brief(self, cid: int, conv) -> dict:
+    def brief(self, uid: str, conv) -> dict:
         """列表用的对话摘要：身份 + 状态 + 能力摘要。"""
         core = self.core
-        if core.is_finished(cid):
+        if core.is_finished(uid):
             status = "finished"
-        elif core.active_conversation_id() == cid:
+        elif core.active_conversation_id() == uid:
             status = "active"
-        elif core.is_ready(cid):
+        elif core.is_ready(uid):
             status = "ready"
-        elif core.is_dormant(cid):
+        elif core.is_dormant(uid):
             status = "dormant"
         else:
             status = "unknown"
         return {
-            "cid": cid,
-            "uid": conv.uid or "",
-            "identity": conv.identity,
+            "uid": uid,
+            "path": conv.path,
+            "identity": conv.path or conv.identity,
             "name": conv.name,
             "status": status,
             "is_python": conv.is_python,
             "is_sub": conv.is_sub,
             "is_root": conv.is_root,
-            "parent": conv.parent.cid if conv.parent is not None else None,
+            "parent": conv.parent.uid if conv.parent is not None else None,
             "messages": len(conv.messages),
             # 宿主观测面：只展示能力摘要（根名/工具名），不展开根目标的真实地址
             "caps": {
@@ -468,12 +468,12 @@ class ConsoleView:
             },
         }
 
-    def conversation(self, cid: int) -> dict:
+    def conversation(self, uid: str) -> dict:
         """单个对话的完整视图：摘要 + 历史 + 待发批次 + 元信息。"""
-        conv = self.core.get_conversation(cid)
+        conv = self.core.get_conversation(uid)
         if conv is None:
-            raise KeyError(f"对话 {cid} 不存在")
-        brief = self.brief(cid, conv)
+            raise KeyError(f"对话 {uid} 不存在")
+        brief = self.brief(uid, conv)
         brief["history"] = [
             {
                 "role": m.role,
@@ -503,13 +503,11 @@ class ConsoleView:
         return {"ref": target, "node": _jsonable(self.core.unwrap(target, for_llm=False), node_view=True)}
 
     def listeners(self) -> dict:
-        # 事件树只读投影；编辑通过 listen_event 工具动作完成，控制台不再提供写字段。
+        # 事件树只读投影；编辑通过 listen_event 工具动作完成。
         data = self.core.events.query(self.panel)
         return {
-            "listeners": data.get("nodes", []),
             "roots": data.get("roots", []),
-            "ports": data.get("ports", {}),
-            "policies": data.get("policies", {}),
+            "finalizers": data.get("finalizers", []),
             "editable_fields": [],
         }
 
@@ -639,8 +637,8 @@ class OperatorActions:
         return {
             "requested": True,
             "pending": self.core.interrupts.pending_types(),
-            "panel_cid": self.panel.cid,
-            "already_active": self.core.active_conversation_id() == self.panel.cid,
+            "panel_uid": self.panel.uid,
+            "already_active": self.core.active_conversation_id() == self.panel.uid,
         }
 
     def submit_action(self, tool: str, arguments: Optional[dict] = None) -> dict:
@@ -670,7 +668,7 @@ class OperatorActions:
         动作批一次入队（`OperatorChannel.submit_actions`），避免其它端点的
         `end` 动作插到批中间。未暂停时先请求中断，和单动作提交同一语义。
         """
-        paused = self.core.active_conversation_id() == self.panel.cid
+        paused = self.core.active_conversation_id() == self.panel.uid
         if not paused:
             self.core.interrupts.raise_("operator", payload=interrupt_payload)
         self.channel.submit_actions(actions)
@@ -797,7 +795,7 @@ class Lifecycle:
             # 关机预算：非 shutdown 对话共享一份 instruction_budget，用尽即在
             # 安全点补一枚 shutdown 中断；处理程序自己的指令不扣。
             self.core.begin_shutdown_budget()
-            if self.core.active_conversation_id() == self.panel.cid:
+            if self.core.active_conversation_id() == self.panel.uid:
                 # 面板关机按钮同时向操作员通道提交一次：结束面板这一轮，Core 回到
                 # 安全点才能派发 shutdown 中断（作者 2026-11-11 定）。
                 self.channel.submit_action({"end": True})
@@ -861,11 +859,11 @@ class Console:
         # 保留对话（cid -1）在装载时/重放时已经存在；这里只把操作员通道绑上去。
         # 没有（例如测试直接构造 Core）时 bind 会创建一条。
         self.panel = core.bind_console_conversation(self.channel)
-        core.interrupts.register("operator", self.panel.cid)
+        core.interrupts.register("operator", self.panel.uid)
         # 空闲态就是面板：系统没有可运行的对话时，Core 把执行权交给 `idle` 向量，
         # 面板在自己的推理里阻塞等操作员动作。镜像声明的 guest idle 程序在
         # console 宿主下被这个向量覆盖（面板即 OS 空闲处理程序）。
-        core.interrupts.register("idle", self.panel.cid)
+        core.interrupts.register("idle", self.panel.uid)
         # 操作员动作（暂停 / 提交工具调用 / 让出执行权）走通道，不进内核
         self.actions = OperatorActions(core, self.panel, self.channel)
 
@@ -978,12 +976,12 @@ class Console:
             "running": self.running,
             "schedule": self.schedule(),
             "conversations": [
-                self.view.brief(cid, conv)
-                for cid, conv in sorted(core.conversations.items())
+                self.view.brief(uid, conv)
+                for uid, conv in sorted(core.conversations.items())
             ],
             "panel": {
-                "cid": self.panel.cid,
-                "active": core.active_conversation_id() == self.panel.cid,
+                "uid": self.panel.uid,
+                "active": core.active_conversation_id() == self.panel.uid,
                 "messages": len(self.panel.messages),
                 "channel": self.channel.status(),
             },
@@ -1011,8 +1009,8 @@ class Console:
         """还要等几秒才允许强制退出；尚未请求关机时给满额，已停止时给 0。"""
         return self.lifecycle_state.remaining()
 
-    def conversation(self, cid: int) -> dict:
-        return self.view.conversation(cid)
+    def conversation(self, uid: str) -> dict:
+        return self.view.conversation(uid)
 
     def memory(self, ref: Optional[str] = None) -> dict:
         return self.view.memory(ref)
@@ -1128,7 +1126,7 @@ _INDEX_HTML = """<!doctype html>
 <p>端点：</p>
 <ul>
 <li><code>GET /api/state</code> · <code>GET /api/tools</code></li>
-<li><code>GET /api/conversations/&lt;cid&gt;</code></li>
+<li><code>GET /api/conversations/&lt;uid&gt;</code></li>
 <li><code>GET /api/memory?ref=$MEM.a.b</code></li>
 <li><code>GET /api/memory/diff?from=0&amp;to=1</code></li>
 <li><code>POST /api/memory/snapshot</code></li>
@@ -1315,7 +1313,7 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             elif path == "/api/io/stream":
                 self._stream_io(int(query.get("after", 0)))
             elif path.startswith("/api/conversations/"):
-                self._send_json(200, console.conversation(int(path.rsplit("/", 1)[1])))
+                self._send_json(200, console.conversation(path.rsplit("/", 1)[1]))
             else:
                 self._error(404, f"没有这个端点：{path}")
         except KeyError as e:
@@ -1551,8 +1549,8 @@ def _start_panel(core, token: str, args):
 
 def _announce(console, server, token: str, host: str) -> None:
     """把连上之前必须知道的东西打到 stderr：面板 cid、准入开关、地址、凭证。"""
-    print(f"[console] 面板对话 cid={console.panel.cid}，"
-          f"中断向量 operator → {console.panel.cid}", file=sys.stderr)
+    print(f"[console] 面板对话 uid={console.panel.uid}，"
+          f"中断向量 operator → {console.panel.uid}", file=sys.stderr)
     print(f"[console] 单客户端准入：{'开启' if console.single_client else '关闭（--allow-multiple-clients）'}",
           file=sys.stderr)
     print(f"[console] http://{host}:{server.server_port}/", file=sys.stderr)

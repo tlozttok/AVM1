@@ -263,20 +263,20 @@ class TestThroughCore:
         core.run()
 
         assert core.mem["dst"] == "抄写:你好"
-        conv = core.get_conversation(0)
+        conv = next(iter(core._live_by_uid.values()))
         assert conv.messages[-1].content == "完成:你好\n"
-        assert 0 in core.dormant_ids()
+        assert conv.uid in core.dormant_ids()
 
     def test_plm_creates_conversation_and_closes_itself(self, tmp_path):
         """create_cmd / send_instruction / close_conversation 对 Python 程序也可用。"""
         program = (
             "def pack():\n"
             "    resp = yield from create_cmd('$MEM.tester', '$MEM.model_params')\n"
-            "    cid = int(str(resp).rsplit('=', 1)[1])\n"
+            "    path = str(resp).split(': ', 1)[1]\n"
             "    start = yield from memory_read('$MEM.user_text')\n"
-            "    yield from send_instruction(cid, str(start))\n"
+            "    yield from send_instruction(path, str(start))\n"
             "    listing = yield from memory_read('$MEM.conversations')\n"
-            "    match = re.search(r'cid=0\\s+\\S+\\s+uid=(\\S+)', str(listing))\n"
+            "    match = re.search(r'path=(\\S+)\\s+name=packer', str(listing))\n"
             "    yield from close_conversation(match.group(1))"
         )
         image = _plm_image(
@@ -297,8 +297,8 @@ class TestThroughCore:
         core.lmu = MockLMU("收到")
         core.run()
 
-        assert 0 in core._finished
-        tester = next(c for c in core._conv_by_cid.values() if c.name == "tester")
+        assert core._finished
+        tester = next(c for c in core._live_by_uid.values() if c.name == "tester")
         assert tester.is_python is False
         assert tester.messages[0].content == "你是测试者。"
         assert tester.messages[1].content == "开始测试"

@@ -40,11 +40,11 @@ const multicastTool: ToolDef = {
     parameters: {
       type: 'object',
       properties: {
-        cid: { anyOf: [{ type: 'integer' }, { type: 'array', items: { type: 'integer' } }] },
+        count: { anyOf: [{ type: 'integer' }, { type: 'array', items: { type: 'integer' } }] },
         content: { type: 'string' },
         once: { type: 'boolean' },
       },
-      required: ['cid', 'content'],
+      required: ['count', 'content'],
     },
   },
 }
@@ -99,16 +99,16 @@ describe('buildArguments', () => {
   })
 
   it('数字字段转成数字，非法数字报错', () => {
-    const fields = [{ name: 'cid', kind: 'number' as const, required: true, description: '' }]
-    expect(buildArguments(fields, { cid: '3' }).args).toEqual({ cid: 3 })
-    expect(buildArguments(fields, { cid: 'x' }).errors).toEqual(['cid 需要数字，得到 x'])
+    const fields = [{ name: 'count', kind: 'number' as const, required: true, description: '' }]
+    expect(buildArguments(fields, { count: '3' }).args).toEqual({ count: 3 })
+    expect(buildArguments(fields, { count: 'x' }).errors).toEqual(['count 需要数字，得到 x'])
   })
 
   it('JSON 字段解析失败报错，成功则发送解析后的值', () => {
-    const fields = [{ name: 'cid', kind: 'json' as const, required: true, description: '' }]
-    expect(buildArguments(fields, { cid: '[0,1]' }).args).toEqual({ cid: [0, 1] })
-    expect(buildArguments(fields, { cid: '2' }).args).toEqual({ cid: 2 })
-    expect(buildArguments(fields, { cid: '{oops' }).errors[0]).toContain('不是合法 JSON')
+    const fields = [{ name: 'count', kind: 'json' as const, required: true, description: '' }]
+    expect(buildArguments(fields, { count: '[0,1]' }).args).toEqual({ count: [0, 1] })
+    expect(buildArguments(fields, { count: '2' }).args).toEqual({ count: 2 })
+    expect(buildArguments(fields, { count: '{oops' }).errors[0]).toContain('不是合法 JSON')
   })
 
   it('勾选框：勾了才发送；必填布尔按原样发送，好让 false 也能表达', () => {
@@ -119,9 +119,9 @@ describe('buildArguments', () => {
     expect(buildArguments(required, { once: false }).args).toEqual({ once: false })
   })
 
-  it('多播的 cid 字段可以写成整数或整数列表', () => {
+  it('数组或整数 schema 以 JSON 文本输入', () => {
     const fields = fieldsForTool(multicastTool)
-    expect(buildArguments(fields, { cid: '[0,2]', content: '你好' }).args)
-      .toEqual({ cid: [0, 2], content: '你好' })
+    expect(buildArguments(fields, { count: '[0,2]', content: '你好' }).args)
+      .toEqual({ count: [0, 2], content: '你好' })
   })
 })

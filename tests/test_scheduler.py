@@ -43,7 +43,7 @@ def test_queries_return_copies_and_restore_loads_batch():
     assert scheduler.schedule_state() == {
         "active": 1, "ready": [2, 3], "dormant": [4],
     }
-    assert scheduler.active_cid == 1
+    assert scheduler.active_uid == 1
 
 
 def test_pick_next_skips_waiting_and_moves_it_to_dormant():
@@ -56,7 +56,7 @@ def test_pick_next_skips_waiting_and_moves_it_to_dormant():
         "active": 3, "ready": [], "dormant": [2],
     }
     assert scheduler.pick_next_active() is None
-    assert scheduler.active_cid is None
+    assert scheduler.active_uid is None
 
 
 def test_pick_next_keeps_budget_within_chain_and_resets_on_break():
@@ -107,7 +107,7 @@ def test_resume_ignores_finished_and_removes_queues():
     scheduler.restore_schedule(None, [3], [1, 2])
 
     scheduler.resume(2)
-    assert scheduler.active_cid is None
+    assert scheduler.active_uid is None
     scheduler.resume(1)
     assert scheduler.schedule_state() == {
         "active": 1, "ready": [3], "dormant": [2],
@@ -118,7 +118,7 @@ def test_shutdown_budget_charges_and_resets():
     scheduler, _ = _scheduler(budget=5)
     scheduler.begin_shutdown_budget(7)
     assert scheduler.shutdown_active
-    assert scheduler.shutdown_cid == 7
+    assert scheduler.shutdown_uid == 7
     assert scheduler.shutdown_budget == 5
 
     scheduler.set_shutdown_idle_handed(True)

@@ -432,7 +432,7 @@ def module_catalog_summary() -> str:
     listed = "、".join(grantable) if grantable else "（无）"
     return (
         f"模块目录（宿主）：基线不可裁剪 {base}；可授予 {len(grantable)} 个：{listed}。"
-        f"读 $MEM.module_catalog.<模块名> 查导出名；本对话实际授予见 $MEM.caps.<cid>.imports"
+        f"读 $MEM.module_catalog.<模块名> 查导出名；本对话实际授予见 $MEM.caps.<空间路径>.imports"
     )
 
 

@@ -33,20 +33,20 @@ def _conversations():
         if text in ("active:", "ready:", "dormant:", "finished:"):
             state = text[:-1]
             continue
-        match = re.search(r"cid=(\d+)\s+(\S+)", text)
+        match = re.search(r"path=(\S+)\s+name=(\S*)", text)
         if match is not None:
-            rows.append((int(match.group(1)), match.group(2), state))
+            rows.append((match.group(1), match.group(2), state))
     return rows
 
 
 def shutdown():
     rows = yield from _conversations()
     waiting = []
-    for cid, identity, state in rows:
-        if identity in _OS_NAMES:
+    for path, name, state in rows:
+        if name in _OS_NAMES or path == "~member":
             continue
         if state in ("active", "ready"):
-            waiting.append(identity + "(cid=" + str(cid) + ")")
+            waiting.append(path)
 
     if waiting:
         notice = ("shutdown: 等待 " + str(len(waiting)) + " 个对话收尾: "

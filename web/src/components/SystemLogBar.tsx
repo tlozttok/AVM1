@@ -27,7 +27,7 @@ function beep(): void {
 }
 
 function sourceLabel(source: IOEntry['source']): string {
-  return source === null || source === undefined ? '系统' : `cid ${String(source)}`
+  return source === null || source === undefined ? '系统' : String(source)
 }
 
 /**
@@ -114,7 +114,7 @@ export default function SystemLogBar({ entries, connected, onClear }: Props) {
               <option value="">全部来源</option>
               {sources.map((source) => (
                 <option key={source} value={source}>
-                  {source === '' ? '系统' : `cid ${source}`}
+                  {source === '' ? '系统' : source}
                 </option>
               ))}
             </select>

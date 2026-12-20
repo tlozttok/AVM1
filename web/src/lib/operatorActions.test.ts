@@ -15,9 +15,9 @@ import {
 
 describe('operatorActions', () => {
   it('命令台发话：send_instruction 默认让出执行权', () => {
-    expect(sendInstruction(5, 'help')).toEqual({
+    expect(sendInstruction('calc', 'help')).toEqual({
       tool: 'send_instruction',
-      arguments: { cid: 5, content: 'help' },
+      arguments: { target: 'calc', content: 'help' },
       release: true,
     })
   })
@@ -33,7 +33,7 @@ describe('operatorActions', () => {
   })
 
   it('对话与监听动作', () => {
-    expect(closeConversation('u1-7').arguments).toEqual({ uid: 'u1-7' })
+    expect(closeConversation('calc').arguments).toEqual({ target: 'calc' })
     expect(createCmd('$MEM.p', '$MEM.para').arguments).toEqual({
       system_ref: '$MEM.p', para_ref: '$MEM.para',
     })

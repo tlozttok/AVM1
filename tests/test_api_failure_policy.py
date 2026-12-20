@@ -49,10 +49,20 @@ class ScriptedLMU:
 
     def exec(self, conversation, para):
         self.n_calls += 1
-        self.calls_by_cid[conversation.cid] = (
-            self.calls_by_cid.get(conversation.cid, 0) + 1
+        self.calls_by_cid[conversation.uid] = (
+            self.calls_by_cid.get(conversation.uid, 0) + 1
         )
-        queue = self.script.setdefault(conversation.cid, [])
+        key = conversation.uid
+        if key not in self.script:
+            legacy = -1 if key == "panel" else None
+            if legacy is None and key.startswith("u") and "-" in key:
+                try:
+                    legacy = int(key.rsplit("-", 1)[1]) - 1
+                except ValueError:
+                    legacy = None
+            if legacy is not None and legacy in self.script:
+                key = legacy
+        queue = self.script.setdefault(key, [])
         action = queue.pop(0) if queue else None
         if isinstance(action, BaseException):
             self.last_call = {"error": str(action)}
@@ -79,8 +89,8 @@ class TestInsufficientBalance:
         assert "余额" in core.pause_reason
         assert core.lmu.n_calls == 1, "余额不足不重试"
         assert [m.content for m in conv.messages] == ["sys", "user"], "失败回合不提交"
-        assert conv.cid not in core._finished, "暂停不关闭对话"
-        assert core.active_conversation_id() == conv.cid
+        assert conv.uid not in core._finished, "暂停不关闭对话"
+        assert core.active_conversation_id() == conv.uid
 
     def test_clear_pause_allows_continue(self):
         core = Core()
@@ -109,9 +119,9 @@ class TestContextLimit:
 
         assert core.paused is False
         assert core.lmu.n_calls == 2, "上下文超限不重试"
-        assert first.cid not in core._finished, "跳过不是关闭：对话个体保留"
-        assert first.cid not in core.ready_ids(), "跳过不立刻重跑"
-        assert first.cid in core.dormant_ids(), "跳过回休眠，等软件回收/再次唤醒"
+        assert first.uid not in core._finished, "跳过不是关闭：对话个体保留"
+        assert first.uid not in core.ready_ids(), "跳过不立刻重跑"
+        assert first.uid in core.dormant_ids(), "跳过回休眠，等软件回收/再次唤醒"
         assert [m.content for m in second.messages] == ["sys", "two", "done"]
         assert first.last_api_error["category"] == "context_limit"
         assert first.last_api_error["context_limit"] == 128000
@@ -123,7 +133,7 @@ class TestContextLimit:
         core.run()
 
         data = json.loads(
-            core.unwrap(f"$MEM.conversations.{conv.cid}.context", for_llm=False)
+            core.unwrap(f"$MEM.conversations.{conv.path}.context", for_llm=False)
         )
         assert data["messages"] == 2
         assert data["chars"] == 6
@@ -137,13 +147,13 @@ class TestContextLimit:
         """跳过不产生世界状态变化：失败回合零提交，对话留在原地等软件处理。"""
         core = Core()
         core.lmu = ScriptedLMU({0: [CONTEXT]})
-        core.start("sys", "one")
+        started = core.start("sys", "one")
         core.attach_journal(str(tmp_path / "journal.jsonl"))
 
         core.run()
 
         assert core.journal.read() == []
-        assert 0 in core._conv_by_cid
+        assert started.uid in core._live_by_uid
 
 
 class TestOtherErrors:
@@ -322,10 +332,10 @@ class TestConsolePause:
             assert core.interrupts.pending_types() == ["operator"], "恢复时应把执行权交给 -1"
 
             records = core.interrupts.dispatch()
-            assert records[-1]["target"] == console.panel.cid
+            assert records[-1]["target"] == console.panel.uid
             assert records[-1]["action"] == "switch"
-            assert core.active_conversation_id() == console.panel.cid
-            assert core.ready_ids()[0] == conv.cid, "被暂停的对话退回就绪队首，等面板让出后继续"
+            assert core.active_conversation_id() == console.panel.uid
+            assert core.ready_ids()[0] == conv.uid, "被暂停的对话退回就绪队首，等面板让出后继续"
         finally:
             server.shutdown()
             server.server_close()
@@ -353,7 +363,7 @@ class TestConsolePause:
             code, _ = _request(base, "POST", "/api/system/resume", {})
             assert code == 200
             assert core.interrupts.pending_types() == []
-            assert core.active_conversation_id() == conv.cid
+            assert core.active_conversation_id() == conv.uid
 
             core.advance_conversation()
             assert [m.content for m in conv.messages] == ["sys", "user", "done"]

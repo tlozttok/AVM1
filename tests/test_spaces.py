@@ -18,7 +18,7 @@ def _core():
     root = core.start("sys", "user")
     core.mem["prog"] = MetaDict(data={"content": "child"}, ctrl={"type": "settingup"})
     core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
@@ -38,9 +38,9 @@ def _create(core, creator, **extra):
     }
     args.update(extra)
     content = _call(core, creator, "create_cmd", args)
-    assert content.startswith("Success created: cid="), content
-    cid = int(content.rsplit("=", 1)[1])
-    return core.get_conversation(cid)
+    assert content.startswith("Success created: "), content
+    path = content.split(": ", 1)[1]
+    return core.get_conversation_by_path(path)
 
 
 def _space_json(core, ref, conv):
@@ -48,7 +48,7 @@ def _space_json(core, ref, conv):
 
 
 def _close(core, conv):
-    core._close_conversation(conv.cid)
+    core._close_conversation(conv.uid)
 
 
 class TestSameSpaceCreation:
@@ -185,20 +185,20 @@ class TestMappingDevice:
         svc = _space_json(core, "$MEM.spaces.svc", root)
         entry = svc["members"][0]
         assert entry["member"] == "0"
-        assert entry["uid"] == child.uid
+        assert entry["path"] == child.path
+        assert "uid" not in entry
         assert "cid" not in entry
-        assert "identity" not in entry
         member = _space_json(core, "$MEM.spaces.svc.0", root)
         assert member["kind"] == "member"
-        assert member["uid"] == child.uid
-        assert "cid" not in member
+        assert member["path"] == child.path
+        assert "uid" not in member
 
     def test_hidden_member_omitted_but_name_reserved(self):
         core, root = _core()
         panel = core.ensure_operator_conversation()
         assert panel.member_name
         root_dir = _space_json(core, "$MEM.spaces", root)
-        assert all(m["uid"] != panel.uid for m in root_dir["members"])
+        assert all(m["path"] != panel.path for m in root_dir["members"])
         content = _call(core, root, "create_cmd", {
             "system_ref": "$MEM.prog", "para_ref": "$MEM.para",
             "member_name": panel.member_name,
@@ -218,13 +218,13 @@ class TestMappingDevice:
         )
         no_root = _call(core, user, "memory_read", {"ref": "$space"})
         assert no_root.startswith(("Error:", "Illegal:"))
-        core.set_conversation_roots(user.cid, {"space": ["spaces"]})
+        core.set_conversation_roots(user.uid, {"space": ["spaces"]})
         result = _call(core, user, "memory_read", {"ref": "$space"})
         assert result.startswith("{")
         data = json.loads(result)
         assert data["kind"] == "space"
         with pytest.raises(VMMemoryError):
-            core.set_conversation_roots(user.cid, {"space": ["spaces", "internal"]})
+            core.set_conversation_roots(user.uid, {"space": ["spaces", "internal"]})
 
     def test_image_security_roots_may_target_whole_spaces_device(self):
         core = Core()
@@ -291,7 +291,7 @@ class TestPersistence:
         assert got.member_name == "0"
         got_root = restored.get_conversation_by_uid(root.uid)
         data = json.loads(restored.unwrap("$MEM.spaces.svc.workers", for_llm=True, space=got_root.space()))
-        assert data["members"][0]["uid"] == child.uid
+        assert data["members"][0]["path"] == child.path
 
     def test_old_snapshot_without_membership_falls_back_to_root(self, tmp_path):
         core, root = _core()
@@ -319,7 +319,7 @@ class TestPersistence:
         doc = snapshot(core)
         doc = json.loads(json.dumps(doc))
         for item in doc["conversations"]:
-            if item["cid"] == second.cid:
+            if item["uid"] == second.uid:
                 item["member_name"] = first.member_name
         snap = tmp_path / "bad.json"
         write_atomic(str(snap), doc)
@@ -333,7 +333,7 @@ class TestPersistence:
         doc = snapshot(core)
         doc = json.loads(json.dumps(doc))
         for item in doc["conversations"]:
-            if item["cid"] == root.cid:
+            if item["uid"] == root.uid:
                 item["member_name"] = "svc"
         snap = tmp_path / "conflict.json"
         write_atomic(str(snap), doc)
@@ -347,7 +347,7 @@ class TestPersistence:
         doc = snapshot(core)
         doc = json.loads(json.dumps(doc))
         for item in doc["conversations"]:
-            if item["cid"] == child.cid:
+            if item["uid"] == child.uid:
                 item["space_path"] = ["bad.segment"]
         snap = tmp_path / "badpath.json"
         write_atomic(str(snap), doc)

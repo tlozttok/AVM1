@@ -329,7 +329,7 @@ class TestReadOnly:
             ("tc2", "$MEM.AVMRepo.x"),
             ("tc3", '$MEM.AVMRepo.read."big.txt".0'),
         ):
-            MemoryWriteInstruction(call_id, conv.cid, {"ref": ref, "content": "v"}).execute(core, conv)
+            MemoryWriteInstruction(call_id, conv.uid, {"ref": ref, "content": "v"}).execute(core, conv)
             assert conv.user_batch.tool_responses[-1].content.startswith("Error:")
         # 写失败不影响读
         assert "alpha" in core.unwrap('$MEM.AVMRepo.read."pkg/mod.py".0', for_llm=True)
@@ -340,7 +340,7 @@ class TestRepoImage:
 
     def test_image_loads_device_and_terminal(self, tmp_path):
         core = load_image(Core(), _minimal_image(tmp_path))
-        conv = core.get_conversation(0)
+        conv = next(iter(core._live_by_uid.values()))
         assert conv.name == "repo_reader" and conv.is_root
         assert {"AVMRepo", "inputs", "outputs"} <= set(core.mem._devices)
         assert "写入一律报错" in core.unwrap("$MEM.AVMRepo", for_llm=True)
@@ -348,14 +348,14 @@ class TestRepoImage:
 
     def test_manual_reaches_conversation_through_memory_read(self, tmp_path):
         core = load_image(Core(), _minimal_image(tmp_path))
-        conv = core.get_conversation(0)
-        MemoryReadInstruction("tc1", conv.cid, {"ref": "$MEM.AVMRepo"}).execute(core, conv)
+        conv = next(iter(core._live_by_uid.values()))
+        MemoryReadInstruction("tc1", conv.uid, {"ref": "$MEM.AVMRepo"}).execute(core, conv)
         manual = conv.user_batch.tool_responses[-1].content
         assert '$MEM.AVMRepo.ls."<path>"' in manual
-        MemoryReadInstruction("tc2", conv.cid, {"ref": '$MEM.AVMRepo.ls."avm"'}).execute(core, conv)
+        MemoryReadInstruction("tc2", conv.uid, {"ref": '$MEM.AVMRepo.ls."avm"'}).execute(core, conv)
         assert conv.user_batch.tool_responses[-1].content.startswith('ls "avm"')
         MemoryWriteInstruction(
-            "tc3", conv.cid, {"ref": "$MEM.outputs.out", "content": "报到：开始测 AVMRepo"}
+            "tc3", conv.uid, {"ref": "$MEM.outputs.out", "content": "报到：开始测 AVMRepo"}
         ).execute(core, conv)
         assert core.mem._devices["outputs"]._data == ["报到：开始测 AVMRepo"]
 

@@ -41,24 +41,24 @@ class NoLMU:
 # 夹具
 # ----------------------------------------------------------------------
 
-COMMON_HELPER = '''def _find_cid(name):
+COMMON_HELPER = '''def _find_path(name):
     listing = yield from memory_read("$MEM.conversations")
     for line in str(listing).splitlines():
-        m = re.search(r"cid=(\\d+)\\s+(\\S+)", line)
+        m = re.search(r"path=(\\S+)\\s+name=(\\S*)", line)
         if m is not None and m.group(2) == name:
-            return int(m.group(1))
+            return m.group(1)
     return None
 
 '''
 
 APP_A = COMMON_HELPER + '''def app_a():
-    peer = yield from _find_cid("app_b")
+    peer = yield from _find_path("app_b")
     if peer is not None:
         yield from send_instruction(peer, "yield from app_b()")
 '''
 
 APP_B = COMMON_HELPER + '''def app_b():
-    peer = yield from _find_cid("app_a")
+    peer = yield from _find_path("app_a")
     if peer is not None:
         yield from send_instruction(peer, "yield from app_a()")
 '''
@@ -140,16 +140,16 @@ def stop_run(core, thread, console=None, timeout=10):
 
 def wait_panel_active(core, console, timeout=15):
     wait_for(
-        lambda: core.active_conversation_id() == console.panel.cid,
+        lambda: core.active_conversation_id() == console.panel.uid,
         timeout=timeout,
         message="空闲时执行权没有交给面板对话（面板应阻塞保持活跃）",
     )
 
 
 def find_conversation(core, name):
-    for cid, conv in core._conv_by_cid.items():
+    for uid, conv in core._live_by_uid.items():
         if conv.name == name:
-            return cid
+            return conv
     return None
 
 
@@ -160,7 +160,8 @@ def outbox(core):
 def create_app(console, core, name):
     console.submit_action(
         "create_cmd",
-        {"system_ref": "$MEM.sys.programs." + name, "para_ref": "$MEM.sys.para.python"},
+        {"system_ref": "$MEM.sys.programs." + name, "para_ref": "$MEM.sys.para.python",
+         "member_name": name},
     )
     wait_for(lambda: find_conversation(core, name) is not None,
              message="服务对话 " + name + " 没有创建")
@@ -168,19 +169,21 @@ def create_app(console, core, name):
 
 
 def start_stubborn_apps(core, console):
-    """创建两个互相投递的应用并让它们跑起来；返回 (cid_a, cid_b)。"""
-    cid_a = create_app(console, core, "app_a")
-    cid_b = create_app(console, core, "app_b")
+    """创建两个互相投递的应用并让它们跑起来；返回 (路径 a, 路径 b)。"""
+    conv_a = create_app(console, core, "app_a")
+    conv_b = create_app(console, core, "app_b")
+    paths = (conv_a.path, conv_b.path)
+    uids = (conv_a.uid, conv_b.uid)
     console.submit_action(
-        "send_instruction", {"cid": cid_a, "content": "yield from app_a()"}
+        "send_instruction", {"target": conv_a.path, "content": "yield from app_a()"}
     )
     console.resume()
     wait_for(
-        lambda: cid_a in core.ready_ids() or cid_b in core.ready_ids()
-        or core.active_conversation_id() in (cid_a, cid_b),
+        lambda: uids[0] in core.ready_ids() or uids[1] in core.ready_ids()
+        or core.active_conversation_id() in uids,
         message="顽固应用没有开始互相投递",
     )
-    return cid_a, cid_b
+    return paths
 
 
 def _request(base, method, path, body=None):
@@ -208,13 +211,12 @@ def test_cold_boot_creates_os_programs_and_panel_idles(tmp_path):
         wait_panel_active(core, console)
         assert thread.is_alive(), "面板阻塞保持活跃，宿主不应 panic 或退出"
         assert not errors
-        assert core.guest_roles["resume"]["cid"] == 1
-        assert core.guest_roles["shutdown"]["cid"] == 2
+        assert core.guest_roles["resume"]["uid"] == core.interrupts.vectors["resume"]
+        assert core.guest_roles["shutdown"]["uid"] == core.interrupts.vectors["shutdown"]
         assert "boot" not in core.guest_roles
         assert "idle" not in core.guest_roles
-        assert core.interrupts.vectors["idle"] == console.panel.cid
-        assert core.interrupts.vectors["shutdown"] == 2
-        assert set(core._conv_by_cid) == {-1, 0, 1, 2, 3}
+        assert core.interrupts.vectors["idle"] == console.panel.uid
+        assert len(core._live_by_uid) == 5
         for name in ("clock_a", "clock_b", "shell"):
             assert find_conversation(core, name) is None, name + " 不应被自动创建"
         assert find_conversation(core, "maintainer") is not None
@@ -337,7 +339,7 @@ def test_budget_then_apps_close_leads_to_clean_shutdown(tmp_path):
     thread, errors = start_run(core)
     try:
         wait_panel_active(core, console)
-        cid_a, cid_b = start_stubborn_apps(core, console)
+        path_a, path_b = start_stubborn_apps(core, console)
         console.request_shutdown()
         wait_for(
             lambda: any("shutdown: 等待" in item for item in outbox(core)),
@@ -347,10 +349,8 @@ def test_budget_then_apps_close_leads_to_clean_shutdown(tmp_path):
                                                   for_llm=False) != "off"
 
         # 应用收尾（内核级关闭）：系统进入空闲，空闲中断唤醒 supervisor 写 off。
-        uid_a = core.get_conversation(cid_a).uid
-        uid_b = core.get_conversation(cid_b).uid
-        console.submit_action("close_conversation", {"uid": uid_a})
-        console.submit_action("close_conversation", {"uid": uid_b})
+        console.submit_action("close_conversation", {"target": path_a})
+        console.submit_action("close_conversation", {"target": path_b})
         console.resume()
         wait_for(lambda: not thread.is_alive(), message="全部收尾后没有正常关机")
         assert errors == []

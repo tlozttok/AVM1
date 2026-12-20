@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Tuple
 
 
 class InterruptTable:
-    """中断向量表：中断类型 → 目标对话 cid。
+    """中断向量表：中断类型 → 目标对话 uid。
 
     - 任意线程都可以调 `raise_` 挂起中断（控制台的后端线程就是这么做的）；
     - Core 在安全点调 `dispatch` 派发：把执行权交给向量指向的对话，
@@ -26,7 +26,7 @@ class InterruptTable:
 
     def __init__(self, core):
         self._core = core
-        self._vectors: Dict[str, int] = {}
+        self._vectors: Dict[str, str] = {}
         # 待派发：类型 → payload。入队与出队在同一个锁里，类型本身就是去重键。
         self._pending: Dict[str, Optional[str]] = {}
         self._lock = threading.Lock()
@@ -39,21 +39,21 @@ class InterruptTable:
     # ------------------------------------------------------------------
 
     @property
-    def vectors(self) -> Dict[str, int]:
+    def vectors(self) -> Dict[str, str]:
         """向量表的只读副本。"""
         return dict(self._vectors)
 
-    def register(self, itype: str, cid: int) -> None:
+    def register(self, itype: str, uid: str) -> None:
         if not isinstance(itype, str) or not itype:
             raise ValueError("中断类型必须是非空字符串")
-        if not isinstance(cid, int):
-            raise ValueError("中断向量的目标必须是对话 cid")
+        if not isinstance(uid, str) or not uid:
+            raise ValueError("中断向量的目标必须是对话 uid 字符串")
         with self._lock:
-            if self._vectors.get(itype) != cid:
+            if self._vectors.get(itype) != uid:
                 # 改指别人时，原目标上的待派发与暂存请求不再有接收者。
                 self._pending.pop(itype, None)
                 self._deferred.pop(itype, None)
-            self._vectors[itype] = cid
+            self._vectors[itype] = uid
 
     def unregister(self, itype: str) -> None:
         with self._lock:
@@ -61,16 +61,16 @@ class InterruptTable:
             self._pending.pop(itype, None)
             self._deferred.pop(itype, None)
 
-    def forget_cid(self, cid: int) -> List[str]:
-        """撤销指向该 cid 的向量，并丢弃针对这些类型的暂存请求。
+    def forget_uid(self, uid: str) -> List[str]:
+        """撤销指向该 uid 的向量，并丢弃针对这些类型的暂存请求。
 
-        个体结束后角色不自动移交给复用同一 cid 的新对话；这是保守语义，
+        个体结束后角色不自动移交给复用同一 uid 的新对话；这是保守语义，
         显式移交需要另定的接口。
         """
         removed = []
         with self._lock:
             for itype, target in list(self._vectors.items()):
-                if target == cid:
+                if target == uid:
                     del self._vectors[itype]
                     removed.append(itype)
             for itype in removed:
@@ -142,12 +142,12 @@ class InterruptTable:
     def _ready(self, itype: str) -> Tuple[bool, Optional[str]]:
         """目标此刻能否接管执行权。返回 (可以, 丢弃原因)；原因 None 表示等待中。"""
         core = self._core
-        cid = self._vectors.get(itype)
-        if cid is None:
+        uid = self._vectors.get(itype)
+        if uid is None:
             return False, f"没有为 {itype!r} 注册向量"
-        target = core.get_conversation(cid)
-        if target is None or core.is_finished(cid):
-            return False, f"目标对话 {cid} 不存在或已关闭"
+        target = core.get_conversation(uid)
+        if target is None or core.is_finished(uid):
+            return False, f"目标对话 {uid} 不存在或已关闭"
         if core.is_waiting_for_return(target):
             return False, None
         return True, None
@@ -158,21 +158,21 @@ class InterruptTable:
             return self._deliver_now(itype, payload)
         if reason is not None:
             return self._drop(itype, reason)
-        cid = self._vectors.get(itype)
+        uid = self._vectors.get(itype)
         with self._lock:
             self._deferred[itype] = payload
-        return {"type": itype, "target": cid, "action": "deferred",
+        return {"type": itype, "target": uid, "action": "deferred",
                 "reason": "目标在等待亚对话返回"}
 
     def _deliver_now(self, itype: str, payload: Optional[str]) -> dict:
         core = self._core
-        cid = self._vectors.get(itype)
-        if cid is None:
+        uid = self._vectors.get(itype)
+        if uid is None:
             return self._drop(itype, f"没有为 {itype!r} 注册向量")
 
-        target = core.get_conversation(cid)
-        if target is None or core.is_finished(cid):
-            return self._drop(itype, f"目标对话 {cid} 不存在或已关闭")
+        target = core.get_conversation(uid)
+        if target is None or core.is_finished(uid):
+            return self._drop(itype, f"目标对话 {uid} 不存在或已关闭")
 
         # 投递放在 noop 判断之前：switch 与 noop 两条路径都投，dropped 没有目标才不投。
         # 目标已是活跃对话时，这条消息留给它下一轮消费（user_batch 每轮清空）。
@@ -185,11 +185,11 @@ class InterruptTable:
 
         # 调度器处理被抢占者插队、目标摘队列、断链预算与活跃位；中断表只决定
         # 执行权交给谁，并负责把正文送进批次。
-        result = core.scheduler.preempt(cid)
+        result = core.scheduler.preempt(uid)
         if result["action"] == "noop":
-            return {"type": itype, "target": cid, "action": "noop",
+            return {"type": itype, "target": uid, "action": "noop",
                     "reason": "目标已是活跃对话"}
-        return {"type": itype, "target": cid, "action": "switch",
+        return {"type": itype, "target": uid, "action": "switch",
                 "preempted": result["preempted"], "payload": payload}
 
     @staticmethod

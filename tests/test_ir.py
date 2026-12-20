@@ -16,7 +16,7 @@ from avm.types import (
 
 
 def _conv(messages):
-    return Conversation(messages=messages, cid=0)
+    return Conversation(messages=messages, uid="u1-1")
 
 
 def _roundtrip(conv):

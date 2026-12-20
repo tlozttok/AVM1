@@ -26,7 +26,7 @@ export default function ListenerEditor() {
       <div className="pane-title">
         事件树（只读）
         <span className="muted small">
-          {data ? `${data.listeners.length} 个节点 · ${Object.keys(data.ports ?? {}).length} 个采用位置` : '读取中'}
+          {data ? `${data.roots.length} 个事件根 · ${data.finalizers.length} 个最终处理器` : '读取中'}
         </span>
         <button type="button" className="link" data-testid="listener-refresh" onClick={() => void load()}>
           刷新
@@ -34,31 +34,24 @@ export default function ListenerEditor() {
       </div>
       <div className="pane-body listener-body">
         {error ? <div className="hint error" data-testid="listener-error">{error}</div> : null}
-        {data && data.listeners.length === 0 ? (
-          <div className="muted small">当前没有事件树节点。</div>
+        {data && data.roots.length === 0 && data.finalizers.length === 0 ? (
+          <div className="muted small">当前没有可用的事件入口或最终处理器。</div>
         ) : null}
-        {data?.listeners.map((node) => {
-          const id = String(node.listener_id ?? '?')
-          return (
-            <div className="listener-row" key={id} data-testid="listener-row">
-              <div className="listener-summary">
-                <span className="mono">#{id}</span>
-                <span>{String(node.role ?? '')}</span>
-                <span className="mono">{String(node.path ?? node.name ?? '（匿名）')}</span>
-                <span className="muted">{String(node.owner_uid ?? 'OS')}</span>
-                <span className={node.enabled === false ? 'hint warn inline' : 'hint ok inline'}>
-                  {node.enabled === false ? '停用' : '启用'}
-                </span>
-              </div>
+        {data?.roots.map((root) => (
+          <div className="listener-row" key={root.ref} data-testid="listener-row">
+            <div className="listener-summary">
+              <span className="mono">{root.ref}</span>
+              <span>{root.stage}</span>
+              <span>{root.roles.join(' / ')}</span>
             </div>
-          )
-        })}
-        {data?.roots?.length ? (
-          <div className="muted small">根来源：{data.roots.map((r) => String(r.ref ?? '')).join('、')}</div>
+          </div>
+        ))}
+        {data?.finalizers?.length ? (
+          <div className="muted small">最终处理器：{data.finalizers.map((item) => `${item.op}.${item.phase}${item.target ? `@${item.target}` : ''} → ${item.handler_ref ?? 'original'}`).join('；')}</div>
         ) : null}
         {data ? (
           <div className="muted small">
-            采用位置绑定和 OS 策略通过 listen_event（bind / policy）管理；此面板只读。
+            最终处理器通过对话内的 listen_event（query / apply / final）管理；此面板只读。
           </div>
         ) : null}
       </div>

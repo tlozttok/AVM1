@@ -175,8 +175,8 @@ class TestCommandPLMToolCalls:
             "memory_make": ("memory_make('$MEM.a', 'k', 'str')", {"ref": "$MEM.a", "key": "k", "mem_type": "str"}),
             "edit_metadata": ("edit_metadata('$MEM.a', 'set', key='k', value='v')",
                               {"ref": "$MEM.a", "type": "set", "key": "k", "value": "v"}),
-            "send_instruction": ("send_instruction(2, 'hi')", {"cid": 2, "content": "hi"}),
-            "close_conversation": ("close_conversation('u1-7')", {"uid": "u1-7"}),
+            "send_instruction": ("send_instruction('calc', 'hi')", {"target": "calc", "content": "hi"}),
+            "close_conversation": ("close_conversation('calc')", {"target": "calc"}),
         }
         for name, (call, expected) in cases.items():
             plm = create_plm("plm.command")
@@ -308,7 +308,7 @@ def _setup_core(program_content, model):
     root = core.start("sys", "hello", "$MEM.model_params")
     root.name = "init"
     core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
@@ -324,8 +324,8 @@ class TestCommandPLMViaCore:
         core.mem["seed"] = "42"
         _seed(core.mem, "$MEM.out", "")
         core.lmu = MockLMU([
-            (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.program", "para_ref": "$MEM.params"}}], None),
-            (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"cid": 1, "content": "run"}}], None),
+            (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.program", "para_ref": "$MEM.params", "member_name": "calc"}}], None),
+            (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"target": "calc", "content": "run"}}], None),
             ("done", [], None),
         ])
 
@@ -336,7 +336,7 @@ class TestCommandPLMViaCore:
         core.advance_conversation()  # child: memory_write tool call executed
         core.advance_conversation()  # child: returns output, interaction ends
 
-        child = core.get_conversation(1)
+        child = core.get_conversation_by_path("calc")
         assert child.is_python is True
         assert core.mem["out"] == "42!"
         assert child.messages[-1].content == "ok:42"

@@ -66,13 +66,13 @@ def _with_last_call(core, result="ok", messages=None, tool_calls=None, error=Non
 class TestFrameSequence:
     def test_run_records_baseline_and_advance_frames(self):
         core = make_core([("done", [], None)])
-        _new_root(core)
+        root = _new_root(core)
         core.run()
 
         frames = core.monitor.frames()
         assert [f.seq for f in frames] == [0, 1]
-        assert frames[0].sched["active_cid"] == 0   # 基线：启动后第一轮推进前
-        assert frames[1].sched["active_cid"] is None  # 推进后对话完成
+        assert frames[0].sched["active_uid"] == root.uid   # 基线：启动后第一轮推进前
+        assert frames[1].sched["active_uid"] is None  # 推进后对话完成
 
     def test_frame_after_advance_captures_new_batch(self):
         """一次对话推进后，某个对话多了一个输入 —— 帧的 batch 应可见"""
@@ -80,15 +80,15 @@ class TestFrameSequence:
             (None, [{"call_id": "tc1", "cmd_type": "memory_write", "args": {"ref": "$MEM.out", "content": "x"}}], None),
         ])
         _seed(core.mem, "$MEM.out", "")
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
 
         f = core.monitor.frame(1)
-        assert f.conversations[0]["batch"]["tool_responses"] == ["Success set: $MEM.out"]
-        assert f.sched["active_cid"] == 0  # 无 create，对话保持活跃
+        assert f.conversations[root.uid]["batch"]["tool_responses"] == ["Success set: $MEM.out"]
+        assert f.sched["active_uid"] == root.uid  # 无 create，对话保持活跃
 
     def test_ring_buffer_limit(self):
         core = make_core()
@@ -104,43 +104,44 @@ class TestFrameSequence:
         core = make_core([
             (None, [{"call_id": "c", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.s", "para_ref": "$MEM.p"}}], None),
         ])
-        _new_root(core)
+        root = _new_root(core)
         core.mem["s"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
         core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
         core._pick_next_active()
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
+        child = next(c for c in core.conversations.values() if c.uid != root.uid)
 
         f = core.monitor.frame(1)
-        assert f.conversations[0]["state"] == "active"   # 父保持活跃
-        assert f.conversations[1]["state"] == "dormant"  # 子对话休眠等待指令
-        assert f.sched["dormant_cids"] == [1]
+        assert f.conversations[root.uid]["state"] == "active"   # 父保持活跃
+        assert f.conversations[child.uid]["state"] == "dormant"  # 子对话休眠等待指令
+        assert child.uid in f.sched["dormant_uids"]
 
 
 class TestQuery:
     def test_trail(self):
         core = make_core([("done", [], None)])
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
-        assert core.monitor.trail("sched.active_cid") == [(0, 0), (1, None)]
-        assert core.monitor.trail("conversations.0.msgs") == [(0, 2), (1, 2)]
+        assert core.monitor.trail("sched.active_uid") == [(0, root.uid), (1, None)]
+        assert core.monitor.trail(f"conversations.{root.uid}.msgs") == [(0, 2), (1, 2)]
 
     def test_diff_between_frames(self):
         core = make_core([
             (None, [{"call_id": "tc1", "cmd_type": "memory_write", "args": {"ref": "$MEM.out", "content": "x"}}], None),
         ])
         _seed(core.mem, "$MEM.out", "")
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
         d = core.monitor.diff(0, 1)
-        assert ("conversations.0.batch.tool_responses", ([], ["Success set: $MEM.out"])) in d.items()
+        assert (f"conversations.{root.uid}.batch.tool_responses", ([], ["Success set: $MEM.out"])) in d.items()
 
     def test_diff_missing_frame_raises(self):
         core = make_core()
@@ -149,17 +150,17 @@ class TestQuery:
 
     def test_find(self):
         core = make_core([("done", [], None)])
-        _new_root(core)
+        root = _new_root(core)
         core.run()
 
-        finished = core.monitor.find(lambda f: f.sched["active_cid"] is None)
+        finished = core.monitor.find(lambda f: f.sched["active_uid"] is None)
         assert len(finished) == 1
         assert finished[0].seq == 1
 
     def test_lmu_fields_from_last_call(self):
         core = make_core([("ok", [], None)])
         _with_last_call(core, result="answer", tool_calls=[{"cmd_type": "memory_read", "call_id": "tc1", "args": {"ref": "$MEM.x"}}])
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
@@ -175,7 +176,7 @@ class TestTruncation:
         core = make_core([("x" * 500, [], None)])
         _with_last_call(core, result="x" * 500)
         core.monitor = Monitor(max_item_len=10)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
@@ -188,12 +189,12 @@ class TestTruncation:
         ])
         _seed(core.mem, "$MEM.out", "")
         core.monitor = Monitor(max_item_len=8)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
 
-        resp = core.monitor.frame(1).conversations[0]["batch"]["tool_responses"]
+        resp = core.monitor.frame(1).conversations[root.uid]["batch"]["tool_responses"]
         assert resp == ["Success " + "..."]  # "Success set: $MEM.out" 截断为 8 字符
 
 
@@ -205,7 +206,7 @@ class TestExceptionPath:
 
         core = make_core()
         core.lmu = BoomLMU()
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
 
@@ -214,7 +215,7 @@ class TestExceptionPath:
 
         f = core.monitor.frame(1)
         assert "API failed" in f.lmu["error"]
-        assert f.sched["active_cid"] == 0  # 崩溃点状态保留
+        assert f.sched["active_uid"] == root.uid  # 崩溃点状态保留
 
     def test_real_lmu_last_call_captured_on_api_error(self):
         """真实 LMU.exec：API 抛异常 → last_call 记录请求全文；内置策略重试后暂停
@@ -239,7 +240,7 @@ class TestExceptionPath:
         lmu._client = FakeClient
         core = make_core()
         core.lmu = lmu
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
 
@@ -276,7 +277,7 @@ class TestExceptionPath:
         core = make_core()
         core.lmu = lmu
         core.monitor = Monitor(max_item_len=8)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
 
@@ -293,8 +294,8 @@ class TestExceptionPath:
         core.mem["p"] = MetaDict(data={"model": "plm.simple"}, ctrl={"type": "para"})
         root = _build_conversation(core, "$MEM.prog", "$MEM.p", parent=None, is_sub=False)
         root.append_user_message("6 * 7")
-        core.add_ready(root.cid)
-        core.set_active(root.cid)
+        core.add_ready(root.uid)
+        core.set_active(root.uid)
         core.monitor.record_baseline(core)
 
         core.advance_conversation()
@@ -314,7 +315,7 @@ class TestTranscript:
             messages=[{"role": "user", "content": "full request text"}],
         )
         core.monitor = Monitor(transcript_path=path)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
@@ -329,7 +330,7 @@ class TestTranscript:
         core = make_core([("ok", [], None)])
         _with_last_call(core, result=None, error="APIConnectionError: boom")
         core.monitor = Monitor(transcript_path=path)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
         core.advance_conversation()
@@ -345,7 +346,7 @@ class TestTranscript:
             (None, [{"call_id": "tc2", "cmd_type": "memory_write", "args": {"ref": "$MEM.b", "content": "2"}}], None),
         ])
         core.monitor = Monitor(transcript_path=path)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
 
@@ -362,7 +363,7 @@ class TestTranscript:
         path = os.path.join(tmp_path, "t.txt")
         core = make_core([("ok", [], None)])
         core.monitor = Monitor(transcript_path=path)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.advance_conversation()
 
@@ -379,7 +380,7 @@ class TestTranscript:
         path = os.path.join(tmp_path, "t.txt")
         core = make_core([("ok", [], None)])
         core.monitor = Monitor(transcript_path=path)
-        _new_root(core)
+        root = _new_root(core)
         core._pick_next_active()
         core.monitor.record_baseline(core)
 

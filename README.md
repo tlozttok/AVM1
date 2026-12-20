@@ -89,7 +89,7 @@ Windows 上如果控制台是英文 locale（cp1252），入口脚本打印的�
 | --- | --- |
 | `avm/execution/` | `executor.py` 定义执行协议，`services.py` 组装 LLM 与 PLM 执行服务 |
 | `avm/memory/` | `tree.py` 解析地址和操作节点，`nodes.py` 检查节点规则，`codec.py` 负责序列化 |
-| `avm/events/` | `runtime.py` 执行事件树/采用/最终策略，`tree.py`、`relations.py`、`schema.py`、`handlers.py` 定义节点、采用位置、策略与处理器契约 |
+| `avm/events/` | `runtime.py` 执行事件树/最终处理器/结果观察，`contracts.py` 定义处理器视图与返回契约，`finalizers.py`、`logs.py`、`runner.py` 管理最终处理器、行为日志与调用管线，`tree.py`、`schema.py`、`handlers.py` 定义节点与沙箱执行 |
 | `avm/persistence/` | `boot.py` 选择启动方式，`snapshot.py` 恢复基线，`journal.py` 重放之后的变化 |
 | `avm/host/` | 终端启动、交互提示、控制台 IO 总线和设备 |
 

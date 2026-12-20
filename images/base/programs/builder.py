@@ -14,8 +14,7 @@
          "content": "...", "signature": "...", "meta": "一句描述"},
         {"type": "python", "path": "$MEM.programs.py", "name": "py", "content": "..."},
         {"type": "handler", "path": "$MEM.handlers.h", "name": "h",
-         "content": "def handle(event): ...",
-         "condition": {"events": ["memory_write"], "phase": ["before"]}},
+         "content": "def handle(view): ..."},
         {"type": "para", "path": "$MEM.sys.para.python",
          "fields": {"model": "plm.python", "temperature": "0.2"}}
       ],
@@ -25,8 +24,8 @@
 节点合法性（与 Core 的校验一致）：
 - 程序节点：dict + `ctrl.type` 为 settingup/python + 子字段 `name`（可选）、
   `content`（必填）、`signature`（可选）；
-- handler 节点：dict + `ctrl.type="handler"` + `name`（可选）、`content`（必填）、
-  `condition`（必填，JSON 字符串；规格里给 dict/list 会自动 json.dumps）；
+- handler 节点：dict + `ctrl.type="handler"` + `name`（可选）、`content`（必填）；
+  挂到事件树与配置最终处理器另经 `listen_event`，由规格的 `calls` 或调用者完成；
 - para 节点：dict + `ctrl.type="para"` + `fields` 的所有键值转成 str 子节点。
 
 create 模式不覆盖已存在的节点（记错误并跳过）；update 模式只改已有节点，
@@ -62,7 +61,7 @@ _NODE_TYPES = ("settingup", "python", "handler", "para")
 _FIELD_KEYS = {
     "settingup": frozenset({"name", "content", "signature"}),
     "python": frozenset({"name", "content", "signature"}),
-    "handler": frozenset({"name", "content", "condition"}),
+    "handler": frozenset({"name", "content"}),
     "para": frozenset({"fields"}),
 }
 
@@ -154,24 +153,6 @@ def _parse_handler_fields(index, raw):
     if not isinstance(content, str):
         raise ValueError("ops[" + str(index) + "].content 必须是字符串（必填）")
     fields.append(("content", content))
-    if "condition" not in raw:
-        raise ValueError("ops[" + str(index) + "].condition 必填（JSON 字符串或对象）")
-    condition = raw["condition"]
-    if isinstance(condition, str):
-        try:
-            json.loads(condition)
-        except ValueError as e:
-            raise ValueError(
-                "ops[" + str(index) + "].condition 不是合法 JSON：" + str(e)
-            )
-        condition_text = condition
-    elif isinstance(condition, (dict, list)):
-        condition_text = json.dumps(condition, ensure_ascii=False)
-    else:
-        raise ValueError(
-            "ops[" + str(index) + "].condition 必须是 JSON 字符串/对象/数组"
-        )
-    fields.append(("condition", condition_text))
     return fields
 
 
@@ -430,7 +411,7 @@ _USAGE = """builder —— 构造/更新内存节点与批量指令
      {"type": "settingup|python", "path": "$MEM.programs.x",
       "name": "...", "content": "...", "signature": "...", "meta": "..."},
      {"type": "handler", "path": "$MEM.handlers.h", "name": "...",
-      "content": "...", "condition": {"events": [...], "phase": [...]}},
+      "content": "def handle(view): ..."},
      {"type": "para", "path": "$MEM.sys.para.x",
       "fields": {"model": "plm.python", "temperature": "0.2"}}
    ],

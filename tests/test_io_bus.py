@@ -76,8 +76,10 @@ def gated_env(tmp_path):
 def _seeded_core(cid=7, name="助手", identity="assistant-7"):
     core = Core()
     core.io_bus = IOBus()
-    core.set_active(cid)
-    core._conv_by_cid[cid] = SimpleNamespace(cid=cid, name=name, identity=identity)
+    path = str(cid)
+    uid = f"u-{cid}"
+    core.set_active(uid)
+    core._live_by_uid[uid] = SimpleNamespace(uid=uid, path=path, name=name, identity=identity)
     return core
 
 
@@ -145,7 +147,7 @@ class TestIODevices:
         entries = core.io_bus.drain_io(0)
         assert len(entries) == 1
         assert entries[0]["text"] == "你好"
-        assert entries[0]["source"] == 7
+        assert entries[0]["source"] == "7"
         assert entries[0]["kind"] == "text"
         assert list(dev) == ["你好"]
 

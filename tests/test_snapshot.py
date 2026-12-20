@@ -12,7 +12,7 @@ import os
 import pytest
 
 from avm.persistence.boot import boot
-from avm.core import PANEL_CID
+from avm.core import PANEL_UID
 from avm.image import ImageError
 from avm.persistence.snapshot import SnapshotError, read_snapshot, snapshot, write_atomic
 from avm.types import Conversation, SystemMessage
@@ -76,22 +76,23 @@ class TestSnapshotRoundtrip:
         assert restored._journal_seq == 2
         assert_same_state(mine, restored)
 
-    def test_restore_keeps_cid_and_batch(self, tmp_path):
+    def test_restore_keeps_uid_and_batch(self, tmp_path):
         image = write_image(tmp_path)
         mine = load_core(image, TWO_TURNS)
         mine._pick_next_active()
         mine.advance_conversation()  # 第一轮结束后对话仍活跃，批次里有一条工具响应
         path = str(tmp_path / "snap.json")
         mine.snapshot_to(path)
-        assert mine._conv_by_cid[0].user_batch.tool_responses
+        uid = mine.active_conversation_id()
+        assert mine._live_by_uid[uid].user_batch.tool_responses
 
         restored = load_core(image)
         restored.restore_from(path)
-        assert restored.active_conversation_id() == mine.active_conversation_id() == 0
-        assert [r.content for r in restored._conv_by_cid[0].user_batch.tool_responses] == \
-            [r.content for r in mine._conv_by_cid[0].user_batch.tool_responses]
-        assert restored._conv_by_cid[0].to_api_messages() == \
-            mine._conv_by_cid[0].to_api_messages()
+        assert restored.active_conversation_id() == uid
+        assert [r.content for r in restored._live_by_uid[uid].user_batch.tool_responses] == \
+            [r.content for r in mine._live_by_uid[uid].user_batch.tool_responses]
+        assert restored._live_by_uid[uid].to_api_messages() == \
+            mine._live_by_uid[uid].to_api_messages()
 
     def test_snapshot_file_is_atomic_json(self, tmp_path):
         image = write_image(tmp_path)
@@ -174,7 +175,7 @@ class TestBootAutoRestore:
         core = boot(image, refresh_models=False)
         assert core.recovery["mode"] == "auto"
         assert core.recovery["source"] == "cold", "不可读快照按 auto 的 reset 语义冷启动"
-        assert 0 in core._conv_by_cid  # init 正常启动
+        assert len(core._live_by_uid) == 1 and next(iter(core._live_by_uid.values())).name == "init"  # init 正常启动
 
     def test_boot_auto_resets_when_declared_snapshot_missing(self, tmp_path):
         image = write_image(tmp_path)
@@ -183,7 +184,7 @@ class TestBootAutoRestore:
         core = boot(image, refresh_models=False)
         assert core.recovery["mode"] == "auto"
         assert core.recovery["source"] == "cold"
-        assert 0 in core._conv_by_cid
+        assert len(core._live_by_uid) == 1 and next(iter(core._live_by_uid.values())).name == "init"
 
     def test_explicit_restore_missing_stays_strict(self, tmp_path):
         image = write_image(tmp_path)
@@ -349,9 +350,10 @@ class TestPythonConversationResume:
         mine.attach_journal(mine.journal_path)
         run_core(mine)
         assert mine.mem["counter"] == "1"
-        conv = mine._conv_by_cid[0]
+        conv = next(iter(mine._live_by_uid.values()))
         assert conv.is_python
         history_after_first = conv.to_api_messages()
+        original_uid = conv.uid
 
         snap = str(tmp_path / "snap.json")
         mine.snapshot_to(snap)
@@ -359,16 +361,16 @@ class TestPythonConversationResume:
         restored = load_core(image)
         restored.restore_from(snap)
         restored.attach_journal(restored.journal_path)
-        conv = restored._conv_by_cid[0]
+        conv = restored.get_conversation(original_uid)
         assert conv.is_python
         assert conv.to_api_messages() == history_after_first
 
         # 续跑：喂一次输入，程序从 $MEM 读跨轮状态
         conv.user_batch.add_user_content("yield from pack()")
-        restored.add_ready(conv.cid)
+        restored.add_ready(conv.uid)
         run_core(restored)
         assert restored.mem["counter"] == "2"
-        assert len(restored._conv_by_cid[0].messages) > len(history_after_first)
+        assert len(restored.get_conversation(original_uid).messages) > len(history_after_first)
 
     def test_restore_does_not_reexecute_history(self, tmp_path):
         """恢复后 Python 程序的历史 user/tool 消息不重新执行（副作用只发生一次）。"""
@@ -412,8 +414,8 @@ class TestHostPanelChildren:
     @staticmethod
     def _child_of_panel(core):
         panel = core.ensure_operator_conversation()
-        assert panel.cid == PANEL_CID
-        child = Conversation(messages=[SystemMessage(content="子程序")], cid=0,
+        assert panel.uid == PANEL_UID
+        child = Conversation(messages=[SystemMessage(content="子程序")], uid="u-child-panel",
                              is_sub=False, parent=panel, is_root=False)
         core.register(child)
         child.para_ref = core.para_ref
@@ -428,27 +430,27 @@ class TestHostPanelChildren:
 
         restored = load_core(image)
         restored.restore_from(snap)
-        conv = restored.get_conversation(child.cid)
+        conv = restored.get_conversation(child.uid)
         assert conv is not None
-        assert conv.parent is restored.get_conversation(PANEL_CID)
-        assert restored.get_conversation(PANEL_CID).attrs.get("hidden") == "1"
-        assert restored.is_hidden_cid(PANEL_CID)
+        assert conv.parent is restored.get_conversation(PANEL_UID)
+        assert restored.get_conversation(PANEL_UID).attrs.get("hidden") == "1"
+        assert restored.is_hidden_uid(PANEL_UID)
         # 面板初始在休眠队列（与冷启动时控制台创建它一样），只有中断能激活它。
-        assert PANEL_CID in restored.dormant_ids()
+        assert PANEL_UID in restored.dormant_ids()
         restored.check_invariants()  # 不抛即通过
 
     def test_snapshot_has_no_host_conversation_entries(self, tmp_path):
-        """快照不保存宿主对话，也不把它的 cid 排进调度项（活跃/就绪/休眠/终结）。"""
+        """快照不保存宿主对话，也不把保留 uid 排进调度项（活跃/就绪/休眠/终结）。"""
         image = write_image(tmp_path)
         core = load_core(image)
         core.ensure_operator_conversation()
-        core.set_active(PANEL_CID)  # 面板活跃时拍快照
+        core.set_active(PANEL_UID)  # 面板活跃时拍快照
         doc = snapshot(core)
 
-        assert all(cid >= 0 for cid in (c["cid"] for c in doc["conversations"]))
+        assert all(c["uid"] != PANEL_UID for c in doc["conversations"])
         assert doc["scheduler"]["active"] is None
         for key in ("ready", "dormant", "finished"):
-            assert all(cid >= 0 for cid in doc["scheduler"][key]), key
+            assert PANEL_UID not in doc["scheduler"][key], key
 
 
 class TestSnapshotFormatVersion:
@@ -494,16 +496,17 @@ class TestResumeFirstRun:
         ])
         mine.attach_journal(mine.journal_path)
         run_turns(mine, 1)
-        assert mine.active_conversation_id() == 0
+        active = mine.active_conversation_id()
+        assert active is not None
         assert mine.ready_ids() == []
         mine.snapshot_to(out_path(image, "run.snapshot.json"))
 
         restored = boot(image, mode="resume", refresh_models=False)
-        assert restored.active_conversation_id() == 0
+        assert restored.active_conversation_id() == active
         restored.lmu = ScriptedLMU([("done", [])])
 
         restored.run()
 
         assert restored.lmu.index == 1
         assert restored.active_conversation_id() is None
-        assert restored.get_conversation(0).messages[-1].content == "done"
+        assert restored.get_conversation(active).messages[-1].content == "done"

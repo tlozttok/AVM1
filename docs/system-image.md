@@ -54,7 +54,7 @@ python -m avm.image <image.json>
 }
 ```
 
-**程序节点（settingup / python）**：`create_cmd` / `create_sub` 的 `system_ref` 必须指向这类节点（运行时校验；指向 str 节点、无类型 dict 节点或其他类型会报错，不创建对话）。`settingup` 节点的 `value` 含 `name`（对话身份）与 `content`（提示词文本）；`python` 节点的 `value` 含 `content`（Python 代码）。两者均可带可选的 `signature`（预期输入/输出描述）与 `para_ref`（该程序使用的模型参数节点，`init` 指向它时按这个字段取 para；`create_cmd` / `create_sub` 的 para 由指令参数给出）。`content` 必须是字符串（缺失或类型不符会在创建对话时被拒）；`name` 可选，缺省时创建出的对话身份回退为「父身份#cid」，根入口没有名字时身份 = cid。
+**程序节点（settingup / python）**：`create_cmd` / `create_sub` 的 `system_ref` 必须指向这类节点（运行时校验；指向 str 节点、无类型 dict 节点或其他类型会报错，不创建对话）。`settingup` 节点的 `value` 含 `name`（显示名，不用于寻址）与 `content`（提示词文本）；`python` 节点的 `value` 含 `content`（Python 代码）。两者均可带可选的 `signature`（预期输入/输出描述）与 `para_ref`（该程序使用的模型参数节点，`init` 指向它时按这个字段取 para；`create_cmd` / `create_sub` 的 para 由指令参数给出）。`content` 必须是字符串（缺失或类型不符会在创建对话时被拒）；`name` 可选；对话身份坐标是规范空间路径，省略局部名时由内核生成 `~member` 形式。
 
 **程序能力声明 `value.caps`**：程序节点用数据节点 `value.caps` 声明由它创建的对话的能力（详见 [runtime.md](runtime.md#对话能力与权限)）；`ctrl` 只描述类型与数据组织，`ctrl.caps` 不再支持：
 
@@ -66,7 +66,8 @@ python -m avm.image <image.json>
              "roots": {"kind": "list", "value": [{"kind": "str", "value": "lib"}]},
              "tools": {"kind": "list", "value": [{"kind": "str", "value": "memory_read"}]},
              "imports": {"kind": "list", "value": [{"kind": "str", "value": "itertools"}]},
-             "whoami_fields": {"kind": "list", "value": [{"kind": "str", "value": "cid"}]}}}}}
+             "whoami_fields": {"kind": "list", "value": [{"kind": "str", "value": "identity"}]},
+             "event_scopes": {"kind": "list", "value": [{"kind": "str", "value": "own_requests"}]}}}}}
 ```
 
 缺省字段继承父对话；`roots` 是 `security.roots` 注册表里的名字列表；`tools` 必须是父工具集的子集；`imports` 必须是宿主模块目录可授予集合的子集（基线 `math`/`json`/`re` 不可声明，目录外的名字创建对话时报错）；`whoami_fields` 是 `$whoami` 可读字段名列表，省略继承父集合，显式值必须是父集合子集；`workspace` 已移除（声明即报错）——内核不分配工作目录，目录由软件建、根由 `$MEM.control` 的 `set_conversation_roots` 动态加。没有 `caps` 的程序继承父能力。程序节点的 `caps` 在创建对话时校验，非法时不创建对话。
@@ -109,11 +110,11 @@ python -m avm.image <image.json>
 
 - `to_llm_string() -> str`：LLM 读取该设备时看到的表示（必实现）。
 - `resolve_path(path: list)`：子路径访问（可选覆盖，默认抛错）。
-- `resolve_path_with_context(path, context)`：带读取上下文的入口（可选）；基类委托旧的 `resolve_path`（空路径返回设备自身）。`context` 提供调用者 cid 和 `for_llm`（是否面向对话工具投影）；不覆盖的设备保持旧行为。
+- `resolve_path_with_context(path, context)`：带读取上下文的入口（可选）；基类委托旧的 `resolve_path`（空路径返回设备自身）。`context` 提供内部调用者 uid 和 `for_llm`（是否面向对话工具投影）；不覆盖的设备保持旧行为。
 - `set_value(value)`：旧的整设备写入入口（可选）。
-- `write_path(path, value, context)`：带完整剩余路径的写入入口（可选）；Memory 只在子类覆盖它时调用，路径相对设备根、空列表写设备根，覆盖后不再经过 `set_value` / `__getitem__` / `__setitem__`，入口抛错也不回退旧入口。写入上下文始终是 `DeviceContext`，宿主直写时 `caller_cid=None`。
-- `authorize_listener(event_type, remainder, owner_cid) -> bool`：是否允许监听该设备内路径（保留兼容的 `LinkDevice` 会委托给真实目标）。该钩子在宿主侧注册/更新路径上调用；`listen_event` 的新式条件路径不做目标授权（见 [docs/capabilities.md](capabilities.md) 的讨论区）。
-- `after_event(event_type, remainder, result) -> Optional[dict]`：操作成功后返回纯 payload 事实事件。
+- `write_path(path, value, context)`：带完整剩余路径的写入入口（可选）；Memory 只在子类覆盖它时调用，路径相对设备根、空列表写设备根，覆盖后不再经过 `set_value` / `__getitem__` / `__setitem__`，入口抛错也不回退旧入口。写入上下文始终是 `DeviceContext`，宿主直写时 `caller_uid=None`。
+- `authorize_listener(event_type, remainder, owner_uid) -> bool`：是否允许监听该设备内路径（保留兼容的 `LinkDevice` 会委托给真实目标）。该钩子在宿主侧注册/更新路径上调用；事件树节点不做设备目标授权（见 [docs/capabilities.md](capabilities.md)）。
+- `after_event(event_type, remainder, result) -> Optional[dict]`：旧设备事实钩子；新事件层的请求/结果根来源不调用它。
 - **子路径按名称访问**：设备自己定义命名子键（如 `next`、`out`、`append`、`latest`）；数字下标只用于列表式设备的内容读取（非负）。设备没有"`-1` 是最后一条/追加位置"的语义（`-1` 只属于内存列表的追加位置），设备写入只走命名接口。
 
 **设备自述（帮助说明）**：镜像自带的设备对两类读取给出用法说明。
@@ -204,7 +205,7 @@ init 强制内核态：程序 `ctrl.caps.mode` 声明 `user` 时装载报 `Image
 3. 按 `para_ref` 校验 para 节点（`ctrl.type == "para"`）并配置 Core；
 4. 加载设备插件文件（校验继承关系与挂载路径唯一）并挂载；
 5. 解析并安装 `security` 段（根注册表；错误抛 `ImageError`），并校验 `meta.guest_programs` 的形状；
-6. 启动 init 对话（cid 0，`name`；LLM 入口或 PLM 入口），再按 `guest_programs` 创建 guest 对话。`init` 缺失或为空时给一行 stderr 诊断，不启动任何对话（guest 程序仍会创建）。
+6. 启动 init 对话（新的内部 uid，`name`；LLM 入口或 PLM 入口），再按 `guest_programs` 创建 guest 对话。`init` 缺失或为空时给一行 stderr 诊断，不启动任何对话（guest 程序仍会创建）。
 
 启动模式决定第 6 步与日志怎么处理：`resume` 跳过 init/guest 创建，由快照恢复对话、内存、调度、事件配置与设备表，再重放快照之后的日志尾部；`reboot` 只从快照恢复世界段（内存/安全配置/para/设备来源表）并重放日志尾部的世界类效果，然后重跑 init 与 guest 创建；`reset` 用原始镜像重跑 init，并把当前日志/快照归档后开新代际。`resume`/`reboot` 没有可读快照时拒绝启动并提示 `reset`；`auto`（默认）在快照可读时等价 `resume`，否则等价 `reset`，没有"镜像 + 日志重放"的冷启动路径。语义见 [runtime.md 的「启动模式与 guest 程序」](runtime.md#启动模式与-guest-程序)。
 

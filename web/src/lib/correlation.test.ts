@@ -14,33 +14,31 @@ function entries(...frames: SseFrame[]): LogEntry[] {
 }
 
 describe('extractLink', () => {
-  it('before 事件：cid 在 source.initiator_cid', () => {
+  it('事件来源是空间路径', () => {
     const link = extractLink('event', {
       event_type: 'memory_write',
-      phase: 'before',
-      source: { kind: 'conversation', initiator_cid: 3 },
-      target: '$MEM.note',
-      payload: {},
+      phase: 'request',
+      source: { kind: 'conversation', path: '~member', mode: 'kernel' },
+      target: { kind: 'memory', ref: '$MEM.note' },
     })
-    expect(link).toEqual({ callId: null, cid: 3, ref: '$MEM.note', tool: 'memory_write' })
+    expect(link).toEqual({ callId: null, path: '~member', ref: '$MEM.note', tool: 'memory_write' })
   })
 
-  it('after 事件：source 没有 cid 时回退到 payload.actor_cid', () => {
+  it('没有来源路径时回退到目标对话路径', () => {
     const link = extractLink('event', {
-      event_type: 'memory_write',
-      phase: 'after',
+      event_type: 'send_instruction',
+      phase: 'request',
       source: { kind: 'memory' },
-      target: '$MEM.note',
-      payload: { actor_cid: 7 },
+      target: { kind: 'conversation', path: 'worker' },
     })
-    expect(link.cid).toBe(7)
-    expect(link.ref).toBe('$MEM.note')
+    expect(link.path).toBe('worker')
+    expect(link.ref).toBeNull()
   })
 
   it('tool_call / tool_result 只以 call_id 为键，event_id 不混进来', () => {
     expect(extractLink('tool_call', { call_id: 'op-1', tool: 'memory_read', event_id: 9 })).toEqual({
       callId: 'op-1',
-      cid: null,
+      path: null,
       ref: null,
       tool: 'memory_read',
     })
@@ -54,7 +52,7 @@ describe('extractLink', () => {
   })
 
   it('字段缺失、形状不对、其它帧类型都回落成空键，不抛错', () => {
-    const empty = { callId: null, cid: null, ref: null, tool: null }
+    const empty = { callId: null, path: null, ref: null, tool: null }
     expect(extractLink('event', null)).toEqual(empty)
     expect(extractLink('event', { source: null, payload: [], target: 12 })).toEqual(empty)
     expect(extractLink('tool_call', {})).toEqual(empty)
@@ -73,7 +71,7 @@ describe('reduceFrame 带出 link', () => {
 })
 
 describe('copyTargets', () => {
-  it('tool_call 同时给参数 JSON 与地址出口，event 给地址与 cid', () => {
+  it('tool_call 同时给参数 JSON 与地址出口，event 给地址与路径', () => {
     const [call] = entries(
       frame('tool_call', 1, { call_id: 'op-1', tool: 'memory_write', arguments: { ref: '$MEM.note' } }),
     )
@@ -83,12 +81,12 @@ describe('copyTargets', () => {
     const [event] = entries(
       frame('event', 2, {
         event_type: 'memory_write',
-        source: { initiator_cid: 4 },
-        target: '$MEM.note',
+        source: { path: '~member' },
+        target: { kind: 'memory', ref: '$MEM.note' },
       }),
     )
-    expect(copyTargets(event).map((t) => t.testId)).toEqual(['copy-ref', 'copy-cid'])
-    expect(copyTargets(event)[1].value).toBe('4')
+    expect(copyTargets(event).map((t) => t.testId)).toEqual(['copy-ref', 'copy-path'])
+    expect(copyTargets(event)[1].value).toBe('~member')
   })
 })
 

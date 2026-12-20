@@ -1,17 +1,19 @@
-"""事件内核运行时：不可变分支传播、输入采用、评分与最终策略、结果观察和 listen_event 管理。"""
+"""事件内核运行时：不可变分支传播、唯一最终处理器、结果观察、行为日志和 listen_event 管理。"""
 
 import copy
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..exceptions import IllegalOperationError
-from . import handlers, schema
-from .relations import PolicyTable, PortTable, valid_port
+from . import contracts, handlers, schema
+from .finalizers import FinalizerTable, slot_key
+from .logs import BehaviorLogs, MAX_QUERY
+from .runner import ProcessorRunner
 from .tree import TreeConfig, scope_matches
 
 
-DEFAULT_REJECT = "事件被最终策略拒绝"
+DEFAULT_REJECT = "最终处理器拒绝"
 
 
 @dataclass
@@ -25,11 +27,11 @@ class PreparedRequest:
     facts: dict
     values: dict
     flags: dict
-    adopted: dict
-    verdicts: dict
-    policy: str
+    final: dict
     branches: list
     result_tree: object
+    result_finalizers: object
+    finalizer_target_uid: object
     actor_uid: str
 
 
@@ -37,10 +39,10 @@ class EventSystem:
     def __init__(self, core):
         self._core = core
         self.tree = TreeConfig(core)
-        self.ports = PortTable()
-        self.policies = PolicyTable()
+        self.finalizers = FinalizerTable()
+        self.logs = BehaviorLogs()
+        self.runner = ProcessorRunner(self.logs)
         self._observers = []
-        self._next_event_id = 1
         self._next_occurrence = 1
 
     # ------------------------------------------------------------------
@@ -71,6 +73,7 @@ class EventSystem:
         return {
             "uid": getattr(conv, "uid", None),
             "name": getattr(conv, "name", None),
+            "path": getattr(conv, "path", ""),
             "mode": conv.caps.mode,
             "groups": list(conv.caps.groups),
         }
@@ -80,47 +83,46 @@ class EventSystem:
     # ------------------------------------------------------------------
     def serialize_config(self):
         return {
-            "version": 1,
+            "version": 2,
             "tree": self.tree.serialize(),
-            "ports": self.ports.serialize(),
-            "policies": self.policies.serialize(),
+            "finalizers": self.finalizers.serialize(),
         }
 
-    def _clone_tree(self):
-        data = self.tree.serialize()
+    def _clone_tree(self, source=None):
+        data = (source or self.tree).serialize()
         clone = TreeConfig(self._core)
         clone.load(data)
         return clone
 
+    def _clone_finalizers(self, source=None):
+        return (source or self.finalizers).clone()
+
     def load_config(self, data):
-        if not isinstance(data, dict) or data.get("version") != 1:
+        if not isinstance(data, dict) or data.get("version") != 2:
             raise ValueError("事件配置版本不受支持")
         tree = TreeConfig(self._core)
-        ports = PortTable()
-        policies = PolicyTable()
+        finalizers = FinalizerTable()
         try:
             tree.load(data.get("tree"))
-            ports.load(data.get("ports"))
-            policies.load(data.get("policies"))
+            finalizers.load(data.get("finalizers"))
         except Exception as e:
             raise ValueError(f"事件配置不合法：{e}") from e
-        ids = {n["listener_id"] for n in tree.nodes}
-        for key, entry in ports.bindings.items():
-            src = entry.get("source")
-            if isinstance(src, int) and src not in ids:
-                raise ValueError(f"采用位置 {key} 引用了不存在的节点 {src}")
-        self.tree, self.ports, self.policies = tree, ports, policies
+        self.tree, self.finalizers = tree, finalizers
+        self.logs.clear_many(self.logs.refs())
 
     def _config_before(self):
-        return (copy.deepcopy(self.tree.nodes), self.tree.next_listener_id,
-                copy.deepcopy(self.ports.bindings), copy.deepcopy(self.policies.configs))
+        return {
+            "nodes": copy.deepcopy(self.tree.nodes),
+            "next_listener_id": self.tree.next_listener_id,
+            "slots": copy.deepcopy(self.finalizers.slots),
+            "next_slot_id": self.finalizers.next_slot_id,
+        }
 
     def _restore_config(self, snap):
-        nodes, next_id, bindings, configs = copy.deepcopy(snap)
-        self.tree.nodes = nodes
-        self.tree.next_listener_id = next_id
-        self.ports.bindings = bindings
-        self.policies.configs = configs
+        self.tree.nodes = copy.deepcopy(snap["nodes"])
+        self.tree.next_listener_id = snap["next_listener_id"]
+        self.finalizers.slots = copy.deepcopy(snap["slots"])
+        self.finalizers.next_slot_id = snap["next_slot_id"]
 
     def _journal_if_changed(self, before_serialized):
         after = self.serialize_config()
@@ -132,8 +134,10 @@ class EventSystem:
             return
         before = self.serialize_config()
         removed = self.tree.remove_owner(uid)
-        if removed:
-            self.ports.reset_removed(removed)
+        self.logs.clear_many(f"listener:{n}" for n in removed)
+        old_slots = [entry for key, entry in self.finalizers.items() if key[2] == uid]
+        self.finalizers.remove_target(uid)
+        self.logs.clear_many(f"final:{entry['slot_id']}" for entry in old_slots)
         self._journal_if_changed(before)
 
     # ------------------------------------------------------------------
@@ -162,8 +166,10 @@ class EventSystem:
             return False
         return True
 
-    def _event_matches_node(self, parent, child, event):
+    def _event_matches_node(self, parent, child, event, tree):
         tree_owner = child.get("owner_uid")
+        if not tree._event_matches_default_scope(parent, child, event):
+            return False
         if not scope_matches(child.get("scope"), event, tree_owner):
             return False
         if isinstance(parent, dict):
@@ -172,24 +178,9 @@ class EventSystem:
                 return False
         return True
 
-    def _handler_view(self, role, event, node):
-        view = {
-            "role": role,
-            "op": event["op"],
-            "source": copy.deepcopy(event["source"]),
-            "target": copy.deepcopy(event["target"]),
-            "facts": copy.deepcopy(event["facts"]),
-            "flags": copy.deepcopy(event["flags"]),
-            "params": copy.deepcopy(node.get("params") or {}),
-        }
-        if role == "process":
-            view["values"] = copy.deepcopy(event["values"])
-        return view
-
-    def _walk(self, tree, root, event, trace):
-        """从根或节点向下遍历；返回 (按节点 id 的输出表, 结果通知列表)。"""
-        outputs = {}
-        notifications = []
+    def _walk(self, tree, root, event, trace, event_id):
+        """从根或节点向下遍历，返回 (输出表, 通知列表, 分支候选表)。"""
+        outputs, notifications, candidates, delivery_groups = {}, [], {}, {}
 
         def children_of(parent_key):
             if isinstance(parent_key, str) and parent_key in schema.root_names():
@@ -202,76 +193,90 @@ class EventSystem:
         def visit(parent_key, parent_event):
             for child in children_of(parent_key):
                 cid = child["listener_id"]
+                ref = f"listener:{cid}"
                 if not self._edge_ok(tree, parent_key, child):
                     outputs[cid] = None
-                    trace.append({"node": f"listener:{cid}", "role": child.get("role"),
-                                  "outcome": "skip_access"})
+                    trace.append({"node": ref, "role": child.get("role"), "outcome": "skip_access"})
                     continue
-                if not self._event_matches_node(parent_key, child, parent_event):
+                if not self._event_matches_node(parent_key, child, parent_event, tree):
                     outputs[cid] = None
-                    trace.append({"node": f"listener:{cid}", "role": child.get("role"),
-                                  "outcome": "skip_scope"})
+                    trace.append({"node": ref, "role": child.get("role"), "outcome": "skip_scope"})
                     continue
                 role = child.get("role")
                 out_event = copy.deepcopy(parent_event)
                 if role == "bus":
                     outputs[cid] = out_event
-                    trace.append({"node": f"listener:{cid}", "role": "bus", "outcome": "pass"})
+                    trace.append({"node": ref, "role": "bus", "outcome": "pass"})
                     visit(child, out_event)
                     continue
                 if role == "process":
-                    snap = {"handler_code": child.get("handler_code"),
+                    snap = {"handler_ref": child.get("handler_ref"),
+                            "handler_code": child.get("handler_code"),
                             "imports": child.get("imports") or []}
-                    try:
-                        raw = handlers.execute(snap, self._handler_view("process", parent_event, child))
-                        patch = handlers.validate_process_output(
-                            raw, event["op"], set(schema.mutable_fields(event["op"])))
-                    except handlers.HandlerError as e:
+                    run = self.runner.run_process(
+                        snap, parent_event, child.get("params"),
+                        processor_ref=ref, event_id=event_id,
+                        mutable=schema.mutable_fields(event["op"]),
+                    )
+                    patch = run.outcome
+                    if patch is None:
                         outputs[cid] = None
-                        trace.append({"node": f"listener:{cid}", "role": "process",
-                                      "outcome": "error", "reason": str(e)})
+                        trace.append({"node": ref, "role": "process",
+                                      "outcome": "error", "reason": run.error})
                         continue
-                    if patch.get("drop") is True:
+                    if patch.drop:
                         outputs[cid] = None
-                        trace.append({"node": f"listener:{cid}", "role": "process", "outcome": "drop"})
+                        trace.append({"node": ref, "role": "process", "outcome": "drop"})
                         continue
-                    out_event["values"].update(patch.get("values") or {})
-                    out_event["flags"].update(patch.get("flags") or {})
-                    trace.append({"node": f"listener:{cid}", "role": "process", "outcome": "pass"})
+                    out_event["values"].update(patch.values)
+                    out_event["flags"].update(patch.flags)
                     outputs[cid] = out_event
+                    candidates[ref] = {
+                        "values": copy.deepcopy(out_event["values"]),
+                        "flags": copy.deepcopy(out_event["flags"]),
+                    }
+                    trace.append({"node": ref, "role": "process", "outcome": "pass"})
                     visit(child, out_event)
                     continue
                 if role == "observe":
-                    snap = {"handler_code": child.get("handler_code"),
+                    snap = {"handler_ref": child.get("handler_ref"),
+                            "handler_code": child.get("handler_code"),
                             "imports": child.get("imports") or []}
-                    try:
-                        raw = handlers.execute(snap, self._handler_view("observe", parent_event, child))
-                        notes = handlers.validate_observe_output(raw)
-                    except handlers.HandlerError as e:
-                        trace.append({"node": f"listener:{cid}", "role": "observe",
-                                      "outcome": "error", "reason": str(e)})
+                    run = self.runner.run_observe(
+                        snap, parent_event, child.get("params"),
+                        processor_ref=ref, event_id=event_id,
+                    )
+                    if run.outcome is None:
                         notes = []
+                        trace.append({"node": ref, "role": "observe",
+                                      "outcome": "error", "reason": run.error})
                     else:
-                        trace.append({"node": f"listener:{cid}", "role": "observe",
+                        notes = list(run.outcome.notifications)
+                        trace.append({"node": ref, "role": "observe",
                                       "outcome": "pass", "notify": len(notes)})
                     notify_uid = child.get("notify_uid")
                     for note in notes:
                         notifications.append({"uid": notify_uid, "content": note})
+                    candidates[ref] = {"notifications": list(notes)}
+                    delivery_groups[ref] = [
+                        {"uid": notify_uid, "content": note} for note in notes
+                    ]
                     outputs[cid] = out_event
                     visit(child, out_event)
                     continue
                 outputs[cid] = None
-                trace.append({"node": f"listener:{cid}", "role": role, "outcome": "skip_role"})
+                trace.append({"node": ref, "role": role, "outcome": "skip_role"})
 
         visit(root, event)
-        return outputs, notifications
+        return outputs, notifications, candidates, delivery_groups
 
     # ------------------------------------------------------------------
     # 请求准备
     # ------------------------------------------------------------------
     def _make_target(self, target_kind, target, target_uid=None, target_name=None):
         if target_kind == "conversation":
-            return {"kind": "conversation", "uid": target_uid, "name": target_name}
+            return {"kind": "conversation", "uid": target_uid,
+                    "path": target_name, "name": target_name}
         if target_kind == "memory":
             return {"kind": "memory", "ref": target}
         if target_kind == "event_tree":
@@ -282,8 +287,48 @@ class EventSystem:
         if target.get("kind") == "memory":
             return target.get("ref") or ""
         if target.get("kind") == "conversation":
-            return f"uid:{target.get('uid')}" if target.get("name") is None else str(target.get("name"))
+            return target.get("name") or ""
         return str(target)
+
+    def _finalizer_target(self, op, target_uid):
+        return target_uid if op == "send_instruction" else None
+
+    def _finish_request(self, frozen_finalizers, event_id, event, original, branches, trace,
+                        initial_values, target_uid):
+        entry = frozen_finalizers.find("request", event["op"], target_uid)
+        final_info = {"decision": "allow", "source": "original", "fallback": False}
+        if entry is None:
+            return final_info, initial_values, {}, trace
+        snap = {"handler_ref": entry.get("handler_ref"),
+                "handler_code": entry.get("handler_code"),
+                "imports": entry.get("imports") or []}
+        run = self.runner.run_final(
+            snap, event, entry.get("params"), processor_ref=f"final:{entry['slot_id']}",
+            event_id=event_id, original={"values": copy.deepcopy(original),
+                                         "flags": {}},
+            branches=branches,
+        )
+        decision = run.outcome
+        final_info = {
+            "decision": decision.decision,
+            "source": decision.source,
+            "fallback": decision.fallback,
+        }
+        if decision.reason:
+            final_info["reason"] = decision.reason
+        if decision.fallback:
+            final_info["error"] = decision.error
+        if decision.decision == "reject":
+            return final_info, initial_values, {}, trace
+        if decision.source == "original":
+            return final_info, initial_values, {}, trace
+        cand = branches.get(decision.source)
+        if not isinstance(cand, dict) or not isinstance(cand.get("values"), dict):
+            final_info.update({"decision": "allow", "source": "original", "fallback": True,
+                               "error": "最终处理器的来源分支不可用"})
+            return final_info, initial_values, {}, trace
+        return (final_info, copy.deepcopy(cand["values"]),
+                copy.deepcopy(cand.get("flags") or {}), trace)
 
     def request(self, op, conv, *, target="", target_kind="memory", target_uid=None,
                 target_name=None, facts=None, values=None, space=None):
@@ -305,110 +350,34 @@ class EventSystem:
             "op": op, "stage": "request", "source": source, "target": target_desc,
             "facts": facts, "values": init_values, "flags": {},
         }
-        root = f"{op}.request"
-        # 本次请求求值用的是开始时的配置；结果观察也用这份树（见 complete）。
         frozen_tree = self._clone_tree()
+        frozen_finalizers = self._clone_finalizers()
         trace = []
-        outputs, _ = self._walk(frozen_tree, root, raw_event, trace)
-        # 输入采用位置：资料/标志最终取自哪条分支。
-        port_uid = target_uid if op == "send_instruction" else None
-        source_binding = self.ports.source_for(op, port_uid)
-        adopted = {"source": "original", "requested": "original", "fallback": False}
-        final_values = copy.deepcopy(init_values)
-        final_flags = {}
-        if isinstance(source_binding, int):
-            requested = f"listener:{source_binding}"
-            adopted["requested"] = requested
-            allowed_branch = True
-            if op == "send_instruction":
-                owner = self._core.get_conversation_by_uid(target_uid)
-                bound_node = frozen_tree._node(source_binding)
-                allowed_branch = (owner is not None and bound_node is not None
-                                  and frozen_tree.access_allows(bound_node, owner))
-            node_out = outputs.get(source_binding) if allowed_branch else None
-            if node_out is None:
-                adopted["fallback"] = True
-            else:
-                final_values = copy.deepcopy(node_out["values"])
-                final_flags = copy.deepcopy(node_out["flags"])
-                adopted["source"] = requested
-        else:
-            # 未绑定分支：采用原始事件；process 分支不影响原文/flags。
-            final_values = copy.deepcopy(init_values)
-            final_flags = {}
-        try:
-            schema.check_values(op, final_values)
-        except ValueError as e:
-            blocked = PreparedRequest(
-                False, f"Error: {e}", event_id, op, source, target_desc, facts,
-                final_values, final_flags, adopted, {}, "error", trace, frozen_tree,
-                conv.uid,
-            )
-            self._trace_request(blocked, "error", str(e))
-            return blocked
-        final_event = {
-            "op": op, "stage": "request", "source": source, "target": target_desc,
-            "facts": facts, "values": final_values, "flags": final_flags,
-        }
-        # 评分处理器：先收集所有配置项的独立裁决记录。
-        config = self.policies.config_for(op)
-        verdicts = {}
-        for assessor in config.get("assessors") or []:
-            name = assessor["name"]
-            if not scope_matches(assessor.get("scope"), final_event, conv.uid):
-                verdicts[name] = {"status": "skipped", "reason": ""}
-                continue
-            view = {
-                "role": "assessor", "op": op,
-                "source": copy.deepcopy(source), "target": copy.deepcopy(target_desc),
-                "facts": copy.deepcopy(facts), "values": copy.deepcopy(final_values),
-                "flags": copy.deepcopy(final_flags), "adopted": copy.deepcopy(adopted),
-                "params": copy.deepcopy(assessor.get("params") or {}),
-            }
-            try:
-                out = handlers.execute(assessor, view)
-                decision = handlers.validate_decision(out)
-                status = decision["decision"]
-                reason = decision["reason"]
-            except handlers.HandlerError as e:
-                status, reason = "error", str(e)
-            verdicts[name] = {"status": status, "reason": reason}
-        # 唯一最终策略：策略程序自己解释评分表。
-        policy = config.get("policy")
-        policy_status = "default_allow"
-        allowed = True
-        error = ""
-        if policy is None:
-            allowed = True
-        else:
-            view = {
-                "role": "policy", "op": op,
-                "source": copy.deepcopy(source), "target": copy.deepcopy(target_desc),
-                "facts": copy.deepcopy(facts), "values": copy.deepcopy(final_values),
-                "flags": copy.deepcopy(final_flags), "adopted": copy.deepcopy(adopted),
-                "params": copy.deepcopy(policy.get("params") or {}),
-                "verdicts": copy.deepcopy(verdicts),
-            }
-            try:
-                out = handlers.execute(policy, view)
-                decision = handlers.validate_decision(out)
-            except handlers.HandlerError as e:
-                allowed = False
-                policy_status = "error"
-                error = f"Error: 最终策略处理器失败：{e}"
-            else:
-                if decision["decision"] == "reject":
-                    allowed = False
-                    policy_status = "reject"
-                    reason = decision["reason"]
-                    error = f"Error: 最终策略拒绝：{reason}" if reason else f"Error: {DEFAULT_REJECT}"
-                else:
-                    policy_status = "allow"
-        prep = PreparedRequest(
-            allowed, error, event_id, op, source, target_desc, facts, final_values,
-            final_flags, adopted, verdicts, policy_status, trace, frozen_tree, conv.uid,
+        _, _, candidates, _ = self._walk(frozen_tree, f"{op}.request", raw_event, trace, event_id)
+        finalizer_target = self._finalizer_target(op, target_uid)
+        final_info, values_out, flags_out, _ = self._finish_request(
+            frozen_finalizers, event_id, raw_event, init_values, candidates, trace,
+            init_values, finalizer_target,
         )
-        self._trace_request(prep, "allow" if allowed else policy_status, error)
+        allowed = final_info["decision"] != "reject"
+        error = ""
+        try:
+            schema.check_values(op, values_out)
+        except ValueError as e:
+            allowed = False
+            error = f"Error: {e}"
+            final_info = dict(final_info, decision="error")
+        if not allowed and not error:
+            reason = final_info.get("reason", "")
+            error = f"Error: {DEFAULT_REJECT}：{reason}" if reason else f"Error: {DEFAULT_REJECT}"
+        prep = PreparedRequest(
+            allowed=allowed, error=error, event_id=event_id, op=op, source=source,
+            target=target_desc, facts=facts, values=values_out, flags=flags_out,
+            final=final_info, branches=trace, result_tree=frozen_tree,
+            result_finalizers=frozen_finalizers, finalizer_target_uid=finalizer_target,
+            actor_uid=conv.uid,
+        )
+        self._trace_request(prep, "allow" if allowed else ("reject" if final_info.get("decision") == "reject" else "error"), error)
         return prep
 
     def _trace_request(self, prep, action, error):
@@ -417,14 +386,12 @@ class EventSystem:
             "event_type": prep.op,
             "phase": "request",
             "action": action,
-            "source": copy.deepcopy(prep.source),
-            "target": copy.deepcopy(prep.target),
+            "source": contracts.public_source(prep.source),
+            "target": contracts.public_target(prep.target),
             "facts": copy.deepcopy(prep.facts),
             "values": copy.deepcopy(prep.values),
             "flags": copy.deepcopy(prep.flags),
-            "adopted": copy.deepcopy(prep.adopted),
-            "verdicts": copy.deepcopy(prep.verdicts),
-            "policy": prep.policy,
+            "final": copy.deepcopy(prep.final),
             "branches": copy.deepcopy(prep.branches),
         }
         if error:
@@ -435,7 +402,7 @@ class EventSystem:
     # 结果观察与通知
     # ------------------------------------------------------------------
     def complete(self, prep: PreparedRequest, facts=None, *, target=None):
-        """原操作提交后发送结果事件并观察；通知入队失败不回滚。"""
+        """原操作提交后发送结果事件并观察；处理器与通知失败不回滚。"""
         if prep is None:
             return None
         occurrence = prep.event_id.split("-")[1] if "-" in prep.event_id else "0"
@@ -447,8 +414,42 @@ class EventSystem:
             "values": {}, "flags": copy.deepcopy(prep.flags),
         }
         trace = []
+        notifications = []
+        final_info = {"decision": "allow", "source": "original", "fallback": False}
         try:
-            _, notifications = self._walk(prep.result_tree, f"{prep.op}.result", result_event, trace)
+            _, notifications, candidates, delivery_groups = self._walk(
+                prep.result_tree, f"{prep.op}.result", result_event, trace, result_event_id)
+            entry = prep.result_finalizers.find(
+                "result", prep.op, prep.finalizer_target_uid)
+            if entry is not None:
+                snap = {"handler_ref": entry.get("handler_ref"),
+                        "handler_code": entry.get("handler_code"),
+                        "imports": entry.get("imports") or []}
+                run = self.runner.run_final(
+                    snap, result_event, entry.get("params"),
+                    processor_ref=f"final:{entry['slot_id']}",
+                    event_id=result_event_id,
+                    original={"notifications": [item["content"] for item in notifications]},
+                    branches=candidates,
+                )
+                decision = run.outcome
+                final_info = {
+                    "decision": decision.decision,
+                    "source": decision.source,
+                    "fallback": decision.fallback,
+                }
+                if decision.reason:
+                    final_info["reason"] = decision.reason
+                if decision.fallback:
+                    final_info["error"] = decision.error
+                if decision.decision == "reject":
+                    notifications = []
+                elif decision.source != "original":
+                    if decision.source in delivery_groups:
+                        notifications = list(delivery_groups[decision.source])
+                    else:
+                        final_info.update({"decision": "allow", "source": "original",
+                                           "fallback": True, "error": "结果最终处理器的来源分支不可用"})
         except Exception as e:
             notifications = []
             trace.append({"outcome": "result_walk_error", "reason": f"{type(e).__name__}: {e}"})
@@ -458,12 +459,13 @@ class EventSystem:
             "event_type": prep.op,
             "phase": "result",
             "action": "result",
-            "source": copy.deepcopy(prep.source),
-            "target": copy.deepcopy(result_target),
+            "source": contracts.public_source(prep.source),
+            "target": contracts.public_target(result_target),
             "facts": copy.deepcopy(facts or {}),
             "flags": copy.deepcopy(prep.flags),
-            "branches": trace,
-            "notifications": copy.deepcopy(notifications),
+            "final": copy.deepcopy(final_info),
+            "branches": copy.deepcopy(trace),
+            "notifications": [copy.deepcopy(item["content"]) for item in notifications],
         }
         self._note(summary)
         return summary
@@ -473,49 +475,103 @@ class EventSystem:
         for item in notifications:
             uid = item.get("uid")
             conv = core.get_conversation_by_uid(uid) if isinstance(uid, str) else None
-            if conv is None or core.is_finished(conv.cid):
-                print(f"[AVM] 事件通知投递失败：对话 uid={uid!r} 不存在或已关闭", file=sys.stderr)
+            if conv is None or core.is_finished(conv.uid):
+                print(f"[AVM] 事件通知投递失败：对话不存在或已关闭", file=sys.stderr)
                 continue
             conv.user_batch.add_user_content(item["content"])
             if core.is_waiting_for_return(conv):
                 continue
-            core.wake(conv.cid)
+            core.wake(conv.uid)
 
     # ------------------------------------------------------------------
-    # listen_event 管理动作
+    # listen_event 管理动作与查询
     # ------------------------------------------------------------------
-    def _validate_query_port(self, conv, port):
-        if port is None:
-            return port
-        if port == "inbox":
-            if not isinstance(conv.uid, str) or not conv.uid:
-                raise IllegalOperationError("当前对话没有可查询的收件位置")
-            return f"send_instruction.content@{conv.uid}"
-        if not isinstance(port, str) or not valid_port(port):
-            raise IllegalOperationError(f"未知输入采用位置：{port!r}")
-        return port
+    def _permitted_finalizer(self, conv, key):
+        if conv.caps.mode == "kernel":
+            return True
+        stage, op, target_uid = key
+        allowed_scopes = getattr(conv.caps, "event_scopes", ()) or ()
+        return (stage == "request" and op == "send_instruction"
+                and target_uid == conv.uid and "inbound_send" in allowed_scopes)
 
-    def query(self, conv, ref=None):
-        kernel = conv.caps.mode == "kernel"
+    def _finalizer_summary(self, conv, key, entry):
+        stage, op, target_uid = key
+        out = {
+            "ref": f"final:{entry['slot_id']}",
+            "phase": stage,
+            "op": op,
+            "handler_ref": entry.get("handler_ref"),
+            "params": copy.deepcopy(entry.get("params") or {}),
+            "imports": list(entry.get("imports") or []),
+        }
+        if op == "send_instruction":
+            target = self._core.get_conversation_by_uid(target_uid)
+            out["target"] = None if target is None else self._conversation_path(target)
+        return out
+
+    def _conversation_path(self, conv):
+        home = tuple(conv.home_space or ())
+        return ".".join(home + (conv.member_name,)) if getattr(conv, "member_name", None) else ""
+
+    def _check_log_count(self, log):
+        if log is None:
+            return 0
+        if isinstance(log, bool) or not isinstance(log, int) or log < 0 or log > MAX_QUERY:
+            raise IllegalOperationError(f"log 必须是 0..{MAX_QUERY} 的整数")
+        return log
+
+    def _log_permitted_node(self, conv, node):
+        return conv.caps.mode == "kernel" or node.get("owner_uid") == conv.uid
+
+    def query(self, conv, ref=None, log=0):
+        log = self._check_log_count(log)
+        if ref is None:
+            return {
+                "roots": self.tree.visible_roots(conv),
+                "finalizers": [
+                    self._finalizer_summary(conv, key, entry)
+                    for key, entry in self.finalizers.items()
+                    if self._permitted_finalizer(conv, key)
+                ],
+            }
+        if isinstance(ref, str) and ref.startswith("final:"):
+            key, entry = self.finalizers.by_ref(ref)
+            if entry is None:
+                raise IllegalOperationError(f"未知最终处理器引用：{ref!r}")
+            if not self._permitted_finalizer(conv, key):
+                raise IllegalOperationError("不能查询该最终处理器")
+            data = {"finalizer": self._finalizer_summary(conv, key, entry)}
+            if log:
+                data["log"] = self.logs.query(ref, log)
+            return data
         data = self.tree.query(conv, ref)
-        bindings = copy.deepcopy(self.ports.bindings)
-        ports = {}
-        if kernel:
-            for op in schema.OPERATIONS:
-                if op == "send_instruction":
-                    keys = [k for k in bindings if k.startswith("send_instruction.content@")]
-                elif schema.mutable_fields(op):
-                    keys = [f"{op}.{schema.mutable_fields(op)[0]}"]
-                else:
-                    keys = [f"{op}.request"]
-                for k in keys:
-                    ports[k] = bindings.get(k, {"source": "original"})
-            data["ports"] = ports
-            data["policies"] = self.policies.summary()
-        else:
-            key = f"send_instruction.content@{conv.uid}"
-            data["ports"] = {key: bindings.get(key, {"source": "original"})}
+        if log:
+            node = data.get("node") or (data if "ref" in data else None)
+            if node is None:
+                raise IllegalOperationError("日志查询需要一个处理器节点引用")
+            kind, obj = self.tree.resolve(ref, conv)
+            if kind != "node":
+                raise IllegalOperationError("日志查询需要一个处理器节点引用")
+            if not self._log_permitted_node(conv, obj):
+                raise IllegalOperationError("无权读取该处理器日志")
+            if obj.get("role") not in ("process", "observe"):
+                raise IllegalOperationError("该节点没有可查询日志的处理器")
+            data["log"] = self.logs.query(node.get("ref"), log)
         return data
+
+    def _snapshot_handler(self, conv, handler_ref):
+        return handlers.snapshot(self._core, handler_ref, space=conv.space(), conv=conv)
+
+    def _resolve_final_target(self, conv, target):
+        """把最终处理器目标解析成对话。target 为空表示调用者自己的收件槽位。"""
+        if target is None or target == "":
+            return conv
+        if not isinstance(target, str):
+            raise IllegalOperationError("target 必须是空间路径字符串")
+        target_conv = self._core.get_conversation_by_path(target)
+        if target_conv is None:
+            raise IllegalOperationError(f"目标对话不存在：{target}")
+        return target_conv
 
     def listen_event(self, conv, args):
         if not isinstance(args, dict):
@@ -523,24 +579,21 @@ class EventSystem:
         action = args.get("action")
         if action == "query":
             try:
-                return json.dumps(self.query(conv, args.get("ref")), ensure_ascii=False)
+                return json.dumps(self.query(conv, args.get("ref"), args.get("log", 0)),
+                                  ensure_ascii=False)
             except IllegalOperationError as e:
                 return f"Error: {e}"
-        if action not in ("apply", "bind", "policy"):
-            raise IllegalOperationError("listen_event action 必须是 query/apply/bind/policy")
+        if action not in ("apply", "final"):
+            raise IllegalOperationError("listen_event action 必须是 query/apply/final")
         kernel = conv.caps.mode == "kernel"
         facts = {"action": action}
         if action == "apply":
             facts["changes"] = copy.deepcopy(args.get("changes"))
-        elif action == "bind":
-            facts["port"] = args.get("port")
-            facts["source"] = args.get("source")
         else:
-            if not kernel:
-                raise IllegalOperationError("只有内核态 OS 可以设置事件策略")
             facts["op"] = args.get("op")
-            facts["policy"] = copy.deepcopy(args.get("policy"))
-            facts["assessors"] = copy.deepcopy(args.get("assessors"))
+            facts["phase"] = args.get("phase", "request")
+            facts["target"] = args.get("target")
+            facts["handler_ref"] = args.get("handler_ref")
         prep = self.request(
             "listen_event", conv, target_kind="event_tree",
             facts=facts, values={}, space=conv.space(),
@@ -552,37 +605,67 @@ class EventSystem:
         try:
             if action == "apply":
                 response, changed = self._apply_changes(conv, args.get("changes"), prep.result_tree)
-            elif action == "bind":
-                source = args.get("source")
-                if source is None:
-                    raise IllegalOperationError("bind 需要 source（original 或节点引用）")
-                key = self.ports.bind(conv, args.get("port"), source, self.tree,
-                                      space=conv.space(), kernel=kernel)
-                changed = True
-                response = f"采用位置 {key} 已绑定到 {source}"
             else:
-                target_op = args.get("op")
-                data = self.policies.replace(
-                    self._core, target_op, args.get("policy"), args.get("assessors", []),
-                    conv, space=conv.space(),
-                )
-                changed = True
-                response = f"操作 {target_op} 的评分与最终策略已更新"
+                response, changed = self._apply_final(conv, args, kernel)
         except IllegalOperationError as e:
             self._restore_config(before_snapshot)
             return f"Error: {e}"
-        except Exception as e:
+        except Exception:
             self._restore_config(before_snapshot)
             raise
         self._journal_if_changed(before_serialized)
         self.complete(prep, facts={"action": action, "changed": changed})
         return response
 
+    def _apply_final(self, conv, args, kernel):
+        op = args.get("op")
+        if op not in schema.OPERATIONS:
+            raise IllegalOperationError(f"未知操作：{op!r}")
+        phase = args.get("phase", "request")
+        if phase not in schema.STAGES:
+            raise IllegalOperationError(f"phase 必须是 request/result，得到 {phase!r}")
+        target_arg = args.get("target")
+        target_uid = None
+        target_conv = None
+        if op == "send_instruction":
+            target_conv = self._resolve_final_target(conv, target_arg)
+            target_uid = target_conv.uid
+            if not kernel and (phase != "request" or target_conv.uid != conv.uid):
+                raise IllegalOperationError("普通对话只能修改自己的 send_instruction.request 最终处理器")
+            if (not kernel and "inbound_send" not in getattr(conv.caps, "event_scopes", ())):
+                raise IllegalOperationError("当前 caps 不允许管理这个事件入口")
+        else:
+            if target_arg not in (None, ""):
+                raise IllegalOperationError("只有 send_instruction 的最终处理器按收件人配置")
+            if not kernel:
+                raise IllegalOperationError("只有内核态 OS 可以配置该事件的最终处理器")
+        key = slot_key(phase, op, target_uid)
+        handler_ref = args.get("handler_ref")
+        old = self.finalizers.slots.get(key)
+        if handler_ref is None:
+            if old is not None:
+                self.finalizers.clear_slot(key)
+                self.logs.clear(f"final:{old['slot_id']}")
+                return "最终处理器已清除", True
+            return "最终处理器原本为 original", False
+        if not isinstance(handler_ref, str) or not handler_ref:
+            raise IllegalOperationError("handler_ref 必须是非空字符串或 null")
+        params = args.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise IllegalOperationError("params 必须是对象")
+        snap = self._snapshot_handler(conv, handler_ref)
+        snap["params"] = copy.deepcopy(params)
+        if old is not None:
+            self.logs.clear(f"final:{old['slot_id']}")
+        self.finalizers.set_slot(key, snap, params)
+        return "最终处理器已更新", True
+
     def _apply_changes(self, conv, changes, current_tree):
         if not isinstance(changes, list):
             raise IllegalOperationError("apply 需要 changes 数组")
         before = self.serialize_config()
-        # 在当前树上逐项修改；调用方在异常时恢复整份配置。
         for change in changes:
             if not isinstance(change, dict):
                 raise IllegalOperationError("change 必须是对象")
@@ -600,7 +683,7 @@ class EventSystem:
                 self.tree.update(conv, ref, fields)
             elif kind == "remove":
                 removed = self.tree.remove(conv, change.get("ref"))
-                self.ports.reset_removed(removed)
+                self.logs.clear_many(f"listener:{n}" for n in removed)
             else:
                 raise IllegalOperationError(f"未知 apply 操作：{kind!r}")
         after = self.serialize_config()

@@ -335,7 +335,7 @@ def _parse_security(core: Core, image: dict) -> None:
     """解析并安装镜像顶层 security 段；缺省时保持空注册表。
 
     工作目录不再由内核分配：security.workspace_region 已移除，目录由软件用
-    memory_make 建，根由 `$MEM.conversations.<cid>.roots` 动态授予。
+    memory_make 建，根由 `$MEM.conversations.<路径>.roots` 动态授予。
     """
     security = image.get("security")
     if security is None:
@@ -345,7 +345,7 @@ def _parse_security(core: Core, image: dict) -> None:
     if "workspace_region" in security:
         raise ImageError(
             "security.workspace_region 已移除：内核不再分配工作空间。"
-            "改用软件建目录（memory_make）后写 $MEM.conversations.<cid>.roots 动态加根"
+            "改用软件建目录（memory_make）后写 $MEM.conversations.<路径>.roots 动态加根"
         )
     unknown = sorted(set(security) - _SECURITY_KEYS)
     if unknown:
@@ -468,7 +468,7 @@ def _start_python_init(core: Core, system_ref, para_ref, user: str, name: str, n
     conv.append_user_message(user)
     conv.is_root = True
     conv.name = name
-    core.wake(conv.cid)  # 首次入队（摘掉残留 + 排到就绪末尾）
+    core.wake(conv.uid)  # 首次入队（摘掉残留 + 排到就绪末尾）
 
 
 def _start_llm_init(core: Core, system: str, user: str, para_ref, name: str, node) -> None:
@@ -575,7 +575,7 @@ def start_guest_programs(core: Core, decl: Optional[dict] = None) -> dict:
     - `resume` 立刻进就绪队列并预置入口正文（resume 后运行一次）；
       `idle`/`shutdown` 进休眠队列，只由宿主中断唤醒；
     - 对话 attrs["guest_role"] 记录角色，resume 靠它找回（镜像层权限策略不写内存树）。
-    返回角色 → {"cid", "entry", "kind"}，同时写入 `core.guest_roles`。
+    返回角色 → {"uid", "entry", "kind"}，同时写入 `core.guest_roles`。
     """
     roles = dict(decl if decl is not None else getattr(core, "guest_programs_decl", {}) or {})
     created = {}
@@ -597,11 +597,11 @@ def start_guest_programs(core: Core, decl: Optional[dict] = None) -> dict:
         entry = _guest_entry(role, node_type)
         if role == "resume":
             # resume 只在 resume 模式下由宿主中断唤醒；冷启动/reboot 不主动运行。
-            core.sleep(conv.cid)
+            core.sleep(conv.uid)
         else:
-            core.sleep(conv.cid)
-        core.interrupts.register(role, conv.cid)
-        created[role] = {"cid": conv.cid, "entry": entry, "kind": node_type}
+            core.sleep(conv.uid)
+        core.interrupts.register(role, conv.uid)
+        created[role] = {"uid": conv.uid, "entry": entry, "kind": node_type}
     core.guest_roles = created
     return created
 
@@ -609,8 +609,8 @@ def start_guest_programs(core: Core, decl: Optional[dict] = None) -> dict:
 def restore_guest_roles(core: Core, decl: Optional[dict] = None) -> dict:
     """resume：按 attrs["guest_role"] 找回快照里的 guest 对话并注册中断向量。
 
-    缺失声明过的角色时拒绝启动（不做补建）：补建会分配新 cid，与已提交日志里的
-    旧 cid 错位，后续重放必然对不上。快照里有、但镜像已不再声明的角色只告警，
+    缺失声明过的角色时拒绝启动（不做补建）：补建会分配新 uid，与已提交日志里的
+    旧 uid 错位，后续重放必然对不上。快照里有、但镜像已不再声明的角色只告警，
     对话按普通对话保留（不再注册向量）。
     """
     roles = dict(decl if decl is not None else getattr(core, "guest_programs_decl", {}) or {})
@@ -621,13 +621,13 @@ def restore_guest_roles(core: Core, decl: Optional[dict] = None) -> dict:
             continue
         if role not in GUEST_ROLES:
             raise ImageError(
-                f"快照里对话 cid={conv.cid} 的 attrs['guest_role']={role!r} "
+                f"快照里对话 {conv.uid} 的 attrs['guest_role']={role!r} "
                 f"不是已声明的角色（允许：{list(GUEST_ROLES)}）"
             )
         if role in found:
             raise ImageError(
                 f"快照里 guest 角色 {role!r} 对应多个对话"
-                f"（cid={found[role].cid} 与 cid={conv.cid}），拒绝启动"
+                f"（{found[role].uid} 与 {conv.uid}），拒绝启动"
             )
         found[role] = conv
     created = {}
@@ -637,7 +637,7 @@ def restore_guest_roles(core: Core, decl: Optional[dict] = None) -> dict:
         if ref is None:
             if conv is not None:
                 print(
-                    f"[AVM] 镜像不再声明 guest 角色 {role!r}：快照里的对话 cid={conv.cid} "
+                    f"[AVM] 镜像不再声明 guest 角色 {role!r}：快照里的对话 uid={conv.uid} "
                     "按普通对话保留，不注册中断向量",
                     file=sys.stderr,
                 )
@@ -651,12 +651,12 @@ def restore_guest_roles(core: Core, decl: Optional[dict] = None) -> dict:
         _node, node_type = _guest_node(core, ref, role)
         if conv.is_python != (node_type == "python"):
             raise ImageError(
-                f"guest 角色 {role!r} 的快照对话 cid={conv.cid} 程序类型与镜像声明不一致："
+                f"guest 角色 {role!r} 的快照对话 uid={conv.uid} 程序类型与镜像声明不一致："
                 f"对话 is_python={conv.is_python}，声明节点是 {node_type}"
             )
         entry = _guest_entry(role, node_type)
-        core.interrupts.register(role, conv.cid)
-        created[role] = {"cid": conv.cid, "entry": entry, "kind": node_type}
+        core.interrupts.register(role, conv.uid)
+        created[role] = {"uid": conv.uid, "entry": entry, "kind": node_type}
     core.guest_roles = created
     return created
 
@@ -665,7 +665,7 @@ def start_cold(core: Core) -> dict:
     """冷启动（load_image(restore=True) 之后）：补跑 init，再按声明创建 guest 程序。
 
     reboot/reset 用：世界先由快照/原始镜像就位，再让 init 对话与 guest 程序对话
-    出现在新世界里（cid 从 Core._next_cid 起按创建顺序分配）。
+    出现在新世界里（uid 从 Core.next_uid 起按创建顺序分配）。
     """
     init = core.stashed_image_init()
     if init is not None:

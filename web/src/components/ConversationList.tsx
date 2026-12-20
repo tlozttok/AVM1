@@ -11,17 +11,17 @@ const STATUS_LABEL: Record<string, string> = {
 interface Props {
   /** 已排除面板对话（操作员通道，不属于 guest 世界）。 */
   conversations: ConversationBrief[]
-  selectedCid: number | null
-  activeCid: number | null
-  onSelect: (cid: number) => void
-  onCopyCid: (cid: number) => void
+  selectedCid: string | null
+  activeCid: string | null
+  onSelect: (uid: string) => void
+  onCopyCid: (value: string) => void
 }
 
 /**
- * 资源栏对话列表：程序对话 / LLM 对话分组，平铺按 cid 排序。
+ * 资源栏对话列表：程序对话 / LLM 对话分组，平铺按空间路径排序。
  *
  * 创建关系（`create_cmd` 的 parent）不画成树——和进程列表一样，父子关系是信息（小字
- * 标出父 cid），不是层级。一条新对话就是一个新行，不缩进、不折叠。
+ * 标出父路径），不是层级。一条新对话就是一个新行，不缩进、不折叠。
  */
 export default function ConversationList({
   conversations,
@@ -30,10 +30,10 @@ export default function ConversationList({
   onSelect,
   onCopyCid,
 }: Props) {
-  const byCid = (a: ConversationBrief, b: ConversationBrief): number => a.cid - b.cid
+  const byPath = (a: ConversationBrief, b: ConversationBrief): number => a.path.localeCompare(b.path)
   const groups: [string, ConversationBrief[]][] = [
-    ['程序对话', [...conversations.filter((conv) => conv.is_python)].sort(byCid)],
-    ['LLM 对话', [...conversations.filter((conv) => !conv.is_python)].sort(byCid)],
+    ['程序对话', [...conversations.filter((conv) => conv.is_python)].sort(byPath)],
+    ['LLM 对话', [...conversations.filter((conv) => !conv.is_python)].sort(byPath)],
   ]
 
   return (
@@ -48,32 +48,32 @@ export default function ConversationList({
             <div key={label}>
               <div className="rail-group">{label}</div>
               {rows.map((conv) => {
-                const status = conv.cid === activeCid ? 'active' : conv.status
-                const parentCid = conv.parent !== null && conv.parent >= 0 ? conv.parent : null
+                const status = conv.uid === activeCid ? 'active' : conv.status
+                const parent = conv.parent === null ? null : conversations.find((item) => item.uid === conv.parent) ?? null
                 return (
                   <div
-                    key={conv.cid}
-                    className={`rail-row${conv.cid === selectedCid ? ' selected' : ''}`}
-                    data-testid={`conversation-item-${conv.cid}`}
-                    onClick={() => onSelect(conv.cid)}
-                    title={`cid ${conv.cid}${conv.identity ? ` · ${conv.identity}` : ''}${parentCid !== null ? ` · 由 cid ${parentCid} 创建` : ''}`}
+                    key={conv.uid}
+                    className={`rail-row${conv.uid === selectedCid ? ' selected' : ''}`}
+                    data-testid={`conversation-item-${conv.uid}`}
+                    onClick={() => onSelect(conv.uid)}
+                    title={`${conv.path}${conv.identity ? ` · ${conv.identity}` : ''}${parent ? ` · 由 ${parent.path} 创建` : ''}`}
                   >
                     <span className={`conv-dot is-${status}`} />
                     <span className="rail-name">{conv.name ?? conv.identity}</span>
-                    <span className="rail-cid mono">{conv.cid}</span>
-                    {parentCid !== null ? (
-                      <span className="rail-parent mono" data-testid="conversation-parent" title={`父对话 cid（创建者）：${parentCid}`}>
-                        ←{parentCid}
+                    <span className="rail-path mono">{conv.path}</span>
+                    {parent !== null ? (
+                      <span className="rail-parent mono" data-testid="conversation-parent" title={`父对话路径（创建者）：${parent.path}`}>
+                        ←{parent.path}
                       </span>
                     ) : null}
                     <span className="rail-meta">{STATUS_LABEL[status] ?? status}</span>
                     <button
                       type="button"
                       className="rail-copy"
-                      title={`复制 cid ${conv.cid}`}
+                      title={`复制路径 ${conv.path}`}
                       onClick={(event) => {
                         event.stopPropagation()
-                        onCopyCid(conv.cid)
+                        onCopyCid(conv.path)
                       }}
                     >
                       ⧉

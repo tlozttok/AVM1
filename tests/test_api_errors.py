@@ -171,8 +171,8 @@ class TestLMUClassification:
 class TestConversationsContextField:
     def test_normal_conversation_has_empty_context_error(self):
         core = Core()
-        core.start("system", "hello")
-        data = json.loads(core.unwrap("$MEM.conversations.0.context", for_llm=False))
+        conv = core.start("system", "hello")
+        data = json.loads(core.unwrap(f"$MEM.conversations.{conv.path}.context", for_llm=False))
         assert data == {
             "messages": 2,
             "chars": 11,
@@ -192,7 +192,7 @@ class TestConversationsContextField:
             "context_limit": 8192,
             "at": "2026-11-12T12:00:00+0800",
         }
-        data = json.loads(core.unwrap("$MEM.conversations.0.context", for_llm=False))
+        data = json.loads(core.unwrap(f"$MEM.conversations.{conv.path}.context", for_llm=False))
         assert data["messages"] == 3
         assert data["chars"] == 13
         assert data["tool_messages"] == 1
@@ -201,9 +201,9 @@ class TestConversationsContextField:
 
     def test_context_is_read_only(self):
         core = Core()
-        core.start("system", "hello")
+        conv = core.start("system", "hello")
         with pytest.raises(VMMemoryError):
-            core.mem.set("$MEM.conversations.0.context", "{}")
+            core.mem.set(f"$MEM.conversations.{conv.path}.context", "{}")
 
 
 class TestConversationsMessagesField:
@@ -212,7 +212,7 @@ class TestConversationsMessagesField:
         conv = core.start("system", "hello")
         conv.append_assistant_message("answer")
         data = json.loads(
-            core.unwrap("$MEM.conversations.0.messages", for_llm=False)
+            core.unwrap(f"$MEM.conversations.{conv.path}.messages", for_llm=False)
         )
         assert data == [
             {"role": "system", "content": "system"},
@@ -229,13 +229,13 @@ class TestConversationsMessagesField:
         }])
         conv.append_tool_message("ok", "c1")
         data = json.loads(
-            core.unwrap("$MEM.conversations.0.messages", for_llm=False)
+            core.unwrap(f"$MEM.conversations.{conv.path}.messages", for_llm=False)
         )
         assert data[-2]["tool_calls"][0]["id"] == "c1"
         assert data[-1] == {"role": "tool", "content": "ok", "tool_call_id": "c1"}
 
     def test_transcript_is_read_only(self):
         core = Core()
-        core.start("system", "hello")
+        conv = core.start("system", "hello")
         with pytest.raises(VMMemoryError):
-            core.mem.set("$MEM.conversations.0.messages", "[]")
+            core.mem.set(f"$MEM.conversations.{conv.path}.messages", "[]")

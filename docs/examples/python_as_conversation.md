@@ -91,24 +91,24 @@ user:     处理这 3 个 URL：url_a, url_b, url_c
           每个 URL 启动一个子对话，等全部完成后返回结果列表。
 
 assistant: (tool_calls:
-            create_cmd(system_ref="$MEM.agent.fetch") -> cid 1
-            send_instruction(cid=1, content="抓取 url_a；完成后 send_instruction(cid=0,
+            create_cmd(system_ref="$MEM.agent.fetch", space_path="jobs", member_name="a") -> jobs.a
+            send_instruction(target="jobs.a", content="抓取 url_a；完成后 send_instruction(target=\"coordinator\",
                 content='RESULT 1 <内容>')")
-            create_cmd(system_ref="$MEM.agent.fetch") -> cid 2
-            send_instruction(cid=2, content="抓取 url_b；完成后 send_instruction(cid=0,
+            create_cmd(system_ref="$MEM.agent.fetch", space_path="jobs", member_name="b") -> jobs.b
+            send_instruction(target="jobs.b", content="抓取 url_b；完成后 send_instruction(target=\"coordinator\",
                 content='RESULT 2 <内容>')")
-            create_cmd(system_ref="$MEM.agent.fetch") -> cid 3
-            send_instruction(cid=3, content="抓取 url_c；完成后 send_instruction(cid=0,
+            create_cmd(system_ref="$MEM.agent.fetch", space_path="jobs", member_name="c") -> jobs.c
+            send_instruction(target="jobs.c", content="抓取 url_c；完成后 send_instruction(target=\"coordinator\",
                 content='RESULT 3 <内容>')"))
 
 assistant: （本轮不再输出工具调用 → 协调器交互结束进入休眠，让出执行权）
 
---- 调度器依次运行 cid 1 / 2 / 3 ---
+--- 调度器依次运行 jobs.a / jobs.b / jobs.c ---
 
 # 子对话 1（$MEM.agent.fetch + 收到的指令）
 assistant: (tool_calls: memory_read("$MEM.network"))   → 触发网络设备
 assistant: <url_a 的内容>
-assistant: (tool_calls: send_instruction(cid=0, content="RESULT 1 <url_a 的内容>"))
+assistant: (tool_calls: send_instruction(target="coordinator", content="RESULT 1 <url_a 的内容>"))
 
 # 其余两个子对话同理；每次投递把协调器放进就绪队列末尾
 

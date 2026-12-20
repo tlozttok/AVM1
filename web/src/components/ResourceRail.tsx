@@ -4,10 +4,10 @@ import MemoryIndex from './MemoryIndex'
 
 interface Props {
   conversations: ConversationBrief[]
-  selectedCid: number | null
-  activeCid: number | null
-  onSelectConversation: (cid: number) => void
-  onCopyCid: (cid: number) => void
+  selectedCid: string | null
+  activeCid: string | null
+  onSelectConversation: (uid: string) => void
+  onCopyCid: (value: string) => void
   memoryRoot: MemoryNode | null
   devices: DeviceInfo[]
   memoryBusy: boolean

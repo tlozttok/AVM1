@@ -20,7 +20,7 @@ class MockLMU:
 
 
 def _batch(core, cid):
-    conv = core._conv_by_cid[cid]
+    conv = core._live_by_uid[cid]
     return [(r.content, r.tool_call_id) for r in conv.user_batch.tool_responses]
 
 
@@ -32,46 +32,46 @@ def _setup():
     root = core.start("sys", "hello", "$MEM.model_params")
     root.name = "init"
     core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
 def test_create_cmd_then_send_instruction_flow():
     core, root = _setup()
     core.lmu = MockLMU([
-        (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params"}}], None),
-        (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"cid": 1, "content": "2 + 3"}}], None),
+        (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params", "member_name": "calc"}}], None),
+        (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"target": "calc", "content": "2 + 3"}}], None),
         ("done", [], None),
     ])
 
     # root: create_cmd → 计算器对话休眠（Python 执行器已接入），root 保持活跃
     core.advance_conversation()
-    calc = core.get_conversation(1)
+    calc = core.get_conversation_by_path("calc")
     assert calc.para_ref == "$MEM.calc_params"
     assert calc.messages[0].content == ""  # calc_program 节点的 content 作为系统提示词
-    assert ("Success created: cid=1", "cc") in _batch(core, 0)
-    assert core.active_conversation_id() == 0
+    assert ("Success created: calc", "cc") in _batch(core, root.uid)
+    assert core.active_conversation_id() == root.uid
 
     # root: send_instruction（简单投递）→ 计算器唤醒进就绪，root 收到确认、继续执行
     core.advance_conversation()
-    assert core.active_conversation_id() == 0
-    assert root.cid not in core.dormant_ids()
-    assert ("已投递到 calc（cid=1）", "si") in _batch(core, 0)
-    assert calc.cid in core.ready_ids()
+    assert core.active_conversation_id() == root.uid
+    assert root.uid not in core.dormant_ids()
+    assert ("已投递到 calc", "si") in _batch(core, root.uid)
+    assert calc.uid in core.ready_ids()
 
     # root: 无工具收尾 → 休眠，计算器被调度
     core.advance_conversation()
-    assert core.active_conversation_id() == 1
-    assert root.cid in core.dormant_ids()
+    assert core.active_conversation_id() == calc.uid
+    assert root.uid in core.dormant_ids()
 
     # 计算器（SimplePLM）把收到的内容直接当表达式求值：输出 5，无工具调用 → 交互结束休眠
     core.advance_conversation()
-    assert 1 in core._executors  # PLM 执行器由 Core 按 cid 惰性创建并缓存
+    assert calc.uid in core._executors  # PLM 执行器由 Core 按 uid 惰性创建并缓存
     assert core.active_conversation_id() is None  # 计算器输出结果后休眠，无返回、无唤醒
-    assert 1 in core.dormant_ids()
+    assert calc.uid in core.dormant_ids()
 
     # 没有 return_result：结果不自动回传给 root（root 的 batch 已随其收尾轮清空，无"5"投递）
-    assert _batch(core, 0) == []
+    assert _batch(core, root.uid) == []
 
 
 def test_llm_conversation_uses_core_lmu():
@@ -81,12 +81,12 @@ def test_llm_conversation_uses_core_lmu():
 
     class RecordingLMU(MockLMU):
         def exec(self, conversation, para):
-            recorded.append((conversation.cid, para.get("model")))
+            recorded.append((conversation.uid, para.get("model")))
             return "ok", [], conversation
 
     core.lmu = RecordingLMU()
     core.advance_conversation()
-    assert recorded == [(0, "gpt-4o-mini")]  # root 用自己的 para_ref
+    assert recorded == [(root.uid, "gpt-4o-mini")]  # root 用自己的 para_ref
     assert core.active_conversation_id() is None
 
 
@@ -103,7 +103,7 @@ def test_python_conversation_wrong_model_rejected_at_creation():
 
     core.advance_conversation()  # root: create_cmd
     assert core.get_conversation(1) is None, "校验失败不得创建对话"
-    (content, call_id), = _batch(core, root.cid)
+    (content, call_id), = _batch(core, root.uid)
     assert content.startswith("Illegal:") and "不是 PLM 注册名" in content
     assert call_id == "cc"
 
@@ -115,17 +115,17 @@ def test_python_conversation_model_changed_after_creation_records_frame():
     """
     core, root = _setup()
     core.lmu = MockLMU([
-        (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params"}}], None),
+        (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params", "member_name": "calc"}}], None),
     ])
     core.advance_conversation()  # root: create_cmd → 计算器就绪
-    calc = core.get_conversation(1)
+    calc = core.get_conversation_by_path("calc")
     assert calc.is_python is True
     # 创建时 para 是合法的 plm.simple；创建后把 model 改坏，执行器缓存还没建立
     core.mem.set("$MEM.calc_params.model", "not_a_plm")
 
     core.monitor.record_baseline(core)
     before = len(core.monitor.frames())
-    core.set_active(calc.cid)
+    core.set_active(calc.uid)
     with pytest.raises(ValueError, match="PLM_REGISTRY"):
         core.advance_conversation()
     frames = core.monitor.frames()

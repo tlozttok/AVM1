@@ -18,7 +18,7 @@ import { deriveSystemStatus } from './lib/systemStatus'
 
 export type Selection =
   | { kind: 'none' }
-  | { kind: 'conversation'; cid: number }
+  | { kind: 'conversation'; uid: string }
   | { kind: 'node'; ref: string; node: MemoryNode }
 
 const LOCATE_TIMEOUT_MS = 8000
@@ -98,16 +98,16 @@ export default function App() {
   }, [])
 
   const conversations = state?.conversations ?? []
-  const panelCid = state?.panel.cid ?? null
+  const panelUid = state?.panel.uid ?? null
   const guestConversations = useMemo(
-    () => conversations.filter((conv) => conv.cid !== panelCid),
-    [conversations, panelCid],
+    () => conversations.filter((conv) => conv.uid !== panelUid),
+    [conversations, panelUid],
   )
   const status = deriveSystemStatus(state, conversations)
-  const selectedCid = selection.kind === 'conversation' ? selection.cid : null
+  const selectedCid = selection.kind === 'conversation' ? selection.uid : null
   const selectedRef = selection.kind === 'node' ? selection.ref : null
   const selectedMessages =
-    selectedCid === null ? 0 : (conversations.find((conv) => conv.cid === selectedCid)?.messages ?? 0)
+    selectedCid === null ? 0 : (conversations.find((conv) => conv.uid === selectedCid)?.messages ?? 0)
 
   // 首次拿到 state 后默认选中名字为 shell 的对话（若镜像创建了它）；没有时留在空态。
   useEffect(() => {
@@ -120,13 +120,13 @@ export default function App() {
       (conv) => conv.name === 'shell' || conv.identity === 'shell',
     )
     autoSelected.current = true
-    if (shell) setSelection({ kind: 'conversation', cid: shell.cid })
+    if (shell) setSelection({ kind: 'conversation', uid: shell.uid })
   }, [state, selection, guestConversations])
 
   // 选中的对话被关闭/消失：回到空态。
   useEffect(() => {
     if (state === null || selection.kind !== 'conversation') return
-    if (!conversations.some((conv) => conv.cid === selection.cid)) {
+    if (!conversations.some((conv) => conv.uid === selection.uid)) {
       setSelection({ kind: 'none' })
     }
   }, [state, selection, conversations])
@@ -177,9 +177,12 @@ export default function App() {
     }
   }, [showToast])
 
-  const selectConversation = useCallback((cid: number) => {
-    setSelection({ kind: 'conversation', cid })
-  }, [])
+  const selectConversation = useCallback((key: string) => {
+    const conv = conversations.find(
+      (item) => item.uid === key || item.path === key || item.identity === key,
+    )
+    if (conv) setSelection({ kind: 'conversation', uid: conv.uid })
+  }, [conversations])
 
   const selectNode = useCallback((ref: string, node: MemoryNode) => {
     setSelection({ kind: 'node', ref, node })
@@ -236,9 +239,9 @@ export default function App() {
         <ResourceRail
           conversations={guestConversations}
           selectedCid={selectedCid}
-          activeCid={status.activeCid}
+          activeCid={status.activeUid}
           onSelectConversation={selectConversation}
-          onCopyCid={(cid) => copyText(String(cid))}
+          onCopyCid={(value) => copyText(value)}
           memoryRoot={root}
           devices={devices}
           memoryBusy={memoryBusy}
@@ -252,7 +255,7 @@ export default function App() {
         <main className="workbench" data-testid="workbench">
           {selection.kind === 'conversation' ? (
             <CommandDeck
-              cid={selection.cid}
+              uid={selection.uid}
               conversations={conversations}
               status={status}
               frames={frames}
@@ -309,7 +312,7 @@ export default function App() {
           void refreshDevices()
         }}
         onCopy={copyToTray}
-        onSelectCid={(cid) => selectConversation(cid)}
+        onSelectCid={(key) => selectConversation(key)}
         onSelectRef={locateRef}
         onClearFrames={clearFrames}
       />

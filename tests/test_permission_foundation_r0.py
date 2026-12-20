@@ -35,7 +35,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
@@ -45,7 +45,7 @@ def _handler(code="def handle(event):\n    return {}\n"):
 
 def _write(core, conv, ref, content, call_id="w1"):
     conv.user_batch.tool_responses.clear()
-    MemoryWriteInstruction(call_id, conv.cid, {"ref": ref, "content": content}).execute(core, conv)
+    MemoryWriteInstruction(call_id, conv.uid, {"ref": ref, "content": content}).execute(core, conv)
     return conv.user_batch.tool_responses[-1].content
 
 
@@ -55,7 +55,7 @@ def _control(core, conv, payload, call_id="c1"):
 
 def _make(core, conv, ref, key, mem_type="dict", call_id="m1"):
     conv.user_batch.tool_responses.clear()
-    MemoryMakeInstruction(call_id, conv.cid, {
+    MemoryMakeInstruction(call_id, conv.uid, {
         "ref": ref, "key": key, "mem_type": mem_type,
     }).execute(core, conv)
     return conv.user_batch.tool_responses[-1].content
@@ -66,14 +66,14 @@ def _user_conv(core, root):
     up = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     up["caps"] = _caps_node({"mode": "user", "tools": list(ALL_TOOL_NAMES)})
     core.mem["up"] = up
-    CreateInstruction("c1", root.cid, {
+    CreateInstruction("c1", root.uid, {
         "system_ref": "$MEM.up", "para_ref": "$MEM.p",
     }).execute(core, root)
     text = root.user_batch.tool_responses[-1].content
-    assert text.startswith("Success created: cid="), text
-    child = core.get_conversation(int(text.split("=")[-1]))
+    assert text.startswith("Success created: "), text
+    child = core.get_conversation_by_path(text.split(": ", 1)[1])
     core.mem.make("$MEM", "ws", "dict")
-    core.set_conversation_roots(child.cid, {"work": ["ws"]})
+    core.set_conversation_roots(child.uid, {"work": ["ws"]})
     return child
 
 
@@ -88,21 +88,21 @@ class TestB9CloseRestriction:
         core, root = _core()
         user = _user_conv(core, root)
         user.user_batch.tool_responses.clear()
-        CloseInstruction("cl", user.cid, {"uid": root.uid}).execute(core, user)
+        CloseInstruction("cl", user.uid, {"target": root.path}).execute(core, user)
         text = user.user_batch.tool_responses[-1].content
         assert text.startswith("Illegal:") and "内核态" in text
-        assert 0 not in core._finished
+        assert root.uid not in core._finished
 
     def test_user_can_close_user(self):
         core, root = _core()
         user = _user_conv(core, root)
         from avm.core import _build_conversation
         other = _build_conversation(core, "$MEM.s", "$MEM.p", parent=root, is_sub=False)
-        core.add_dormant(other.cid)
+        core.add_dormant(other.uid)
         other.caps = Capability(mode="user", roots={}, tools=list(ALL_TOOL_NAMES))
         user.user_batch.tool_responses.clear()
-        CloseInstruction("cl", user.cid, {"uid": other.uid}).execute(core, user)
-        assert other.cid in core._finished
+        CloseInstruction("cl", user.uid, {"target": other.path}).execute(core, user)
+        assert other.uid in core._finished
 
 
 class TestC1C2ReservedAreas:
@@ -121,7 +121,7 @@ class TestC1C2ReservedAreas:
                        "$MEM.caps", "$MEM.control", "$MEM.module_loader",
                        "$MEM.conversations.0.roots"):
             text = _control(core, root, {
-                "action": "set_conversation_roots", "cid": user.cid,
+                "action": "set_conversation_roots", "path": user.path,
                 "roots": {"admin": target},
             })
             assert text.startswith("Illegal:"), (target, text)
@@ -130,7 +130,7 @@ class TestC1C2ReservedAreas:
         core, root = _core()
         user = _user_conv(core, root)
         text = _control(core, root, {
-            "action": "set_conversation_roots", "cid": user.cid,
+            "action": "set_conversation_roots", "path": user.path,
             "roots": {"sched": "$MEM.scheduler"},
         })
         assert text.startswith("Success"), text

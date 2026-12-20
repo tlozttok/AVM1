@@ -8,8 +8,8 @@ function message(role: string, content: string | null, toolCalls: unknown = null
 
 function detail(history: Message[], pending: string[] = []): ConversationDetail {
   return {
-    cid: 5,
     uid: 'u1-5',
+    path: 'shell',
     identity: 'shell',
     name: 'shell',
     status: 'dormant',

@@ -1,4 +1,4 @@
-"""处理器解析、代码/导入快照和受限执行。四种角色共享沙箱，返回形状各自校验。"""
+"""处理器解析、代码/导入快照和受限沙箱执行；返回契约在 contracts.py。"""
 
 import copy
 from ..modules import BASE_MODULES, catalog_exports, import_function, shared_view
@@ -61,56 +61,4 @@ def execute(snapshot_record: dict, view):
         out = handle(copy.deepcopy(view))
     except Exception as e:
         raise HandlerError(f"{type(e).__name__}: {e}")
-    if not isinstance(out, dict):
-        raise HandlerError(f"处理器返回值必须是对象，得到 {type(out).__name__}")
     return out
-
-
-def validate_process_output(out: dict, op: str, mutable: set):
-    """process 输出：{} / {values?, flags?} / {drop: True}。未知键视为非法。"""
-    allowed = {"values", "flags", "drop"}
-    if not isinstance(out, dict) or set(out) - allowed:
-        raise HandlerError(f"process 返回包含未知键：{sorted(set(out) - allowed)}")
-    if "drop" in out:
-        if out["drop"] is not True or set(out) != {"drop"}:
-            raise HandlerError("process 的 drop 必须单独为 true")
-        return {"drop": True}
-    vals = out.get("values", {})
-    flags = out.get("flags", {})
-    if not isinstance(vals, dict) or not isinstance(flags, dict):
-        raise HandlerError("process 的 values/flags 必须是对象")
-    if set(vals) - set(mutable):
-        raise HandlerError(f"process 修改了不可写字段：{sorted(set(vals) - set(mutable))}")
-    for key, value in vals.items():
-        if not isinstance(value, str):
-            raise HandlerError(f"values.{key} 必须是字符串")
-    for key, value in flags.items():
-        if not isinstance(key, str) or not key:
-            raise HandlerError("flag 名必须是非空字符串")
-        try:
-            import json
-            json.dumps(value, ensure_ascii=False)
-        except Exception as e:
-            raise HandlerError(f"flag {key} 不能序列化：{e}")
-    return {"values": dict(vals), "flags": dict(flags)}
-
-
-def validate_observe_output(out: dict):
-    if not isinstance(out, dict) or set(out) - {"notify"}:
-        raise HandlerError("observe 只能返回 {} 或 {'notify': [...]}")
-    notes = out.get("notify", [])
-    if not isinstance(notes, list) or any(not isinstance(x, str) or not x for x in notes):
-        raise HandlerError("observe 的 notify 必须是非空字符串列表")
-    return list(notes)
-
-
-def validate_decision(out: dict):
-    if not isinstance(out, dict) or set(out) - {"decision", "reason"}:
-        raise HandlerError("裁决必须返回 {'decision': allow|reject, 'reason'?}")
-    decision = out.get("decision")
-    if decision not in ("allow", "reject"):
-        raise HandlerError(f"decision 必须是 allow/reject，得到 {decision!r}")
-    reason = out.get("reason")
-    if reason is not None and not isinstance(reason, str):
-        raise HandlerError("reason 必须是字符串")
-    return {"decision": decision, "reason": reason or ""}

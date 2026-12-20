@@ -23,7 +23,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
@@ -36,7 +36,7 @@ def _program(core, key, caps):
 
 def _write(core, conv, ref, content, call_id="w1"):
     conv.user_batch.tool_responses.clear()
-    MemoryWriteInstruction(call_id, conv.cid, {"ref": ref, "content": content}).execute(core, conv)
+    MemoryWriteInstruction(call_id, conv.uid, {"ref": ref, "content": content}).execute(core, conv)
     return conv.user_batch.tool_responses[-1].content
 
 
@@ -46,19 +46,19 @@ def _control(core, conv, payload, call_id="c1"):
 
 def _read(core, conv, ref, call_id="r1"):
     conv.user_batch.tool_responses.clear()
-    MemoryReadInstruction(call_id, conv.cid, {"ref": ref}).execute(core, conv)
+    MemoryReadInstruction(call_id, conv.uid, {"ref": ref}).execute(core, conv)
     return conv.user_batch.tool_responses[-1].content
 
 
 def _user_conv(core, root, caps=None):
     _program(core, "up", caps or {"mode": "user", "tools": list(ALL_TOOL_NAMES)})
     root.user_batch.tool_responses.clear()
-    CreateInstruction("c1", root.cid, {
+    CreateInstruction("c1", root.uid, {
         "system_ref": "$MEM.up", "para_ref": "$MEM.p",
     }).execute(core, root)
     text = root.user_batch.tool_responses[-1].content
-    assert text.startswith("Success created: cid="), text
-    return core.get_conversation(int(text.split("=")[-1]))
+    assert text.startswith("Success created: "), text
+    return core.get_conversation_by_path(text.split(": ", 1)[1])
 
 
 class TestRuntimeRootRegistry:
@@ -121,7 +121,7 @@ class TestRuntimeRootRegistry:
         core, root = _core()
         user = _user_conv(core, root)
         core.mem.make("$MEM", "ws", "dict")
-        core.set_conversation_roots(user.cid, {"work": ["ws"]})
+        core.set_conversation_roots(user.uid, {"work": ["ws"]})
         text = _control(core, root, {
             "action": "replace_root_registry", "roots": {"w": "$MEM.ws.sub"},
         })
@@ -136,19 +136,19 @@ class TestRuntimeRootRegistry:
     def test_final_policy_can_block_registry_write(self):
         core, root = _core()
         core.mem["h"] = MetaDict(
-            data={"content": "def handle(view):\n    if 'replace_root_registry' in str(view['values'].get('content')):\n        return {'decision': 'reject', 'reason': 'no'}\n    return {'decision': 'allow'}\n"},
+            data={"content": "def handle(view):\n    values = (view.get('original') or {}).get('values') or {}\n    if 'replace_root_registry' in str(values.get('content')):\n        return {'decision': 'reject', 'reason': 'no'}\n    return {'decision': 'allow'}\n"},
             ctrl={"type": "handler"},
         )
-        resp = ListenEventInstruction("le", root.cid, {
-            "action": "policy", "op": "memory_write",
-            "policy": {"handler_ref": "$MEM.h"}, "assessors": [],
+        resp = ListenEventInstruction("le", root.uid, {
+            "action": "final", "op": "memory_write",
+            "handler_ref": "$MEM.h",
         })
         resp.execute(core, root)
-        assert root.user_batch.tool_responses[-1].content.startswith("操作")
+        assert root.user_batch.tool_responses[-1].content == "最终处理器已更新"
         text = _control(core, root, {
             "action": "replace_root_registry", "roots": {"lib": "$MEM.lib"},
         })
-        assert text.startswith("Error: 最终策略拒绝")
+        assert text.startswith("Error: 最终处理器拒绝")
         assert core.root_registry == {}
 
     def test_result_trace_is_minimal(self):
@@ -179,7 +179,7 @@ class TestCapsSelfDescription:
     def test_user_conversation_has_caps_root(self):
         core, root = _core()
         user = _user_conv(core, root)
-        assert user.caps.roots["caps"] == ("caps", str(user.cid))
+        assert user.caps.roots["caps"] == ("caps", *user.home_space, user.member_name)
 
     def test_user_reads_own_caps(self):
         core, root = _core()
@@ -188,9 +188,9 @@ class TestCapsSelfDescription:
             "roots": [], "tools": ["memory_read"],
         })
         core.mem.make("$MEM", "ws", "dict")
-        core.set_conversation_roots(user.cid, {"work": ["ws"]})
+        core.set_conversation_roots(user.uid, {"work": ["ws"]})
         data = json.loads(_read(core, user, "$caps"))
-        assert data["cid"] == user.cid
+        assert data["identity"] == user.path
         assert data["mode"] == "user"
         assert data["groups"] == ["worker"]
         assert data["tools"] == ["memory_read"]
@@ -205,7 +205,7 @@ class TestCapsSelfDescription:
         core, root = _core()
         user = _user_conv(core, root)
         _control(core, root, {
-            "action": "set_conversation_groups", "cid": user.cid, "groups": ["auditor"],
+            "action": "set_conversation_groups", "path": user.path, "groups": ["auditor"],
         })
         data = json.loads(_read(core, user, "$caps"))
         assert data["groups"] == ["auditor"]
@@ -219,14 +219,14 @@ class TestCapsSelfDescription:
     def test_kernel_can_read_any_caps(self):
         core, root = _core()
         user = _user_conv(core, root)
-        data = json.loads(_read(core, root, f"$MEM.caps.{user.cid}"))
-        assert data["cid"] == user.cid and data["mode"] == "user"
+        data = json.loads(_read(core, root, f"$MEM.caps.{user.path}"))
+        assert data["identity"] == user.path and data["mode"] == "user"
 
     def test_control_roots_cannot_overwrite_caps_root(self):
         core, root = _core()
         user = _user_conv(core, root)
         text = _control(core, root, {
-            "action": "set_conversation_roots", "cid": user.cid,
+            "action": "set_conversation_roots", "path": user.path,
             "roots": {"caps": "$MEM.lib"},
         })
         assert text.startswith("Illegal:"), text

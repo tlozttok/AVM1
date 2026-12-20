@@ -54,7 +54,7 @@ def input_queue_tools(feed, pending, feed_description: str) -> List[dict]:
 class DeviceContext:
     """一次设备读取的调用者上下文；`for_llm` 标记面向对话工具的输出。"""
 
-    caller_cid: Optional[int] = None
+    caller_uid: Optional[str] = None
     for_llm: bool = False
 
 
@@ -68,7 +68,7 @@ class MemoryDevice:
         """调试用：可选钩子，把 Core 引用交给设备（设备需要访问运行时状态时覆写）。"""
         pass
 
-    def authorize_listener(self, event_type: str, remainder: list, owner_cid: int) -> bool:
+    def authorize_listener(self, event_type: str, remainder: list, owner_uid: str) -> bool:
         """Core 注册监听时询问：是否允许该对话监听此设备内路径。
 
         默认拒绝。实现方不得在授权检查中调用 resolve_path / 触发设备副作用。
@@ -225,7 +225,7 @@ class LinkDevice(MemoryDevice):
             raise VMMemoryError("LinkDevice 未接入 Core")
         self._core.mem.set(self.target_ref, value)
 
-    def authorize_listener(self, event_type: str, remainder: list, owner_cid: int) -> bool:
+    def authorize_listener(self, event_type: str, remainder: list, owner_uid: str) -> bool:
         try:
             follow = self.follow_links(
                 list(remainder or []),
@@ -490,11 +490,11 @@ class InputsListDevice(MetaListDevice):
         """调试用：输入提示，标明正在等待哪个对话输入（及 /save 调试命令）"""
         who = "对话"
         if self._core is not None:
-            cid = self._core.active_conversation_id()
-            if cid is not None:
-                convs = getattr(self._core, "conversations", {})
-                conv = convs.get(cid)
-                who = f"{conv.identity}（cid={cid}）" if conv is not None else f"cid={cid}"
+            uid = self._core.active_conversation_id()
+            if uid is not None:
+                convs = getattr(self._core, "conversations", None)
+                conv = convs.get(uid) if hasattr(convs, "get") else None
+                who = f"{conv.path}" if conv is not None else "未知对话"
         return f"[{who} 等待输入，/save 保存检查点] "
 
     def _warn_encoding_once(self) -> None:

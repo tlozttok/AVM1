@@ -48,8 +48,8 @@ def _print_frames(core) -> None:
     print(f"[AVM] 监测帧：基线 + {len(frames) - 1} 轮推进", file=sys.stderr)
     for f in frames:
         line = (
-            f"  seq={f.seq} active={f.sched['active_cid']} "
-            f"ready={f.sched['ready_cids']} dormant={f.sched['dormant_cids']}"
+            f"  seq={f.seq} active={f.sched['active_uid']} "
+            f"ready={f.sched['ready_uids']} dormant={f.sched['dormant_uids']}"
         )
         tools = [t.get("cmd_type") for t in (f.lmu.get("tool_calls") or [])]
         if tools:

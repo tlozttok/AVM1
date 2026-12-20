@@ -9,14 +9,14 @@
 记录是**有序变化序列**（v5），不是按字段分组的快照：
 
 ```json
-{"v": 5, "generation": 1, "seq": 3, "cid": 0, "at": "2026-11-09T21:00:00+0800",
+{"v": 6, "generation": 1, "seq": 3, "uid": "u1-1", "at": "2026-11-09T21:00:00+0800",
  "changes": [
    {"kind": "message", "message": {"role": "tool", "content": "...", "tool_call_id": "c1"}},
    {"kind": "message", "message": {"role": "assistant", "content": "", "tool_calls": [...]}},
    {"kind": "effect", "effect": {"kind": "memory_set", "ref": "$MEM.x", "value": "v"}},
    {"kind": "batch", "batch": {"tool_responses": [], "user_contents": []}},
-   {"kind": "scheduler", "active": null, "ready_add": [1], "dormant_remove": [0],
-    "activation_instructions": 0, "next_cid": 2}
+   {"kind": "scheduler", "active": null, "ready_add": ["u1-1"], "dormant_remove": [],
+    "activation_instructions": 0}
  ]}
 ```
 
@@ -26,7 +26,7 @@
 - `effect`：语义效果（内存写、对话生命周期、投递、监听器、设备装卸）。重放期间
   不调模型、不派发事件、不访问设备；设备写只记审计条目，重放时跳过。
 - `batch`：回合结束时的待发批次；只在相对上次提交有变化时写。
-- `scheduler`：调度增量（active、就绪/休眠的增删、finished、预算计数、next_cid）；
+- `scheduler`：调度增量（active、就绪/休眠的增删、finished、预算计数）；
   只在有变化时写。调度迁移散在指令、亚对话完成、预算中断等多处，增量由回合前后
   的状态差算出，保证不漏。
 
@@ -53,7 +53,7 @@ from ..capabilities import AddressSpace
 from ..exceptions import VMMemoryError, IllegalOperationError
 from ..memory.tree import Memory
 from ..types import (
-    Conversation, MetaDict, MetaList, PANEL_CID,
+    Conversation, MetaDict, MetaList, PANEL_UID,
     batch_from_dict, message_from_dict,
 )
 
@@ -383,7 +383,6 @@ def scheduler_to_snapshot(core) -> dict:
         "dormant": sched["dormant"],
         "finished": core.finished_ids(),
         "activation_instructions": core.activation_instructions,
-        "next_cid": core.next_cid,
     }
 
 
@@ -391,7 +390,7 @@ def conversation_create_payload(core, conv) -> dict:
     """新建对话的效果载荷：对话全部字段。
 
     工作目录不再由内核分配：软件用 memory_make 建目录、再写
-    `$MEM.conversations.<cid>.roots`（`conversation_roots` 效果）动态加根。
+    `$MEM.conversations.<路径>.roots`（`conversation_roots` 效果）动态加根。
     """
     doc = conv.to_snapshot()
     doc.pop("batch", None)  # 新建对话没有待发批次
@@ -408,7 +407,7 @@ def _space_from_roots(roots: Optional[dict]):
 # 重放
 # ----------------------------------------------------------------------
 
-JOURNAL_RECORD_VERSION = 5
+JOURNAL_RECORD_VERSION = 6
 
 
 def _version_error(seq, version) -> str:
@@ -426,7 +425,7 @@ def apply(core, record: dict) -> None:
     JournalError——日志与镜像/快照不一致时继续跑只会把状态带得更歪。
     幂等由 `Core.replay_journal` 的 seq 游标保证（已应用过的记录不再进入这里）。
 
-    记录形状（v4）：`{"v": 3, "generation", "seq", "cid", "at", "changes": [...]}`，
+    记录形状（v6）：`{"v": 6, "generation", "seq", "uid", "at", "changes": [...]}`，
     逐个应用 changes 里的变化：消息追加、效果、待发批次、调度增量。顺序就是执行顺序。
     """
     if not isinstance(record, dict):
@@ -434,33 +433,33 @@ def apply(core, record: dict) -> None:
     seq = record.get("seq")
     if record.get("v") != JOURNAL_RECORD_VERSION:
         raise JournalError(_version_error(seq, record.get("v")))
-    cid = record.get("cid")
-    conv = core.get_conversation(cid)
+    uid = record.get("uid")
+    conv = core.get_conversation(uid)
     if conv is None:
-        if cid == PANEL_CID:
+        if uid == PANEL_UID:
             # 保留对话是世界的固定成员，身份固定且可恢复：日志里先出现、快照里
             # 还没有它时（只靠日志恢复），在这里补建。
             conv = core.ensure_operator_conversation()
         else:
-            raise JournalError(f"日志 seq={seq}: 目标对话 cid={cid} 不存在，日志与镜像/快照不匹配")
+            raise JournalError(f"日志 seq={seq}: 目标对话 {uid} 不存在，日志与镜像/快照不匹配")
     changes = record.get("changes")
     if not isinstance(changes, list):
         raise JournalError(f"日志 seq={seq}: changes 必须是数组")
     with core.replaying():
         for change in changes:
-            _apply_change(core, change, cid, seq)
+            _apply_change(core, change, uid, seq)
         # 这段历史来自日志（不是本进程跑出来的）：Python 对话的执行器需要预热
-        core.mark_warmup_needed(cid)
+        core.mark_warmup_needed(uid)
 
 
-def _apply_change(core, change, cid: int, seq) -> None:
+def _apply_change(core, change, uid, seq) -> None:
     if not isinstance(change, dict) or not isinstance(change.get("kind"), str):
         raise JournalError(f"日志 seq={seq}: 变化条目形状不合法：{change!r}")
     kind = change["kind"]
     if kind == "message":
-        conv = core.get_conversation(cid)
+        conv = core.get_conversation(uid)
         if conv is None:
-            raise JournalError(f"日志 seq={seq}: 消息的目标对话 cid={cid} 不存在")
+            raise JournalError(f"日志 seq={seq}: 消息的目标对话 {uid} 不存在")
         message = change.get("message")
         if not isinstance(message, dict):
             raise JournalError(f"日志 seq={seq}: message 载荷必须是对象")
@@ -470,8 +469,8 @@ def _apply_change(core, change, cid: int, seq) -> None:
         _apply_effect(core, change.get("effect"), seq)
         return
     if kind == "batch":
-        target_cid = change.get("cid", cid)
-        conv = core.get_conversation(target_cid)
+        target_uid = change.get("uid", uid)
+        conv = core.get_conversation(target_uid)
         if conv is not None:
             conv.user_batch = batch_from_dict(change.get("batch"))
         return
@@ -489,7 +488,7 @@ def scheduler_delta(before: dict, after: dict):
     以前产出端在 core.py、消费端在这里，改一个字段名靠记忆。
 
     before / after 都是 _scheduler_state() 的形状：active / ready / dormant /
-    finished / activation_instructions / next_cid。
+    finished / activation_instructions。
     """
     delta = {}
     if before["active"] != after["active"]:
@@ -513,8 +512,6 @@ def scheduler_delta(before: dict, after: dict):
         delta["finished_remove"] = removed_finished
     if before["activation_instructions"] != after["activation_instructions"]:
         delta["activation_instructions"] = after["activation_instructions"]
-    if before["next_cid"] != after["next_cid"]:
-        delta["next_cid"] = after["next_cid"]
     if not delta:
         return None
     return {"kind": "scheduler", **delta}
@@ -528,7 +525,7 @@ def _apply_scheduler_delta(core, change, seq) -> None:
         if cid in core.conversations:
             return True
         print(
-            f"[AVM] 日志 seq={seq}: 调度增量引用不存在的对话 cid={cid}，跳过",
+            f"[AVM] 日志 seq={seq}: 调度增量引用不存在的对话 uid={cid}，跳过",
             file=sys.stderr,
         )
         return False
@@ -545,15 +542,13 @@ def _apply_scheduler_delta(core, change, seq) -> None:
         for cid in change.get(key + "_add") or []:
             if _known(cid):
                 add(cid)
-    for cid in change.get("finished_remove") or []:
-        core.remove_finished(cid)
-    for cid in change.get("finished_add") or []:
-        if _known(cid):
-            core.add_finished(cid)
+    for uid in change.get("finished_remove") or []:
+        core.remove_finished(uid)
+    for uid in change.get("finished_add") or []:
+        if _known(uid):
+            core.add_finished(uid)
     if isinstance(change.get("activation_instructions"), int):
         core.set_activation_instructions(change["activation_instructions"])
-    if isinstance(change.get("next_cid"), int):
-        core.restore_next_cid(change["next_cid"])
 
 
 def _apply_effect(core, effect, seq) -> None:
@@ -579,7 +574,7 @@ def apply_scheduler(core, scheduler, source: str = "日志") -> None:
         if cid in core.conversations:
             return True
         print(
-            f"[AVM] {source}: 调度状态引用不存在的对话 cid={cid}（宿主侧对话不随恢复）",
+            f"[AVM] {source}: 调度状态引用不存在的对话 uid={cid}（宿主侧对话不随恢复）",
             file=sys.stderr,
         )
         return False
@@ -593,8 +588,6 @@ def apply_scheduler(core, scheduler, source: str = "日志") -> None:
     core.restore_finished({cid for cid in scheduler.get("finished") or [] if _known(cid)})
     if isinstance(scheduler.get("activation_instructions"), int):
         core.set_activation_instructions(scheduler["activation_instructions"])
-    if isinstance(scheduler.get("next_cid"), int):
-        core.restore_next_cid(scheduler["next_cid"])
 
 
 # ----------------------------------------------------------------------
@@ -691,25 +684,25 @@ def _effect_conversation_create(core, effect) -> None:
     if not isinstance(payload, dict):
         raise VMMemoryError("conversation_create 缺少 conversation 载荷")
     conv = Conversation.from_snapshot(payload)
-    parent_cid = payload.get("parent_cid")
-    if parent_cid is not None:
-        parent = core.get_conversation(parent_cid)
+    parent_uid = payload.get("parent_uid")
+    if parent_uid is not None:
+        parent = core.get_conversation(parent_uid)
         if parent is None:
-            raise VMMemoryError(f"conversation_create 的父对话 cid={parent_cid} 不存在")
+            raise VMMemoryError(f"conversation_create 的父对话 {parent_uid} 不存在")
         conv.parent = parent
-    core.register(conv, cid=payload["cid"])
+    core.register(conv)
     core.note_uid(conv.uid)
     # 日志里创建出来的对话在续跑时同样需要 Python 执行器预热
-    core.mark_warmup_needed(conv.cid)
+    core.mark_warmup_needed(conv.uid)
 
 
 def _effect_conversation_roots(core, effect) -> None:
     """还原一次动态授予根：整体替换对话的非 core 根表（core 自述根保留）。"""
-    cid = effect.get("cid")
-    conv = core.get_conversation(cid)
+    uid = effect.get("uid")
+    conv = core.get_conversation(uid)
     if conv is None:
         print(
-            f"[AVM] 日志 conversation_roots 效果：对话 {cid} 不存在（可能已关闭），跳过",
+            f"[AVM] 日志 conversation_roots 效果：对话 {uid} 不存在（可能已关闭），跳过",
             file=sys.stderr,
         )
         return
@@ -724,11 +717,11 @@ def _effect_conversation_roots(core, effect) -> None:
 
 def _effect_conversation_groups(core, effect) -> None:
     """还原一次对话组替换（控制面 $MEM.control）。"""
-    cid = effect.get("cid")
-    conv = core.get_conversation(cid)
+    uid = effect.get("uid")
+    conv = core.get_conversation(uid)
     if conv is None:
         print(
-            f"[AVM] 日志 conversation_groups 效果：对话 {cid} 不存在（可能已关闭），跳过",
+            f"[AVM] 日志 conversation_groups 效果：对话 {uid} 不存在（可能已关闭），跳过",
             file=sys.stderr,
         )
         return
@@ -740,11 +733,11 @@ def _effect_conversation_groups(core, effect) -> None:
 
 def _effect_conversation_attrs(core, effect) -> None:
     """还原一次对话自由元数据替换（控制面 $MEM.control）。"""
-    cid = effect.get("cid")
-    conv = core.get_conversation(cid)
+    uid = effect.get("uid")
+    conv = core.get_conversation(uid)
     if conv is None:
         print(
-            f"[AVM] 日志 conversation_attrs 效果：对话 {cid} 不存在（可能已关闭），跳过",
+            f"[AVM] 日志 conversation_attrs 效果：对话 {uid} 不存在（可能已关闭），跳过",
             file=sys.stderr,
         )
         return
@@ -763,44 +756,42 @@ def _effect_root_registry(core, effect) -> None:
 
 
 def _effect_conversation_close(core, effect) -> None:
-    cid = effect["cid"]
-    conv = core.get_conversation(cid)
+    uid = effect.get("uid")
+    conv = core.get_conversation(uid)
     if conv is None:
         return
     if conv.is_sub:
-        # 亚对话的 close 后面紧跟 conversation_delete，由删除效果收尾。
         return
-    uid = effect.get("uid") or conv.uid
-    core.add_finished(cid)
-    core.drop_from_schedule(cid)
-    core.drop_executor(cid)
-    core.remove_conversation(cid)
-    core.note_closed_uid(cid, uid)
+    core.add_finished(uid)
+    core.drop_from_schedule(uid)
+    core.drop_executor(uid)
+    core.remove_conversation(uid)
+    core._closed_uids.add(uid)
 
 
 def _effect_conversation_delete(core, effect) -> None:
-    cid = effect["cid"]
+    uid = effect.get("uid")
 
-    def _delete(target_cid):
+    def _delete(target_uid):
         for child in list(core.conversations.values()):
-            if child.is_sub and child.parent is not None and child.parent.cid == target_cid:
-                _delete(child.cid)
-        conv = core.remove_conversation(target_cid)
+            if child.is_sub and child.parent is not None and child.parent.uid == target_uid:
+                _delete(child.uid)
+        conv = core.remove_conversation(target_uid)
         if conv is None:
             return
-        core.drop_from_schedule(target_cid)
-        core.remove_finished(target_cid)
-        core.drop_executor(target_cid)
-        core.forget_closed_uid(target_cid)
+        core.drop_from_schedule(target_uid)
+        core.remove_finished(target_uid)
+        core.drop_executor(target_uid)
+        core._closed_uids.discard(target_uid)
 
-    _delete(cid)
+    _delete(uid)
 
 
 def _effect_delivery(core, effect) -> None:
-    cid = effect.get("to_cid")
-    target = core.get_conversation(cid)
-    if target is None or core.is_finished(cid):
-        print(f"[AVM] 日志投递效果：对话 {cid} 不存在或已关闭，跳过", file=sys.stderr)
+    uid = effect.get("to_uid")
+    target = core.get_conversation(uid)
+    if target is None or core.is_finished(uid):
+        print(f"[AVM] 日志投递效果：对话 {uid} 不存在或已关闭，跳过", file=sys.stderr)
         return
     for item in effect.get("tool_responses") or []:
         target.user_batch.add_tool_response(item.get("content", ""), item.get("tool_call_id", ""))

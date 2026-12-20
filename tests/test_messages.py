@@ -103,9 +103,9 @@ class TestConversationLifecycle:
     def test_root_conversation(self):
         conv = Conversation(
             messages=[SystemMessage(content="sys"), UserMessage(content="usr"), AssistantMessage(content="a")],
-            cid=0, is_sub=False, parent=None, is_root=True,
+            uid="u1-1", is_sub=False, parent=None, is_root=True,
         )
-        assert conv.cid == 0
+        assert conv.uid == "u1-1"
         assert conv.is_root == True
         assert conv.is_sub == False
         assert conv.parent is None
@@ -113,15 +113,15 @@ class TestConversationLifecycle:
     def test_sub_conversation(self):
         root = Conversation(
             messages=[SystemMessage(content="r"), UserMessage(content="u"), AssistantMessage(content="a")],
-            cid=0, is_root=True,
+            uid="u1-1", is_root=True,
         )
         sub = Conversation(
             messages=[SystemMessage(content="s"), UserMessage(content="u"), AssistantMessage(content="a")],
-            cid=1, is_sub=True, parent=root,
+            uid="u1-2", is_sub=True, parent=root,
         )
         assert sub.is_sub == True
         assert sub.parent is root
-        assert sub.cid == 1
+        assert sub.uid == "u1-2"
 
     def test_validate_empty_raises(self):
         conv = Conversation(messages=[], is_root=True)

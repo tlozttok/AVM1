@@ -292,17 +292,17 @@ class TestMemorySet:
         mem = Memory()
         dev = HookDevice()
         mem.mount("dev", dev)
-        space = AddressSpace({"dev": ("dev",)}, caller_cid=7)
+        space = AddressSpace({"dev": ("dev",)}, caller_uid=7)
 
         mem.set("$dev", "root", space=space)
         assert dev.calls[-1][0] == []
-        assert dev.calls[-1][2].caller_cid == 7
+        assert dev.calls[-1][2].caller_uid == 7
         mem.set("$dev.a.b", "value", space=space)
         assert dev.calls[-1][0] == ["a", "b"]
-        assert dev.calls[-1][2].caller_cid == 7
+        assert dev.calls[-1][2].caller_uid == 7
         mem.set("$MEM.dev.host", "value")
         assert dev.calls[-1][0] == ["host"]
-        assert dev.calls[-1][2].caller_cid is None
+        assert dev.calls[-1][2].caller_uid is None
         with pytest.raises(VMMemoryError, match="hook failed"):
             mem.set("$dev.fail", "value", space=space)
         assert dev.legacy == []

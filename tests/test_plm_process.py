@@ -219,15 +219,15 @@ def test_core_pauses_on_executor_failure():
     conv.is_python = True
     core.mem["para"] = MetaDict(data={"model": "plm.python"}, ctrl={"type": "para"})
     conv.para_ref = "$MEM.para"
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
 
     core.advance_conversation()
 
     assert core.paused is True
     assert core.pause_category == "executor_failed"
     assert "worker 挂了" in core.pause_reason
-    assert conv.cid not in core._executors
-    assert conv.cid in core._warmup_needed
+    assert conv.uid not in core._executors
+    assert conv.uid in core._warmup_needed
     assert service.executor.closed is True
 
 
@@ -296,9 +296,9 @@ def test_python_conversation_runs_in_worker(tmp_path):
     run_core(core)
 
     assert core.mem["counter"] == "1"
-    conv = core._conv_by_cid[0]
+    conv = next(iter(core._live_by_uid.values()))
     assert conv.is_python
-    executor = core._executors.get(conv.cid)
+    executor = core._executors.get(conv.uid)
     assert isinstance(executor, PLMExecutor)
     assert isinstance(executor.plm, PLMProcess)
     assert executor.plm.alive
@@ -319,7 +319,7 @@ def _python_core(model="plm.simple", timeout=5):
     conv.is_python = True
     core.mem["para"] = MetaDict(data={"model": model}, ctrl={"type": "para"})
     conv.para_ref = "$MEM.para"
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 
@@ -331,7 +331,7 @@ def test_initial_input_survives_failed_first_round():
     core.advance_conversation()
     assert core.paused is True
     assert core.pause_category == "executor_failed"
-    assert conv.cid not in core._executors
+    assert conv.uid not in core._executors
 
     core.clear_api_pause()
     core.advance_conversation()
@@ -346,10 +346,10 @@ def test_repeated_failed_starts_still_retry_initial_input():
         _kill_worker(executor)
         core.advance_conversation()
         assert core.paused is True
-        core.set_active(conv.cid)
+        core.set_active(conv.uid)
         core.clear_api_pause()
 
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     core.advance_conversation()
     assert conv.messages[-1].role == "assistant"
     assert conv.messages[-1].content == "2"
@@ -361,12 +361,12 @@ def test_completed_input_not_replayed_after_later_failure():
     assert conv.messages[-1].content == "2"
 
     conv.user_batch.add_user_content("2+2")
-    core.set_active(conv.cid)
-    _kill_worker(core._executors[conv.cid])
+    core.set_active(conv.uid)
+    _kill_worker(core._executors[conv.uid])
     core.advance_conversation()
     assert core.paused is True
 
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     core.clear_api_pause()
     core.advance_conversation()
     assert conv.messages[-1].content == "4"
@@ -383,27 +383,27 @@ def test_lost_tool_continuation_is_reported_and_skipped(tmp_path):
     plm = PLMService(external_models={"plm.python"}, process_timeout=10)
     core = load_image(Core(services=Services(plm=plm)), image)
     core._pick_next_active()
-    conv = core._conv_by_cid[0]
+    conv = next(iter(core._live_by_uid.values()))
 
     core.advance_conversation()
     assert conv.user_batch.tool_responses
     before = len(conv.messages)
 
-    _kill_worker(core._executors[conv.cid])
-    core.set_active(conv.cid)
+    _kill_worker(core._executors[conv.uid])
+    core.set_active(conv.uid)
     core.advance_conversation()
     assert core.paused is True
     assert core.pause_category == "executor_failed"
     core.clear_api_pause()
 
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     core.advance_conversation()
 
     assert conv.last_api_error["category"] == "executor_interrupted"
     assert len(conv.messages) == before
     assert conv.user_batch.tool_responses
-    assert conv.cid not in core._executors
-    assert conv.cid not in core.ready_ids()
+    assert conv.uid not in core._executors
+    assert conv.uid not in core.ready_ids()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="SIGSTOP 仅 POSIX")

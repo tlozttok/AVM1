@@ -86,7 +86,7 @@ def _core():
     core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "user", para_ref="$MEM.model_params")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 
@@ -111,8 +111,8 @@ def _create_user(core, conv, caps=None):
     text = _call(core, conv, "create_cmd", {
         "system_ref": "$MEM.worker", "para_ref": "$MEM.para",
     })
-    assert text.startswith("Success created: cid="), text
-    return core.get_conversation(int(text.split("=")[-1]))
+    assert text.startswith("Success created: "), text
+    return core.get_conversation_by_path(text.split(": ", 1)[1])
 
 
 def _grant_work(core, conv, extra=None, name="work"):
@@ -120,11 +120,11 @@ def _grant_work(core, conv, extra=None, name="work"):
     assert "workdirs" not in core.mem or isinstance(core.mem["workdirs"], MetaDict)
     if "workdirs" not in core.mem:
         core.mem.make("$MEM", "workdirs", "dict")
-    dir_key = f"w{conv.cid}"
+    dir_key = f"w{conv.uid}"
     core.mem.make("$MEM.workdirs", dir_key, "dict")
     roots = {name: ["workdirs", dir_key]}
     roots.update(extra or {})
-    core.set_conversation_roots(conv.cid, roots)
+    core.set_conversation_roots(conv.uid, roots)
     return ("workdirs", dir_key)
 
 
@@ -178,7 +178,7 @@ class TestDynamicRoots:
         child = _create_user(core, root)
         _grant_work(core, child)
         core.mem.make("$MEM", "other", "dict")
-        core.set_conversation_roots(child.cid, {"other": ["other"]})
+        core.set_conversation_roots(child.uid, {"other": ["other"]})
         assert "work" not in child.caps.roots
         assert child.caps.roots["other"] == ("other",)
         assert _call(core, child, "memory_read", {"ref": "$work"}).startswith("Error:")
@@ -188,14 +188,14 @@ class TestDynamicRoots:
         core, root = _core()
         child = _create_user(core, root)
         _grant_work(core, child)
-        core.set_conversation_roots(child.cid, {})
+        core.set_conversation_roots(child.uid, {})
         assert "work" not in child.caps.roots
         assert _call(core, child, "memory_read", {"ref": "$work"}).startswith("Error:")
 
     def test_kernel_conversation_roots_rejected(self):
         core, root = _core()
         with pytest.raises(IllegalOperationError) as ei:
-            core.set_conversation_roots(root.cid, {"lib": ["lib"]})
+            core.set_conversation_roots(root.uid, {"lib": ["lib"]})
         assert "内核态" in str(ei.value)
         assert root.caps.roots == {"MEM": (), "whoami": ("whoami",)}
 
@@ -203,7 +203,7 @@ class TestDynamicRoots:
         core, root = _core()
         child = _create_user(core, root)
         with pytest.raises(IllegalOperationError) as ei:
-            core.set_conversation_roots(child.cid, {"caps": ["lib"]})
+            core.set_conversation_roots(child.uid, {"caps": ["lib"]})
         assert "Core 分配" in str(ei.value)
         assert child.caps.roots["caps"][0] == "caps"
 
@@ -222,7 +222,7 @@ class TestDynamicRoots:
         ]
         for roots_map in cases:
             with pytest.raises((IllegalOperationError, VMMemoryError)):
-                core.set_conversation_roots(child.cid, roots_map)
+                core.set_conversation_roots(child.uid, roots_map)
         assert "work" not in child.caps.roots
 
     def test_grant_conflicts_with_other_conversation_roots(self):
@@ -231,10 +231,10 @@ class TestDynamicRoots:
         second = _create_user(core, root)
         target = _grant_work(core, first)
         with pytest.raises(IllegalOperationError) as ei:
-            core.set_conversation_roots(second.cid, {"parent": ["workdirs"]})
+            core.set_conversation_roots(second.uid, {"parent": ["workdirs"]})
         assert "前缀冲突" in str(ei.value)
         # 相同目标允许共享（旧校验语义：前缀冲突才算冲突）
-        core.set_conversation_roots(second.cid, {"copy": list(target)})
+        core.set_conversation_roots(second.uid, {"copy": list(target)})
         assert second.caps.roots["copy"] == target
 
     def test_grant_rejects_internal_device_paths(self):
@@ -242,35 +242,35 @@ class TestDynamicRoots:
         child = _create_user(core, root)
         core.mem.mount("box.dev", StringDevice("v"))
         with pytest.raises(IllegalOperationError) as ei:
-            core.set_conversation_roots(child.cid, {"box": ["box"]})
+            core.set_conversation_roots(child.uid, {"box": ["box"]})
         assert "设备" in str(ei.value)
         # 显式授予设备本身允许
-        core.set_conversation_roots(child.cid, {"dev": ["box", "dev"]})
+        core.set_conversation_roots(child.uid, {"dev": ["box", "dev"]})
         assert child.caps.roots["dev"] == ("box", "dev")
 
 
 class TestSecurityImage:
     def test_load_image_and_create_user(self, tmp_path):
         core = load_image(Core(), _security_image(tmp_path))
-        root = core.get_conversation(0)
+        root = next(c for c in core.conversations.values() if c.name == "init")
         assert root.caps.mode == "kernel"
         assert core.root_registry == {"lib": ("lib",)}
         text = _call(core, root, "create_cmd", {
             "system_ref": "$MEM.programs.worker", "para_ref": "$MEM.model_params",
         })
-        child = core.get_conversation(int(text.split("=")[-1]))
+        child = core.get_conversation_by_path(text.split(": ", 1)[1])
         assert child.caps.mode == "user"
         assert child.caps.roots["lib"] == ("lib",)
         assert "work" not in child.caps.roots
 
     def test_user_cannot_read_mem_or_work(self, tmp_path):
         core = load_image(Core(), _security_image(tmp_path))
-        root = core.get_conversation(0)
+        root = next(c for c in core.conversations.values() if c.name == "init")
         text = _call(core, root, "create_cmd", {
             "system_ref": "$MEM.programs.worker", "para_ref": "$MEM.model_params",
         })
-        child = core.get_conversation(int(text.split("=")[-1]))
-        core.set_active(child.cid)
+        child = core.get_conversation_by_path(text.split(": ", 1)[1])
+        core.set_active(child.uid)
         assert _call(core, child, "memory_read", {"ref": "$lib.greeting"}) == "hello from lib"
         assert _call(core, child, "memory_read", {"ref": "$MEM"}).startswith("Error:")
         assert _call(core, child, "memory_read", {"ref": "$work"}).startswith("Error:")

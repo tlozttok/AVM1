@@ -273,7 +273,7 @@ button.danger {
   flex: 0 1 auto;
 }
 
-.rail-cid {
+.rail-path {
   color: var(--fg-muted);
   font-size: 10.5px;
 }
@@ -1155,7 +1155,7 @@ details.transcript-line.is-tools[open] summary::before {
   overflow: auto;
 }
 
-/* 面板对话（cid -1）的工具返回值 */
+/* 面板对话（操作员）的工具返回值 */
 .operator-detail {
   max-width: 1100px;
 }

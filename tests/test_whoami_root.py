@@ -29,7 +29,7 @@ def _core():
     core.mem["p"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["s"] = MetaDict(data={"content": "sys"}, ctrl={"type": "settingup"})
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
@@ -47,25 +47,25 @@ def _program_without_caps(core, key):
 
 def _read(core, conv, ref):
     conv.user_batch.tool_responses.clear()
-    MemoryReadInstruction("r1", conv.cid, {"ref": ref}).execute(core, conv)
+    MemoryReadInstruction("r1", conv.uid, {"ref": ref}).execute(core, conv)
     return conv.user_batch.tool_responses[-1].content
 
 
 def _write(core, conv, ref, content="{}"):
     conv.user_batch.tool_responses.clear()
-    MemoryWriteInstruction("w1", conv.cid, {"ref": ref, "content": content}).execute(core, conv)
+    MemoryWriteInstruction("w1", conv.uid, {"ref": ref, "content": content}).execute(core, conv)
     return conv.user_batch.tool_responses[-1].content
 
 
 def _create(core, parent, caps, key="program"):
     _program(core, key, caps)
     parent.user_batch.tool_responses.clear()
-    CreateInstruction("c1", parent.cid, {
+    CreateInstruction("c1", parent.uid, {
         "system_ref": f"$MEM.{key}", "para_ref": "$MEM.p",
     }).execute(core, parent)
     text = parent.user_batch.tool_responses[-1].content
-    assert text.startswith("Success created: cid="), text
-    return core.get_conversation(int(text.split("=")[-1]))
+    assert text.startswith("Success created: "), text
+    return core.get_conversation_by_path(text.split(": ", 1)[1])
 
 
 class TestWhoamiReads:
@@ -77,23 +77,22 @@ class TestWhoamiReads:
         summaries = {}
         for conv in (kernel, user, kernel_child):
             data = json.loads(_read(core, conv, "$whoami"))
-            summaries[conv.cid] = data
-            assert data["cid"] == conv.cid
-            assert data["uid"] == conv.uid
+            summaries[conv.uid] = data
+            assert "cid" not in data and "uid" not in data
             assert data["mode"] == conv.caps.mode
-            assert data["identity"] == conv.identity
+            assert data["identity"] == conv.path
             assert data["tools"] == sorted(conv.caps.tools)
             assert data["imports"]["base"] == ["math", "json", "re"]
             assert data["roots"]["whoami"] == {"core": True}
             assert set(data) == set(WHOAMI_DEFAULT_FIELDS)
 
-        assert summaries[kernel.cid]["uid"] != summaries[user.cid]["uid"]
+        assert summaries[kernel.uid]["identity"] != summaries[user.uid]["identity"]
 
     def test_single_fields_and_unknowns(self):
         core, kernel = _core()
         user = _create(core, kernel, {"mode": "user"})
-        assert _read(core, user, "$whoami.cid") == str(user.cid)
-        assert _read(core, user, "$whoami.uid") == user.uid
+        assert _read(core, user, "$whoami.uid").startswith("Error:")
+        assert _read(core, user, "$whoami.identity") == user.path
         assert _read(core, user, "$whoami.mode") == "user"
         assert json.loads(_read(core, user, "$whoami.groups")) == []
         assert json.loads(_read(core, user, "$whoami.tools")) == sorted(user.caps.tools)
@@ -115,8 +114,8 @@ class TestWhoamiReads:
         core, kernel = _core()
         user = _create(core, kernel, {"mode": "user"})
         assert _write(core, user, "$whoami").startswith("Error:")
-        assert _write(core, user, "$whoami.cid", "99").startswith("Error:")
-        assert _read(core, user, "$whoami.cid") == str(user.cid)
+        assert _write(core, user, "$whoami.identity", "99").startswith("Error:")
+        assert _read(core, user, "$whoami.identity") == user.path
 
     def test_without_caller_context_returns_no_conversation_data(self):
         core, kernel = _core()
@@ -124,7 +123,7 @@ class TestWhoamiReads:
         text = core.unwrap("$whoami", for_llm=True)
         assert "uid" not in text
         with pytest.raises(VMMemoryError):
-            core.unwrap("$whoami.uid", for_llm=False)
+            core.unwrap("$whoami.identity", for_llm=False)
         direct = core.unwrap("$whoami", for_llm=False, space=user.caps.space())
         assert not isinstance(direct, str)
 
@@ -133,11 +132,11 @@ class TestWhoamiFields:
     def test_field_list_filters_summary_and_single_fields(self):
         core, kernel = _core()
         user = _create(core, kernel, {
-            "mode": "user", "whoami_fields": ["cid", "roots"],
+            "mode": "user", "whoami_fields": ["identity", "roots"],
         })
         summary = json.loads(_read(core, user, "$whoami"))
-        assert set(summary) == {"cid", "roots"}
-        assert _read(core, user, "$whoami.cid") == str(user.cid)
+        assert set(summary) == {"identity", "roots"}
+        assert _read(core, user, "$whoami.identity") == user.path
         assert _read(core, user, "$whoami.uid").startswith("Error:")
         assert _read(core, user, "$whoami.tools").startswith("Error:")
         assert "可用字段" not in _read(core, user, "$whoami.uid")
@@ -145,18 +144,18 @@ class TestWhoamiFields:
     def test_child_inherits_or_narrows_parent_fields(self):
         core, kernel = _core()
         parent = _create(core, kernel, {
-            "mode": "user", "whoami_fields": ["cid", "mode"],
+            "mode": "user", "whoami_fields": ["identity", "mode"],
         })
         node = _program_without_caps(core, "child_program")
-        assert _derive_child_caps(core, parent, core.mem["child_program"], is_sub=False).whoami_fields == frozenset({"cid", "mode"})
+        assert _derive_child_caps(core, parent, core.mem["child_program"], is_sub=False).whoami_fields == frozenset({"identity", "mode"})
 
-        _program(core, "narrow_program", {"mode": "user", "whoami_fields": ["cid"]})
-        assert _derive_child_caps(core, parent, core.mem["narrow_program"], is_sub=False).whoami_fields == frozenset({"cid"})
+        _program(core, "narrow_program", {"mode": "user", "whoami_fields": ["identity"]})
+        assert _derive_child_caps(core, parent, core.mem["narrow_program"], is_sub=False).whoami_fields == frozenset({"identity"})
 
         _program(core, "empty_program", {"mode": "user", "whoami_fields": []})
         assert _derive_child_caps(core, parent, core.mem["empty_program"], is_sub=False).whoami_fields == frozenset()
 
-        _program(core, "wide_program", {"mode": "user", "whoami_fields": ["cid", "mode", "tools"]})
+        _program(core, "wide_program", {"mode": "user", "whoami_fields": ["identity", "mode", "tools"]})
         with pytest.raises(VMMemoryError) as ei:
             _derive_child_caps(core, parent, core.mem["wide_program"], is_sub=False)
         assert "不可超出父对话" in str(ei.value)
@@ -177,14 +176,15 @@ class TestWhoamiFields:
         core.mem["ws"] = MetaDict(data={"x": "v"})
         core.root_registry["work"] = ("ws",)
         user = _create(core, kernel, {
-            "mode": "user", "roots": ["work"], "whoami_fields": ["cid"],
+            "mode": "user", "roots": ["work"], "whoami_fields": ["identity"],
         })
         summary = json.loads(_read(core, user, "$caps"))
-        assert set(summary) == {"cid"}
+        assert set(summary) == {"identity"}
+        assert summary["identity"] == user.path
         assert _read(core, user, "$caps.work").startswith("Error:")
         assert _read(core, user, "$caps.roots").startswith("Error:")
         # 同一台设备给内核管理面的其他对话仍是完整能力摘要。
-        global_caps = json.loads(_read(core, kernel, f"$MEM.caps.{user.cid}"))
+        global_caps = json.loads(_read(core, kernel, f"$MEM.caps.{user.path}"))
         assert global_caps["mode"] == "user" and "tools" in global_caps
 
     def test_old_caps_root_shortcut_survives_when_roots_allowed(self):
@@ -201,47 +201,46 @@ class TestWhoamiFields:
 class TestWhoamiPersistence:
     def test_dynamic_roots_replacement_keeps_whoami(self):
         core, kernel = _core()
-        user = _create(core, kernel, {"mode": "user", "whoami_fields": ["cid"]})
+        user = _create(core, kernel, {"mode": "user", "whoami_fields": ["identity"]})
         core.mem["lib"] = MetaDict(data={})
-        core.set_conversation_roots(user.cid, {"lib": ["lib"]})
+        core.set_conversation_roots(user.uid, {"lib": ["lib"]})
         assert user.caps.roots["whoami"] == ("whoami",)
         assert core.core_roots(user)["whoami"] == ("whoami",)
-        assert _read(core, user, "$whoami.cid") == str(user.cid)
-        assert set(json.loads(_read(core, user, "$whoami"))) == {"cid"}
+        assert _read(core, user, "$whoami.identity") == user.path
+        assert set(json.loads(_read(core, user, "$whoami"))) == {"identity"}
 
     def test_capability_roundtrip_and_old_default(self):
         from avm.capabilities import caps_from_dict, caps_to_dict
 
-        caps = Capability(mode="user", roots={}, whoami_fields=["cid", "tools"])
+        caps = Capability(mode="user", roots={}, whoami_fields=["identity", "tools"])
         data = caps_to_dict(caps)
-        assert data["whoami_fields"] == ["cid", "tools"]
+        assert data["whoami_fields"] == ["identity", "tools"]
         assert data["roots"]["whoami"] == ["whoami"]
         assert caps_from_dict(data) == caps
         assert caps_from_dict({"mode": "user", "roots": {}}).whoami_fields == WHOAMI_DEFAULT_FIELDS
-        assert caps.copy().whoami_fields == frozenset({"cid", "tools"})
+        assert caps.copy().whoami_fields == frozenset({"identity", "tools"})
 
     def test_snapshot_restore_keeps_fields_and_caller_context(self):
         core, kernel = _core()
-        user = _create(core, kernel, {"mode": "user", "whoami_fields": ["cid"]})
+        user = _create(core, kernel, {"mode": "user", "whoami_fields": ["identity"]})
         restored = Core()
         restore(restored, snapshot(core))
 
-        restored_user = restored.get_conversation(user.cid)
-        assert restored_user.caps.whoami_fields == frozenset({"cid"})
+        restored_user = restored.get_conversation(user.uid)
+        assert restored_user.caps.whoami_fields == frozenset({"identity"})
         assert restored_user.caps.roots["whoami"] == ("whoami",)
-        assert json.loads(_read(restored, restored_user, "$whoami")) == {"cid": user.cid}
+        assert json.loads(_read(restored, restored_user, "$whoami")) == {"identity": user.path}
 
-        restored_kernel = restored.get_conversation(kernel.cid)
+        restored_kernel = restored.get_conversation(kernel.uid)
         data = json.loads(_read(restored, restored_kernel, "$whoami"))
-        assert data["cid"] == kernel.cid
-        assert data["uid"] == kernel.uid
+        assert data["identity"] == kernel.path
 
     def test_checkpoint_roundtrip_keeps_fields_and_root(self):
         core, kernel = _core()
-        user = _create(core, kernel, {"mode": "user", "whoami_fields": ["cid"]})
+        user = _create(core, kernel, {"mode": "user", "whoami_fields": ["identity"]})
         restored = Conversation.from_checkpoint(
             json.loads(json.dumps(user.to_checkpoint()))
         )
-        assert restored.caps.whoami_fields == frozenset({"cid"})
+        assert restored.caps.whoami_fields == frozenset({"identity"})
         assert restored.caps.roots["whoami"] == ("whoami",)
         assert restored.caps == user.caps

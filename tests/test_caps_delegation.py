@@ -37,7 +37,7 @@ def _core():
     core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     core.mem["para"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "user", para_ref="$MEM.model_params")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 
@@ -68,9 +68,9 @@ def _call_maybe(core, conv, cmd, args, call_id="c1"):
     return conv.user_batch.tool_responses[-1].content
 
 
-def _created_cid(text):
-    assert text.startswith("Success created: cid="), text
-    return int(text.split("=")[-1])
+def _created_path(text):
+    assert text.startswith("Success created: "), text
+    return text.split(": ", 1)[1]
 
 
 def _user_conv(core, roots=None, tools=None, groups=()):
@@ -125,8 +125,8 @@ class TestChildCaps:
     def test_legacy_program_without_caps_inherits_full_kernel(self):
         core, conv = _core()
         _program(core, caps=None)
-        cid = _created_cid(_call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"}))
-        child = core.get_conversation(cid)
+        path = _created_path(_call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"}))
+        child = core.get_conversation_by_path(path)
         assert child.caps == default_kernel_caps()
 
     def test_user_mode_grants_groups_roots_tools(self):
@@ -140,7 +140,7 @@ class TestChildCaps:
             "tools": ["memory_read"],
         })
         text = _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
-        child = core.get_conversation(_created_cid(text))
+        child = core.get_conversation_by_path(_created_path(text))
         assert child.caps.mode == MODE_USER
         assert child.caps.groups == ("worker",)
         assert child.caps.roots["lib"] == ("lib",)
@@ -194,7 +194,7 @@ class TestChildCaps:
             "system_ref": "$prog", "user_ref": "$utext", "para_ref": "$para",
         })
         # create_sub 成功没有成功响应（父进入休眠）；亚对话应存在且继承根
-        subs = [c for c in core._conv_by_cid.values() if c.is_sub]
+        subs = [c for c in core._live_by_uid.values() if c.is_sub]
         assert len(subs) == 1
         assert subs[0].caps.mode == MODE_USER
         assert subs[0].caps.roots["work"] == ("ws",)
@@ -282,6 +282,6 @@ class TestInitCaps:
 
         path = self._image(tmp_path, {"mode": "kernel", "tools": ["memory_read"]})
         core = load_image(Core(), path)
-        root = core.get_conversation(0)
+        root = next(c for c in core.conversations.values() if c.name == "init")
         assert root.caps.mode == MODE_KERNEL
         assert root.caps.tools == frozenset({"memory_read"})

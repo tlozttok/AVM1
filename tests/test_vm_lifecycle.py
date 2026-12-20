@@ -15,7 +15,7 @@ import pytest
 
 from avm.persistence.boot import boot
 from avm.console import Console, ConsoleConflict
-from avm.core import Core, PANEL_CID
+from avm.core import Core, PANEL_UID
 from avm.exceptions import KernelPanic
 from avm.image import ImageError, load_image
 from avm.persistence.journal import Journal, JournalError
@@ -219,7 +219,7 @@ class TestResume:
         assert resumed.active_conversation_id() == mine.active_conversation_id()
         assert resumed.ready_ids() == mine.ready_ids()
         assert resumed.dormant_ids() == mine.dormant_ids()
-        assert resumed._next_cid == mine._next_cid
+        assert resumed._next_uid == mine._next_uid
         assert resumed._journal_seq == mine._journal_seq == 4
         assert resumed.journal.last_seq() == 4
         assert resumed.journal_generation == 1, "resume 续当前代际"
@@ -270,7 +270,7 @@ class TestReboot:
         core.snapshot_to(out_path(image, "run.snapshot.json"))
         run_turns(core, 4)
         assert core.mem["made"] == "tail"
-        assert set(core._conv_by_cid) == {0, 1}
+        assert len(core._live_by_uid) == 2
         assert core._journal_seq == 6
         return image, core
 
@@ -282,8 +282,8 @@ class TestReboot:
         # 没有被重放：对话只剩 init 重建的一条。
         assert rebooted.mem["src"] == "v1"
         assert rebooted.mem["made"] == "tail"
-        assert set(rebooted._conv_by_cid) == {0}, "reboot 不保留对话，init 从空闲池重建"
-        assert rebooted._next_cid == 1
+        assert len(rebooted._live_by_uid) == 1, "reboot 不保留对话，init 重建"
+        assert rebooted._next_uid == 3
         assert rebooted.recovery["mode"] == "reboot"
         assert rebooted.recovery["source"] == "snapshot"
         assert rebooted.recovery["world_source"] == "snapshot+journal"
@@ -378,7 +378,7 @@ class TestReset:
 
         assert reset.mem["src"] == "hello"
         assert "made" not in reset.mem
-        assert sorted(reset._conv_by_cid) == [0]
+        assert len(reset._live_by_uid) == 1
         assert reset._journal_seq == 0
         assert reset.journal.last_seq() == 0
         assert reset.journal_generation == 2
@@ -515,34 +515,29 @@ class TestGuestPrograms:
         image = _guest_image(tmp_path)
         core = boot(image, mode="reset", refresh_models=False)
 
-        assert core.guest_roles == {
-            "resume": {"cid": 1, "entry": "yield from resume()", "kind": "python"},
-            "idle": {"cid": 2, "entry": "yield from idle()", "kind": "python"},
-            "shutdown": {"cid": 3, "entry": "yield from shutdown()",
-                         "kind": "python"},
-        }
-        assert core.interrupts.vectors == {"resume": 1, "idle": 2, "shutdown": 3}
-        for role, cid in (("resume", 1), ("idle", 2), ("shutdown", 3)):
-            conv = core.get_conversation(cid)
+        assert set(core.guest_roles) == {"resume", "idle", "shutdown"}
+        uids = {role: info["uid"] for role, info in core.guest_roles.items()}
+        assert core.interrupts.vectors == uids
+        for role, uid in uids.items():
+            conv = core.get_conversation(uid)
             assert conv.attrs["guest_role"] == role
             assert conv.is_python
             assert conv.name == f"guest-{role}"
-        assert 1 in core.dormant_ids(), "resume 角色冷启动不主动运行"
-        assert 2 in core.dormant_ids() and 3 in core.dormant_ids()
-        assert core.recovery["guest_programs"] == {"resume": 1, "idle": 2, "shutdown": 3}
+            assert uid in core.dormant_ids()
+        assert core.recovery["guest_programs"] == uids
 
     def test_closing_role_revokes_vector_and_shutdown_budget(self, tmp_path):
         image = _guest_image(tmp_path, roles=("resume", "shutdown"))
         core = boot(image, mode="reset", refresh_models=False)
-        shutdown_cid = core.guest_roles["shutdown"]["cid"]
+        shutdown_uid = core.guest_roles["shutdown"]["uid"]
         assert core.begin_shutdown_budget() is True
-        assert core.shutdown_cid == shutdown_cid
+        assert core.shutdown_uid == shutdown_uid
 
-        core._close_conversation(shutdown_cid)
+        core._close_conversation(shutdown_uid)
 
         assert "shutdown" not in core.interrupts.vectors
         assert "shutdown" not in core.guest_roles
-        assert core.shutdown_cid is None
+        assert core.shutdown_uid is None
         assert core.begin_shutdown_budget() is False
 
     def test_resume_finds_guest_conversations_by_attrs(self, tmp_path):
@@ -553,11 +548,11 @@ class TestGuestPrograms:
         core.snapshot_to(out_path(image, "run.snapshot.json"))
 
         resumed = boot(image, mode="resume", refresh_models=False)
-        assert {role: info["cid"] for role, info in resumed.guest_roles.items()} == {
-            "resume": 1, "idle": 2, "shutdown": 3,
-        }
-        assert resumed.interrupts.vectors == {"resume": 1, "idle": 2, "shutdown": 3}
-        assert resumed.get_conversation(2).attrs["guest_role"] == "idle"
+        uids = {role: info["uid"] for role, info in resumed.guest_roles.items()}
+        assert set(uids) == {"resume", "idle", "shutdown"}
+        assert resumed.interrupts.vectors == uids
+        idle = resumed.get_conversation(uids["idle"])
+        assert idle.attrs["guest_role"] == "idle"
 
     def test_resume_missing_guest_role_is_refused(self, tmp_path):
         image = _guest_image(tmp_path)
@@ -582,14 +577,16 @@ class TestGuestPrograms:
         run_turns(core, 4)
         core.snapshot_to(out_path(image, "run.snapshot.json"))
         rebooted = boot(image, mode="reboot", refresh_models=False)
-        # reboot 只保留世界、不保留对话；cid 从空闲池重新分配（init 0，guest 1/2/3）。
-        assert rebooted.guest_roles == {
-            "resume": {"cid": 1, "entry": "yield from resume()", "kind": "python"},
-            "idle": {"cid": 2, "entry": "yield from idle()", "kind": "python"},
-            "shutdown": {"cid": 3, "entry": "yield from shutdown()", "kind": "python"},
-        }
-        assert rebooted.get_conversation(1).attrs["guest_role"] == "resume"
-        assert rebooted.get_conversation(0).name == "init"
+        # reboot 只保留世界、不保留对话；uid 在新代际重新分配。
+        assert set(rebooted.guest_roles) == {"resume", "idle", "shutdown"}
+        for role, info in rebooted.guest_roles.items():
+            conv = rebooted.get_conversation(info["uid"])
+            assert conv.attrs["guest_role"] == role
+            assert info["entry"] == f"yield from {role}()"
+            assert info["kind"] == "python"
+        assert rebooted.get_conversation(rebooted.guest_roles["resume"]["uid"]).attrs["guest_role"] == "resume"
+        init = next(c for c in rebooted.conversations.values() if c.name == "init")
+        assert init is not None
 
     def test_declaration_validation(self, tmp_path):
         image = write_image(tmp_path)
@@ -629,7 +626,7 @@ class TestIdleIsFatal:
         # idle 角色确实收到了中断并执行了程序
         assert core.mem["markers"]["idle_ran"] == "1"
         assert core.interrupts.last_dispatch[0]["type"] == "idle"
-        assert core.interrupts.last_dispatch[0]["target"] == 2
+        assert core.interrupts.last_dispatch[0]["target"] == core.guest_roles["idle"]["uid"]
         assert core.monitor.frames(), "严重错误要留监测帧"
 
     def test_no_idle_role_panics(self, tmp_path):
@@ -643,7 +640,7 @@ class TestIdleIsFatal:
     def test_panel_active_is_not_idle(self):
         core = Core()
         core.ensure_operator_conversation()   # 面板等待输入：休眠、由中断唤醒
-        core.set_active(PANEL_CID)          # 面板回合进行中
+        core.set_active(PANEL_UID)          # 面板回合进行中
         assert not core._idle_now(), "活跃对话（含面板等待输入）不算空闲"
         core.set_active(None)
         assert core._idle_now(), "没有活跃/就绪/待派发中断才是空闲"
@@ -679,7 +676,7 @@ class TestShutdownInterrupt:
             assert any(record["type"] == "shutdown"
                        for record in core.interrupts.last_dispatch or [])
             # 监督程序跑完这一轮后系统回到空闲：执行权交给面板并阻塞。
-            _wait_for(lambda: core.active_conversation_id() == console.panel.cid,
+            _wait_for(lambda: core.active_conversation_id() == console.panel.uid,
                       message="监督程序结束后没有回到面板空闲态")
             assert thread.is_alive() and not errors
         finally:
@@ -700,7 +697,7 @@ class TestShutdownInterrupt:
 
         thread, errors = _run_in_thread(core)
         try:
-            _wait_for(lambda: core.active_conversation_id() == console.panel.cid,
+            _wait_for(lambda: core.active_conversation_id() == console.panel.uid,
                       message="没有 shutdown 角色时应停在面板空闲态")
             assert thread.is_alive(), "没有 shutdown 角色时不自行断电"
             assert not errors
@@ -736,7 +733,7 @@ class TestPowerBoundary:
         core.mem["sys"]["power"]["state"] = "off"
         core.run()
         # 存量 off 不触发断电：会话照常跑完
-        assert core._conv_by_cid[0].messages[-1].content == "hello"
+        assert next(iter(core._live_by_uid.values())).messages[-1].content == "hello"
         assert core._stop_requested is False
 
     def test_recovery_report_fields(self, tmp_path):
@@ -747,7 +744,7 @@ class TestPowerBoundary:
                        refresh_models=False)
         report = resumed.recovery
         for key in ("mode", "world_source", "snapshot_seq", "replayed",
-                    "generation", "next_cid", "guest_programs",
+                    "generation", "next_uid", "guest_programs",
                     "interrupt_vectors", "last_exit", "journal_sync",
                     "durable_seq"):
             assert key in report
@@ -783,7 +780,7 @@ class TestConsoleShutdownRequest:
         assert core.interrupts.pending_types() == ["shutdown"]
 
         core.interrupts.dispatch()
-        assert core.active_conversation_id() == core.guest_roles["shutdown"]["cid"]
+        assert core.active_conversation_id() == core.guest_roles["shutdown"]["uid"]
         for _ in range(20):
             if core.active_conversation_id() is None:
                 break
@@ -796,7 +793,7 @@ class TestConsoleShutdownRequest:
     def test_panel_blocked_gets_end_action_on_shutdown(self, tmp_path):
         """空闲态面板阻塞在操作员通道上：关机要结束它这一轮才能派发中断。"""
         core, console = self._console(tmp_path)
-        core.set_active(console.panel.cid)
+        core.set_active(console.panel.uid)
         response = console.request_shutdown()
 
         assert response["interrupt"] == "shutdown"
@@ -859,6 +856,6 @@ class TestModeValidation:
         core = boot(image, refresh_models=False)
         assert core.recovery["mode"] == "auto"
         assert core.recovery["source"] == "cold", "auto 无快照时等价 reset"
-        assert sorted(core._conv_by_cid) == [0]
+        assert len(core._live_by_uid) == 1
         assert core.journal_generation == 1
         assert core._journal_seq == 0

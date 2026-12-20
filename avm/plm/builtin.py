@@ -248,9 +248,9 @@ PYTHON_TOOL_SPECS = {
     "edit_metadata": (("ref", "type"), ("key", "value")),
     "create_cmd": (("system_ref", "para_ref"), ("space_path", "member_name")),
     "create_sub": (("system_ref", "user_ref", "para_ref"), ("space_path", "member_name")),
-    "send_instruction": (("cid", "content"), ()),
-    "close_conversation": (("uid",), ()),
-    "listen_event": (("action",), ("ref", "changes", "port", "source", "op", "policy", "assessors")),
+    "send_instruction": (("target", "content"), ()),
+    "close_conversation": (("target",), ()),
+    "listen_event": (("action",), ("ref", "log", "changes", "op", "phase", "target", "handler_ref", "params")),
 }
 
 
@@ -642,12 +642,12 @@ def _tool_edit_metadata(ref, type, key=None, value=None):
     return (yield ("edit_metadata", arguments))
 
 
-def _tool_send_instruction(cid, content):
-    return (yield ("send_instruction", {"cid": cid, "content": content}))
+def _tool_send_instruction(target, content):
+    return (yield ("send_instruction", {"target": target, "content": content}))
 
 
-def _tool_close_conversation(uid):
-    return (yield ("close_conversation", {"uid": uid}))
+def _tool_close_conversation(target):
+    return (yield ("close_conversation", {"target": target}))
 
 
 def _tool_create_cmd(system_ref, para_ref, space_path=None, member_name=None):
@@ -670,12 +670,12 @@ def _tool_create_sub(system_ref, user_ref, para_ref, space_path=None, member_nam
     return (yield ("create_sub", arguments))
 
 
-def _tool_listen_event(action, ref=None, changes=None, port=None, source=None,
-                       op=None, policy=None, assessors=None):
+def _tool_listen_event(action, ref=None, log=None, changes=None, op=None,
+                       phase=None, target=None, handler_ref=None, params=None):
     arguments = {"action": action}
-    for key, value in (("ref", ref), ("changes", changes), ("port", port),
-                       ("source", source), ("op", op), ("policy", policy),
-                       ("assessors", assessors)):
+    for key, value in (("ref", ref), ("log", log), ("changes", changes), ("op", op),
+                       ("phase", phase), ("target", target), ("handler_ref", handler_ref),
+                       ("params", params)):
         if value is not None:
             arguments[key] = value
     return (yield ("listen_event", arguments))

@@ -15,10 +15,10 @@
 
 - `auto`（默认）：快照可读则等价 `resume`，否则等价 `reset`。没有"镜像 + 日志重放"
   的冷启动路径：对话态只能从快照恢复。
-- `resume`：最近重启快照 + 日志尾部重放；恢复对话/监听器/调度/`_next_cid`；不跑 init；
+- `resume`：最近重启快照 + 日志尾部重放；恢复对话/事件树与最终处理器/调度/`next_uid`；不跑 init；
   续当前日志代际。没有可读快照拒绝启动（日志不能单独重建对话）。
 - `reboot`：世界 = 最近快照的世界段（内存/安全配置/para/设备来源表）+ 日志尾部里的
-  世界类效果重放（对话态效果跳过）；对话/监听器/调度全部丢弃，init 重跑，`_next_cid`
+  世界类效果重放（对话态效果跳过）；对话/事件树与最终处理器/调度全部丢弃，init 重跑，`next_uid`
   来自快照；归档当前代际日志、开新代际。没有可读快照拒绝启动并提示 `reset`。
 - `reset`：原始镜像；归档当前代际日志（与快照）、开新代际。
 
@@ -269,7 +269,7 @@ def _new_recovery(mode: str, last_exit: str) -> dict:
         "journal_sync": "each",
         "durable_seq": 0,
         "restored": {},
-        "next_cid": 0,
+        "next_uid": 1,
         "guest_programs": {},
         "interrupt_vectors": {},
         "last_exit": last_exit,   # normal / forced / unknown（供 OS/操作员判读）
@@ -278,11 +278,11 @@ def _new_recovery(mode: str, last_exit: str) -> dict:
 
 
 def _finish_recovery(core: Core, recovery: dict) -> dict:
-    """补齐运行期事实（代际/cid/guest 向量）并打印报告；写回 core.recovery。"""
+    """补齐运行期事实（代际/uid/guest 向量）并打印报告；写回 core.recovery。"""
     recovery["generation"] = int(getattr(core, "journal_generation", 1) or 1)
-    recovery["next_cid"] = int(core.next_cid)
+    recovery["next_uid"] = int(core.next_uid)
     recovery["guest_programs"] = {
-        role: info["cid"] for role, info in (core.guest_roles or {}).items()
+        role: info["uid"] for role, info in (core.guest_roles or {}).items()
     }
     recovery["interrupt_vectors"] = dict(core.interrupts.vectors)
     recovery["journal_sync"] = getattr(core, "journal_sync", "each")
@@ -303,7 +303,7 @@ def _print_recovery(recovery: dict) -> None:
     if recovery.get("world_effects"):
         line += f"（世界效果 {recovery['world_effects']} 条）"
     line += (
-        f" 代际={recovery['generation']} next_cid={recovery['next_cid']} "
+        f" 代际={recovery['generation']} next_uid={recovery['next_uid']} "
         f"日志同步={recovery.get('journal_sync', 'each')} "
         f"已同步seq={recovery.get('durable_seq', 0)} "
         f"上次退出={recovery['last_exit']}"
@@ -499,11 +499,11 @@ def _require_snapshot(path: Optional[str], mode: str) -> dict:
         ) from e
 
 
-def _next_cid_from(doc: dict) -> int:
-    value = doc.get("next_cid")
+def _next_uid_from(doc: dict) -> int:
+    value = doc.get("next_uid")
     if isinstance(value, int) and not isinstance(value, bool):
         return value
-    return 0
+    return 1
 
 
 def _restored_counts(core: Core) -> dict:
@@ -552,8 +552,8 @@ def _boot_reboot(image_path: str, snapshot_path: str, journal_path: Optional[str
     generation = _snapshot_generation(doc)
     snapshot_seq = int(doc.get("seq", 0) or 0)
     core = Core(services=services)
-    # 快照的 cid 计数先就位：init 与 guest 程序按它继续分配 cid（世界重建不重置编号）。
-    core.restore_next_cid(_next_cid_from(doc))
+    # 快照的 uid 计数先就位：init 与 guest 程序按它继续分配 uid。
+    core.restore_next_uid(_next_uid_from(doc))
     load_image(core, image_path, host_flags=host_flags, restore=True)
     try:
         restore_world(core, doc)

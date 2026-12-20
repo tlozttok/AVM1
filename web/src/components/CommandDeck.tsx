@@ -16,12 +16,12 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 interface Props {
-  cid: number
+  uid: string
   conversations: ConversationBrief[]
   status: SystemStatus
   frames: FrameState
   onRefreshState: () => void
-  onClosed: (cid: number) => void
+  onClosed: (uid: string) => void
 }
 
 function lineClass(line: TranscriptLine): string {
@@ -42,19 +42,19 @@ function lineClass(line: TranscriptLine): string {
 /**
  * 命令台：选中对话的历史 + 一行输入。
  *
- * 发送 = 以面板对话 cid -1 的身份 `send_instruction`，随后 `resume` 让出执行权，
+ * 发送 = 以面板对话（操作员）的身份 `send_instruction` 到目标空间路径，随后 `resume` 让出执行权，
  * 目标跑完把回复写进自己的历史；历史在消息计数变化时重取，正在执行的外部输入
  * （user_batch）单列成「已投递、待执行」。
  */
 export default function CommandDeck({
-  cid,
+  uid,
   conversations,
   status,
   frames,
   onRefreshState,
   onClosed,
 }: Props) {
-  const conv = conversations.find((item) => item.cid === cid) ?? null
+  const conv = conversations.find((item) => item.uid === uid) ?? null
   const messageCount = conv?.messages ?? 0
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
@@ -72,7 +72,7 @@ export default function CommandDeck({
   // 历史在「消息计数变化」时重取：轮询已经在 1s 节拍上带 messages，不额外起轮询。
   useEffect(() => {
     const controller = new AbortController()
-    apiGet<ConversationDetail>(`/api/conversations/${cid}`, controller.signal)
+    apiGet<ConversationDetail>(`/api/conversations/${encodeURIComponent(uid)}`, controller.signal)
       .then((next) => {
         setDetail(next)
         setDetailError(null)
@@ -82,13 +82,13 @@ export default function CommandDeck({
         setDetailError(describeError(err))
       })
     return () => controller.abort()
-  }, [cid, messageCount, refreshToken])
+  }, [uid, messageCount, refreshToken])
 
   const { lines, hidden } = useMemo(() => transcriptLines(detail), [detail])
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight
-  }, [lines.length, cid])
+  }, [lines.length, uid])
 
   // 投递结果：responded 后重取历史（待执行输入立刻出现），no_response 是未知工具的既有路径。
   useEffect(() => {
@@ -115,7 +115,7 @@ export default function CommandDeck({
       setConfirmClose(false)
       onRefreshState()
       if ((trace.content ?? '').includes('已关闭')) {
-        onClosed(cid)
+        onClosed(uid)
       } else {
         setError(trace.content ?? '关闭失败')
       }
@@ -125,7 +125,7 @@ export default function CommandDeck({
       setNote('已提交：Core 没有回工具响应（未知工具或缺响应）')
       onRefreshState()
     }
-  }, [closeId, traces, onRefreshState, onClosed, cid])
+  }, [closeId, traces, onRefreshState, onClosed, uid])
 
   const send = async () => {
     const content = text.trim()
@@ -134,7 +134,7 @@ export default function CommandDeck({
     setError(null)
     setNote(null)
     try {
-      const receipt = await submit(sendInstruction(cid, content))
+      const receipt = await submit(sendInstruction(conv?.path ?? uid, content))
       setText('')
       setSentId(receipt.id)
       if (receipt.warning) setNote(receipt.warning)
@@ -156,7 +156,7 @@ export default function CommandDeck({
     setError(null)
     setNote(null)
     try {
-      const receipt = await submit(closeConversation(conv.uid))
+      const receipt = await submit(closeConversation(conv.path))
       setCloseId(receipt.id)
     } catch (err) {
       setError(describeError(err))
@@ -171,18 +171,18 @@ export default function CommandDeck({
   return (
     <section className="workbench-view command-deck" data-testid="command-deck">
       <header className="workbench-head">
-        <span className="workbench-title mono">{conv?.name ?? conv?.identity ?? `cid ${cid}`}</span>
-        <span className="chip mono">cid {cid}</span>
+        <span className="workbench-title mono">{conv?.name ?? conv?.identity ?? conv?.path ?? uid}</span>
+        <span className="chip mono">{conv?.path ?? uid}</span>
         <span className="chip">{conv?.is_python ? 'python' : 'LLM'}</span>
         <span className={`chip status-${conv?.status ?? 'unknown'}`}>
           {STATUS_LABEL[conv?.status ?? 'unknown']}
         </span>
         <span className="workbench-spacer" />
-        <span className="workbench-note">操作员以 <code>cid -1</code> 身份发 <code>send_instruction</code></span>
+        <span className="workbench-note">操作员以面板对话身份向 <code>{conv?.path ?? uid}</code> 发 <code>send_instruction</code></span>
         {confirmClose ? (
           <span className="workbench-confirm">
             <span>
-              关闭 {conv?.name ?? conv?.identity ?? `cid ${cid}`}（uid {conv?.uid ?? '—'}）？
+              关闭 {conv?.name ?? conv?.identity ?? conv?.path ?? uid}（uid {conv?.uid ?? '—'}）？
               关闭后不可再调度。
             </span>
             <button

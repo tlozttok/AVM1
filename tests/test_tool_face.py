@@ -16,7 +16,7 @@ def _core():
     core = Core()
     core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "test"}, ctrl={"type": "para"})
     conv = core.start("sys", "user", para_ref="$MEM.model_params")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 
@@ -60,7 +60,7 @@ class TestDispatchAuthorization:
                                tools=["memory_read"])
         text = _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.model_params"})
         assert text.startswith("Error:") and "未授权" in text
-        assert len(core._conv_by_cid) == 1  # 没有创建子对话
+        assert len(core._live_by_uid) == 1  # 没有创建子对话
 
     def test_granted_tool_still_works(self):
         core, conv = _core()

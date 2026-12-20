@@ -33,8 +33,12 @@ def load_core():
     return core
 
 
+def _init(core):
+    return next(c for c in core.conversations.values() if c.name == "init")
+
+
 def builder_conversation(core):
-    init = core.get_conversation(0)
+    init = _init(core)
     assert init is not None, "base 镜像应创建 init 对话"
     return _build_conversation(
         core,
@@ -50,13 +54,13 @@ def send(core, conv, spec):
     """投递一条规格，跑到构造器对话休眠；返回 (摘要, 回合数)。"""
     content = spec if isinstance(spec, str) else json.dumps(spec, ensure_ascii=False)
     conv.append_user_message(content)
-    if conv.cid in core.dormant_ids():
-        core.remove_dormant(conv.cid)
+    if conv.uid in core.dormant_ids():
+        core.remove_dormant(conv.uid)
     rounds = 0
-    while conv.cid not in core.dormant_ids():
+    while conv.uid not in core.dormant_ids():
         if rounds >= 500:
             raise AssertionError("构造器对话没有在回合上限内休眠")
-        core.set_active(conv.cid)
+        core.set_active(conv.uid)
         core.advance_conversation()
         rounds += 1
     return json.loads(conv.messages[-1].content), rounds
@@ -83,8 +87,7 @@ CREATE_SPEC = {
             "type": "handler",
             "path": "$MEM.handlers.h",
             "name": "h",
-            "content": "def handle(event):\n    return {'action': 'allow'}\n",
-            "condition": {"events": ["memory_write"], "phase": ["before"]},
+            "content": "def handle(view):\n    return {}\n",
         },
         {
             "type": "para",
@@ -161,10 +164,8 @@ def test_create_builds_all_node_kinds_end_to_end():
 
     handler = core.unwrap("$MEM.handlers.h", for_llm=False)
     assert handler.get_ctrl() == {"type": "handler"}
-    condition = json.loads(core.unwrap("$MEM.handlers.h.condition", for_llm=False))
-    assert condition == {"events": ["memory_write"], "phase": ["before"]}
     assert core.unwrap("$MEM.handlers.h.name", for_llm=False) == "h"
-    # handler 节点仍可带说明性 condition 数据；新事件树不读取它。
+    # 事件挂载与最终处理器由 listen_event 管理，handler 节点不再携带 condition。
 
     para = core.unwrap("$MEM.sys.para.builder_test", for_llm=False)
     assert para.get_ctrl() == {"type": "para"}
@@ -172,7 +173,7 @@ def test_create_builds_all_node_kinds_end_to_end():
     assert core.unwrap("$MEM.sys.para.builder_test.temperature", for_llm=False) == "0.2"
 
     # 构造出的 python 程序 + para 能真的建出对话：节点不只字段齐全，机制上也合法。
-    init = core.get_conversation(0)
+    init = _init(core)
     child = _build_conversation(
         core, "$MEM.programs.py", "$MEM.sys.para.builder_test",
         parent=init, is_sub=False, space=init.caps.space(),
@@ -254,7 +255,7 @@ def test_update_rewrites_existing_content_and_fills_missing_field():
     {"mode": "remove", "ops": []},
     {"ops": [{"type": "nope", "path": "$MEM.x"}]},
     {"ops": [{"type": "python", "path": "$MEM.x"}]},
-    {"ops": [{"type": "handler", "path": "$MEM.x", "content": "code"}]},
+    {"ops": [{"type": "handler", "path": "$MEM.x", "content": "code", "condition": {}}]},
     {"calls": [{"tool": "not_an_instruction", "arguments": {}}]},
     {"calls": [{"tool": "memory_read", "arguments": "not-an-object"}]},
 ])
@@ -262,13 +263,13 @@ def test_invalid_spec_returns_error_without_tool_calls(bad):
     core = load_core()
     conv = builder_conversation(core)
     conv.append_user_message(bad if isinstance(bad, str) else json.dumps(bad, ensure_ascii=False))
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     core.advance_conversation()
 
     # 一条用户消息 + 一条错误回执，没有 assistant 工具调用，也没有工具消息。
     assert [message.role for message in conv.messages] == ["system", "user", "assistant"]
     assert conv.messages[-1].content.startswith("错误: builder:")
-    assert conv.cid in core.dormant_ids()
+    assert conv.uid in core.dormant_ids()
     # 规格非法时不执行任何指令：目标路径没有被建出来。
     assert "x" not in core.unwrap("$MEM.sys", for_llm=False)
 
@@ -319,13 +320,13 @@ def test_builder_can_create_a_runnable_command_program():
     summary, _ = send(core, conv, spec)
     assert summary["ok"] is True
 
-    init = core.get_conversation(0)
+    init = _init(core)
     child = _build_conversation(
         core, "$MEM.sys.home.echo", "$MEM.sys.para.echo",
         parent=init, is_sub=False, space=init.caps.space(),
     )
     assert child.is_python is True
     child.append_user_message("hi")
-    core.set_active(child.cid)
+    core.set_active(child.uid)
     core.advance_conversation()
     assert child.messages[-1].content == "echo:hi"

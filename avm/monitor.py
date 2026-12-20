@@ -29,8 +29,8 @@ class Frame:
     seq: int
     ts: float
     lmu: Dict[str, Any]                 # result / reasoning / tool_calls / elapsed_ms / error
-    sched: Dict[str, Any]               # active_cid / ready_cids / dormant_cids / next_cid
-    conversations: Dict[int, Dict[str, Any]]  # cid -> state / msgs / batch
+    sched: Dict[str, Any]               # active_uid / ready_uids / dormant_uids
+    conversations: Dict[str, Dict[str, Any]]  # uid -> state / msgs / batch
 
 
 class Monitor:
@@ -105,10 +105,9 @@ class Monitor:
 
         sched_state = core.schedule_state()
         sched = {
-            "active_cid": sched_state["active"],
-            "ready_cids": sched_state["ready"],
-            "dormant_cids": sched_state["dormant"],
-            "next_cid": core.next_cid,
+            "active_uid": sched_state["active"],
+            "ready_uids": sched_state["ready"],
+            "dormant_uids": sched_state["dormant"],
         }
 
         ready_set = set(sched_state["ready"])
@@ -183,7 +182,7 @@ class Monitor:
         return list(self._frames)
 
     def trail(self, path: str) -> List[tuple]:
-        """单变量跨帧轨迹，如 "sched.active_cid"、"conversations.2.batch.tool_responses"。
+        """单变量跨帧轨迹，如 "sched.active_uid"、"conversations.2.batch.tool_responses"。
         返回 [(seq, value), ...]
         """
         return [(f.seq, self._get_path(f, path)) for f in self._frames]

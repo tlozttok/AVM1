@@ -68,6 +68,10 @@ class MockLMU:
         return resp
 
 
+
+def _init(core, name="init"):
+    return next(c for c in core._live_by_uid.values() if c.name == name)
+
 def _write(tmp_path, image, devices_code=None):
     if devices_code is not None:
         d = tmp_path / "devices"
@@ -194,13 +198,13 @@ class TestLoadImage:
         assert para.get_metadata() == "模型参数"
         assert core.para_ref == "$MEM.model_params"
 
-        conv = core.get_conversation(0)
+        conv = _init(core)
         assert conv.name == "init"
         assert conv.is_root
-        assert conv.cid == 0
+        assert conv.path == "~member"
         assert conv.messages[0].content == "sys"
         assert conv.messages[1].content == "hello"
-        assert 0 in core.ready_ids()
+        assert conv.uid in core.ready_ids()
 
         assert core.unwrap("$MEM.inputs") == "dummy:io"
 
@@ -209,7 +213,7 @@ class TestLoadImage:
         image["init"] = {"name": "boot", "system": "S", "user": "U"}
         path = _write(tmp_path, image, devices_code=DEVICE_CODE)
         core = load_image(Core(), path)
-        conv = core.get_conversation(0)
+        conv = _init(core, "boot")
         assert conv.name == "boot"
         assert conv.messages[0].content == "S"
         assert conv.messages[1].content == "U"
@@ -222,19 +226,19 @@ class TestLoadImage:
         path = _write(tmp_path, image, devices_code=DEVICE_CODE)
         core = load_image(Core(), path)
 
-        conv = core.get_conversation(0)
+        conv = _init(core, "speaker")
         assert conv.is_python is True
         assert conv.name == "speaker"
         assert conv.para_ref == "$MEM.plm_params"
         assert conv.is_root is True
         assert conv.messages[0].content == COMMAND_PROGRAM
         assert conv.messages[1].content == "hello"
-        assert core.ready_ids() == [0]
+        assert core.ready_ids() == [conv.uid]
 
         # 跑到底：镜像里没有 LLM 对话，这一跑不碰 API
         core.run()
         assert conv.messages[-1].content == "echo: hello"
-        assert 0 in core.dormant_ids()
+        assert conv.uid in core.dormant_ids()
 
     def test_init_python_requires_para_ref(self, tmp_path):
         """python 入口没有 para 引用：早报错，不拿顶层 LLM para 去撞命名空间校验。"""
@@ -254,7 +258,7 @@ class TestLoadImage:
         image["init"]["para_ref"] = "$MEM.other_params"
         path = _write(tmp_path, image, devices_code=DEVICE_CODE)
         core = load_image(Core(), path)
-        assert core.get_conversation(0).para_ref == "$MEM.other_params"
+        assert _init(core, "speaker").para_ref == "$MEM.other_params"
 
     def test_init_python_model_must_be_plm(self, tmp_path):
         """python 程序配 LLM 模型名：模型命名空间交叉校验拦住。"""
@@ -280,8 +284,9 @@ class TestLoadImage:
         }
         path = _write(tmp_path, image, devices_code=DEVICE_CODE)
         core = load_image(Core(), path)
-        assert core.get_conversation(0).para_ref == "$MEM.other_params"
-        assert core.get_conversation(0).is_python is False
+        conv = next(iter(core._live_by_uid.values()))
+        assert conv.para_ref == "$MEM.other_params"
+        assert conv.is_python is False
 
     def test_run_uses_para_ref_and_mock_lmu(self, tmp_path):
         path = _write(tmp_path, _sample_image(), devices_code=DEVICE_CODE)
@@ -425,17 +430,17 @@ class TestLoadImage:
         """启动时加载检查点：跳过 init，恢复的对话为 cid 0 且就绪（直接续跑）"""
         path = _write(tmp_path, _sample_image(), devices_code=DEVICE_CODE)
         core0 = load_image(Core(), path)
-        conv0 = core0.get_conversation(0)
+        conv0 = _init(core0)
         conv0.append_assistant_message("done")
         cp = tmp_path / "cp.json"
-        core0.save_conversation(conv0.cid, str(cp))
+        core0.save_conversation(conv0.uid, str(cp))
 
         core = load_image(Core(), path, checkpoint_in=str(cp))
 
-        assert len(core._conv_by_cid) == 1  # init 被跳过，只有恢复的对话
-        restored = core.get_conversation(0)
+        assert len(core._live_by_uid) == 1  # init 被跳过，只有恢复的对话
+        restored = _init(core)
         assert restored.name == "init"
-        assert restored.cid in core.ready_ids()
+        assert restored.uid in core.ready_ids()
         assert restored.to_api_messages()[-1]["content"] == "done"
 
     def test_checkpoint_in_missing_file(self, tmp_path):
@@ -563,7 +568,7 @@ class TestImagePlms:
             {"model": "plm.demo", "file": "plm_impl.py", "class": "EchoPLM"},
         ])
         core = load_image(Core(), _write_plm(tmp_path, image))
-        conv = core.get_conversation(0)
+        conv = next(iter(core._live_by_uid.values()))
         core.run()
         assert conv.messages[-1].content == "echo from plm.demo"
 

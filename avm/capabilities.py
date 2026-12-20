@@ -12,7 +12,7 @@
   不可裁剪、也不需要声明。
 - 自述字段集合（whoami_fields）：`$whoami` 允许披露的字段名。
 
-`AddressSpace` 是一次解析的地址上下文，含可选的调用者 cid；`Memory` 的公开方法
+`AddressSpace` 是一次解析的地址上下文，含可选的调用者 uid；`Memory` 的公开方法
 接受它，None 表示只允许 `MEM` 根（宿主与旧路径）。设计见：
 
     docs/private/Agents/implemented/design-permission-system-2026-10-27.md
@@ -28,7 +28,7 @@ WHOAMI_ROOT_NAME = "whoami"
 # `$whoami` 当前可披露字段。缺省集合是固定的创建设置；以后增加字段时，旧对话不会
 # 自动获得新字段，需要程序显式列出或由父对话允许。
 WHOAMI_FIELDS = frozenset({
-    "cid", "uid", "identity", "name", "mode", "groups", "roots", "tools", "imports",
+    "identity", "name", "mode", "groups", "roots", "tools", "imports", "event_scopes",
 })
 WHOAMI_DEFAULT_FIELDS = frozenset(WHOAMI_FIELDS)
 # 内核保留设备（挂载在 $MEM 下）：它们的路径是保留区，不能被镜像根注册表
@@ -61,6 +61,9 @@ ALL_TOOL_NAMES = frozenset({
 # 根命名空间的保留名：MEM 是物理空间根，conv/batch 是 Core.unwrap 的伪根，
 # whoami 是每个能力自带的自述根。
 RESERVED_ROOT_NAMES = frozenset({MEM_ROOT_NAME, "conv", "batch", "caps", WHOAMI_ROOT_NAME})
+EVENT_INBOUND_SEND = "inbound_send"
+EVENT_OWN_REQUESTS = "own_requests"
+EVENT_SCOPES = frozenset({EVENT_INBOUND_SEND, EVENT_OWN_REQUESTS})
 # 内部根表允许出现的保留根：MEM 由内核态持有，caps 由 Core 绑定到能力自述设备，
 # whoami 由 Capability 固定指向自述设备。
 INTERNAL_RESERVED_ROOTS = frozenset({MEM_ROOT_NAME, "caps", WHOAMI_ROOT_NAME})
@@ -136,6 +139,18 @@ def _normalize_imports(imports: Optional[Iterable[str]]) -> frozenset:
     return frozenset(names)
 
 
+def _normalize_event_scopes(scopes: Optional[Iterable[str]] = None) -> frozenset:
+    if scopes is None:
+        return EVENT_SCOPES
+    if isinstance(scopes, str) or not isinstance(scopes, Iterable):
+        raise IllegalOperationError("event_scopes 必须是字符串集合")
+    out = frozenset(scopes)
+    unknown = sorted(out - EVENT_SCOPES)
+    if unknown:
+        raise IllegalOperationError(f"未知事件范围：{unknown}")
+    return out
+
+
 def _normalize_whoami_fields(fields: Optional[Iterable[str]]) -> frozenset:
     """`$whoami` 允许披露的字段集合；None 用固定缺省集合。"""
     if fields is None:
@@ -156,19 +171,19 @@ def _normalize_whoami_fields(fields: Optional[Iterable[str]]) -> frozenset:
 
 
 class AddressSpace:
-    """一次引用解析的地址上下文：根名 -> 真实段序列，以及可选的调用者 cid。
+    """一次引用解析的地址上下文：根名 -> 真实段序列，以及可选的调用者 uid。
 
     None 或只含 MEM 的空上下文表示"只允许 `$MEM` 根"；`Memory` 的 `space=None`
-    即此形态。调用者 cid 用于设备判断一次读取来自哪个对话，不参与根展开；
+    即此形态。调用者 uid 用于设备判断一次读取来自哪个对话，不参与根展开；
     对象按只读使用。
     """
 
-    __slots__ = ("_roots", "caller_cid")
+    __slots__ = ("_roots", "caller_uid")
 
     def __init__(self, roots: Optional[Mapping[str, Iterable[str]]] = None,
-                 *, caller_cid: Optional[int] = None):
+                 *, caller_uid: Optional[str] = None):
         self._roots = _normalize_roots(roots) if roots is not None else {MEM_ROOT_NAME: ()}
-        self.caller_cid = caller_cid
+        self.caller_uid = caller_uid
 
     def root(self, name: str) -> Optional[Tuple[str, ...]]:
         return self._roots.get(name)
@@ -186,13 +201,13 @@ class AddressSpace:
         return (
             isinstance(other, AddressSpace)
             and self._roots == other._roots
-            and self.caller_cid == other.caller_cid
+            and self.caller_uid == other.caller_uid
         )
 
     def __repr__(self) -> str:
-        if self.caller_cid is None:
+        if self.caller_uid is None:
             return f"AddressSpace({self._roots!r})"
-        return f"AddressSpace({self._roots!r}, caller_cid={self.caller_cid!r})"
+        return f"AddressSpace({self._roots!r}, caller_uid={self.caller_uid!r})"
 
 
 class Capability:
@@ -202,7 +217,7 @@ class Capability:
     `whoami -> ("whoami",)` 的只读自述根。
     """
 
-    __slots__ = ("mode", "groups", "roots", "tools", "imports", "whoami_fields")
+    __slots__ = ("mode", "groups", "roots", "tools", "imports", "whoami_fields", "event_scopes")
 
     def __init__(
         self,
@@ -212,6 +227,7 @@ class Capability:
         tools: Optional[Iterable[str]] = None,
         imports: Optional[Iterable[str]] = None,
         whoami_fields: Optional[Iterable[str]] = None,
+        event_scopes: Optional[Iterable[str]] = None,
     ):
         check_mode(mode)
         self.mode = mode
@@ -233,6 +249,7 @@ class Capability:
         self.tools: frozenset = _normalize_tools(tools)
         self.imports: frozenset = _normalize_imports(imports)
         self.whoami_fields: frozenset = _normalize_whoami_fields(whoami_fields)
+        self.event_scopes: frozenset = _normalize_event_scopes(event_scopes)
 
     # ------------------------------------------------------------------
     # 查询
@@ -250,8 +267,8 @@ class Capability:
     def import_allowed(self, name: str) -> bool:
         return name in self.imports
 
-    def space(self, caller_cid: Optional[int] = None) -> AddressSpace:
-        return AddressSpace(self.roots, caller_cid=caller_cid)
+    def space(self, caller_uid: Optional[str] = None) -> AddressSpace:
+        return AddressSpace(self.roots, caller_uid=caller_uid)
 
     def copy(
         self,
@@ -262,6 +279,7 @@ class Capability:
         tools: Optional[Iterable[str]] = None,
         imports: Optional[Iterable[str]] = None,
         whoami_fields: Optional[Iterable[str]] = None,
+        event_scopes: Optional[Iterable[str]] = None,
     ) -> "Capability":
         return Capability(
             mode=self.mode if mode is None else mode,
@@ -270,6 +288,7 @@ class Capability:
             tools=self.tools if tools is None else tools,
             imports=self.imports if imports is None else imports,
             whoami_fields=self.whoami_fields if whoami_fields is None else whoami_fields,
+            event_scopes=self.event_scopes if event_scopes is None else event_scopes,
         )
 
     # ------------------------------------------------------------------
@@ -285,6 +304,7 @@ class Capability:
             and self.tools == other.tools
             and self.imports == other.imports
             and self.whoami_fields == other.whoami_fields
+            and self.event_scopes == other.event_scopes
         )
 
     def __repr__(self) -> str:
@@ -322,6 +342,7 @@ def caps_to_dict(cap: Capability) -> dict:
         "tools": sorted(cap.tools),
         "imports": sorted(cap.imports),
         "whoami_fields": sorted(cap.whoami_fields),
+        "event_scopes": sorted(cap.event_scopes),
     }
 
 
@@ -334,10 +355,10 @@ def caps_from_dict(data) -> Capability:
     tools = data.get("tools")
     imports = data.get("imports")
     whoami_fields = data.get("whoami_fields")
-    # 旧检查点没有 imports 字段：按空集恢复，不静默扩权（基线模块仍可用）。
-    # 旧检查点没有 whoami_fields：按固定缺省集合恢复。
+    event_scopes = data.get("event_scopes")
+    # 旧检查点不迁移；新记录缺失 event_scopes 按缺省两项恢复。
     return Capability(mode=mode, groups=groups, roots=roots, tools=tools, imports=imports,
-                      whoami_fields=whoami_fields)
+                      whoami_fields=whoami_fields, event_scopes=event_scopes)
 
 # ----------------------------------------------------------------------
 # 路径前缀与授予根目标

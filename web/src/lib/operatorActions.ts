@@ -18,12 +18,12 @@ function action(tool: string, args: Record<string, unknown>, release = true): Op
   return { tool, arguments: args, release }
 }
 
-export function sendInstruction(cid: number, content: string): OperatorAction {
-  return action('send_instruction', { cid, content })
+export function sendInstruction(target: string, content: string): OperatorAction {
+  return action('send_instruction', { target, content })
 }
 
-export function closeConversation(uid: string): OperatorAction {
-  return action('close_conversation', { uid })
+export function closeConversation(target: string): OperatorAction {
+  return action('close_conversation', { target })
 }
 
 export function memoryWrite(ref: string, content: string): OperatorAction {

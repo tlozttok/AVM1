@@ -4,14 +4,15 @@ import type { ConversationBrief } from '../api/types'
 
 interface Props {
   conversations: ConversationBrief[]
-  activeCid: number | null
+  activeUid: string | null
 }
 
 /**
  * 调试抽屉里的宿主总线输入：只走 `POST /api/io/input`。
  * 不进日志、不产生事件、不重放；正式输入路径（UI 是设备）仍冻结，等作者定义。
  */
-export default function DebugInput({ conversations, activeCid }: Props) {
+export default function DebugInput({ conversations, activeUid }: Props) {
+  const active = activeUid === null ? null : conversations.find((conv) => conv.uid === activeUid) ?? null
   const [target, setTarget] = useState('')
   const [text, setText] = useState('')
   const [result, setResult] = useState<string | null>(null)
@@ -46,10 +47,10 @@ export default function DebugInput({ conversations, activeCid }: Props) {
           目标
           <select data-testid="debug-input-target" value={target} onChange={(event) => setTarget(event.target.value)}>
             <option value="">入口（无目标）</option>
-            {activeCid !== null ? <option value={String(activeCid)}>当前活跃 cid {activeCid}</option> : null}
+            {active !== null ? <option value={active.path}>当前活跃 {active.path}</option> : null}
             {conversations.map((conv) => (
-              <option key={conv.cid} value={String(conv.cid)}>
-                cid {conv.cid} · {conv.identity || conv.name || '对话'}
+              <option key={conv.uid} value={conv.path}>
+                {conv.path} · {conv.name || conv.identity || '对话'}
               </option>
             ))}
           </select>

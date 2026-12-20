@@ -15,7 +15,7 @@ class FakeLLMExecutor:
         return {"chat": self}
 
     def exec(self, conversation, para):
-        self.calls.append((conversation.cid, para.get("model")))
+        self.calls.append((conversation.uid, para.get("model")))
         self.last_call = {
             "model": para.get("model"), "messages": [], "result": "ok",
             "tool_calls": [], "error": None,
@@ -75,13 +75,13 @@ def _core():
 def test_core_advances_with_injected_llm_service():
     core = _core()
     conv = core.start("sys", "hi")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     core.mem["para"] = MetaDict(data={"provider": "default", "model": "fake-model"}, ctrl={"type": "para"})
     conv.para_ref = "$MEM.para"
 
     core.advance_conversation()
 
-    assert core.services.llm.calls == [(conv.cid, "fake-model")]
+    assert core.services.llm.calls == [(conv.uid, "fake-model")]
     assert core.monitor.frames()[-1].lmu["result"] == "ok"
 
 
@@ -103,11 +103,11 @@ def test_model_catalog_uses_injected_service_param_names():
 
 def test_get_executor_for_python_uses_plm_service_and_warm_restore():
     core = _core()
-    conv = Conversation(messages=[SystemMessage("setup")], cid=7)
+    conv = Conversation(messages=[SystemMessage("setup")], uid="u7-7")
     conv.is_python = True
-    core._conv_by_cid[7] = conv
+    core._live_by_uid[conv.uid] = conv
     para = MetaDict(data={"model": "plm.fake"}, ctrl={"type": "para"})
-    core._warmup_needed.add(7)
+    core._warmup_needed.add(conv.uid)
 
     executor = core._get_executor(conv, para)
 
@@ -117,9 +117,9 @@ def test_get_executor_for_python_uses_plm_service_and_warm_restore():
 
 def test_get_executor_unknown_plm_keeps_error_text():
     core = _core()
-    conv = Conversation(messages=[SystemMessage("setup")], cid=8)
+    conv = Conversation(messages=[SystemMessage("setup")], uid="u8-8")
     conv.is_python = True
-    core._conv_by_cid[8] = conv
+    core._live_by_uid[conv.uid] = conv
     para = MetaDict(data={"model": "plm.missing"}, ctrl={"type": "para"})
     try:
         core._get_executor(conv, para)
@@ -133,7 +133,7 @@ def test_get_executor_unknown_plm_keeps_error_text():
 def test_bind_console_conversation_uses_plm_service():
     core = _core()
     conv = core.bind_console_conversation(channel=object())
-    assert conv.cid == -1
+    assert conv.uid == "panel"
     assert core.services.plm.created[-1].model == "plm.operator"
 
 

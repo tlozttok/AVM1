@@ -9,11 +9,11 @@ import os
 import sys
 import time
 
-from .types import MetaList, MetaDict, PANEL_CID
+from .types import MetaList, MetaDict, PANEL_UID
 from .capabilities import (
-    CONTROL_DEVICE_ROOTS, MEM_ROOT_NAME, MODE_KERNEL, MODE_USER, WHOAMI_FIELDS,
-    WHOAMI_ROOT_NAME, Capability, caps_to_dict, check_root_name, default_kernel_caps,
-    path_is_prefix, targets_prefix_free,
+    CONTROL_DEVICE_ROOTS, EVENT_SCOPES, MEM_ROOT_NAME, MODE_KERNEL, MODE_USER,
+    WHOAMI_FIELDS, WHOAMI_ROOT_NAME, Capability, caps_to_dict, check_root_name,
+    default_kernel_caps, path_is_prefix, targets_prefix_free,
 )
 from .exceptions import (
     IllegalOperationError, VMMemoryError, APIError, PLMProcessError,
@@ -59,7 +59,7 @@ from .instructions import (
     MemoryDeleteInstruction, EditMetadataInstruction, CreateInstruction, CreateSubInstruction,
     SendInstruction, CloseInstruction, ListenEventInstruction,
     _instruction_registry, _build_tools, _build_imports,
-    _effect_space, _note_memory_write, _report_tool_error, _canonical_ref,
+    _effect_space, _note_memory_write, _report_tool_error,
     _parameters_of, _value_matches, _validate_instruction_args, _respond_error,
     _INSTRUCTION_ERRORS, _UNEXECUTED_TOOL_RESPONSE,
     instruction_registry, build_tools, build_imports,
@@ -85,16 +85,6 @@ _OPERATOR_SYSTEM_PROMPT = (
 
 # 指令执行体约定的错误类：可判定、可返回给对话的一类。九条指令共用同一套，
 # 不在这套之内的异常是内核缺陷，由 advance_conversation 记帧后向上抛（不在这里吞）。
-
-# 保留对话 cid（作者规定）：宿主侧操作员对话的身份，不参与正常分配，也不会撞上
-# `_next_cid` 的正数。它对普通对话隐藏：不出现在 $MEM.conversations / $MEM.scheduler
-# 里，也不可用 send_instruction / close_conversation 或 $conv.<cid> / $batch.<cid>
-# 寻址。隐藏只是显示/寻址策略：对话本身随快照/日志正常恢复，日志里它的回合按普通
-# 回合重放。
-#
-# 定义与语义说明在 avm.types.PANEL_CID（上面已 import），此处只是重新导出，
-# 保持 `from avm.core import PANEL_CID` 的既有用法。
-
 
 # 启动自带的内存节点：模型目录。普通内存节点，不是设备——不产生事件、不参与调度。
 # 名字里的点号是禁的（$MEM 寻址按点切段），所以 plm.* 与带点的模型 id 一律装进列表项的字段。
@@ -245,14 +235,14 @@ def _check_model_namespace(core: 'Core', program_type: str, para: MetaDict, para
 
 
 _CAPS_SPEC_KEYS = frozenset({
-    "mode", "groups", "roots", "tools", "imports", "whoami_fields",
+    "mode", "groups", "roots", "tools", "imports", "whoami_fields", "event_scopes",
 })
 
 
 def _read_caps_value(caps_node, key: str):
     """把 value.caps 下的一个数据节点读成 Python 值。"""
     value = caps_node.get(key)
-    if key in ("groups", "roots", "tools", "imports", "whoami_fields"):
+    if key in ("groups", "roots", "tools", "imports", "whoami_fields", "event_scopes"):
         if not isinstance(value, MetaList):
             raise IllegalOperationError(
                 f"程序节点的 value.caps.{key} 必须是 list 数据节点"
@@ -294,7 +284,7 @@ def _program_caps_spec(node) -> dict:
     if "workspace" in unknown:
         raise IllegalOperationError(
             "程序节点的 value.caps.workspace 已移除：工作目录不再由内核分配。"
-            "改用软件建目录（memory_make）后写 $MEM.conversations.<cid>.roots 动态加根"
+            "改用软件建目录（memory_make）后写 $MEM.conversations.<路径>.roots 动态加根"
         )
     if unknown:
         raise IllegalOperationError(
@@ -312,7 +302,7 @@ def _derive_child_caps(core: 'Core', parent: Optional[Conversation], node, is_su
     - 组：缺省继承；用户态父对话只能给子对话父已有的组（内核态父可指定）。
     - 根：内核态子对话固定 `{MEM: ()}`；用户态子对话的授予根来自 caps.roots 的
       `根名 -> $MEM 路径`（同域创建时只能沿用父根，不能新增）。用户态对话的工作
-      目录不再由内核分配：目录由软件建，根由 `$MEM.conversations.<cid>.roots` 动态授予。
+      目录不再由内核分配：目录由软件建，根由 `$MEM.conversations.<路径>.roots` 动态授予。
     - `$whoami` 字段：缺省继承父对话允许的集合；显式声明时必须 ⊆ 父集合。
 
     每一类各有一个 _derive_xxx：规则彼此独立，混在一个函数里会看不出"哪条规则拒了它"。
@@ -327,8 +317,9 @@ def _derive_child_caps(core: 'Core', parent: Optional[Conversation], node, is_su
     groups = _derive_groups(spec, parent_caps, parent)
     roots = _derive_roots(core, spec, mode, parent_caps, parent, is_sub)
     whoami_fields = _derive_whoami_fields(spec, parent_caps)
+    event_scopes = _derive_event_scopes(spec, parent_caps)
     return Capability(mode=mode, groups=groups, roots=roots, tools=tools, imports=imports,
-                      whoami_fields=whoami_fields)
+                      whoami_fields=whoami_fields, event_scopes=event_scopes)
 
 
 def _derive_mode(spec: dict, parent_mode: str, parent: Optional[Conversation],
@@ -385,6 +376,23 @@ def _derive_imports(spec: dict, parent_caps) -> frozenset:
     if extra:
         raise VMMemoryError(f"模块导入不可超出父对话：{sorted(extra)}")
     return imports
+
+
+def _derive_event_scopes(spec: dict, parent_caps) -> frozenset:
+    """默认事件范围：缺省继承父对话；显式声明只能收窄。"""
+    scopes_spec = spec.get("event_scopes")
+    if scopes_spec is None:
+        return parent_caps.event_scopes
+    if not isinstance(scopes_spec, list) or not all(isinstance(x, str) for x in scopes_spec):
+        raise IllegalOperationError("程序 caps.event_scopes 必须是字符串列表")
+    scopes = frozenset(scopes_spec)
+    unknown = scopes - EVENT_SCOPES
+    if unknown:
+        raise IllegalOperationError(f"程序 caps.event_scopes 含未知范围：{sorted(unknown)}")
+    extra = scopes - parent_caps.event_scopes
+    if extra:
+        raise VMMemoryError(f"事件范围不可超出父对话：{sorted(extra)}")
+    return scopes
 
 
 def _derive_whoami_fields(spec: dict, parent_caps) -> frozenset:
@@ -480,7 +488,6 @@ def _build_conversation(core: 'Core', system_ref: str, para_ref: str, parent: Co
     caps = _derive_child_caps(core, parent, node, is_sub, is_init=is_init)
     conv = Conversation(
         messages=messages,
-        cid=0,
         is_sub=is_sub,
         parent=parent,
         is_root=False,
@@ -490,9 +497,9 @@ def _build_conversation(core: 'Core', system_ref: str, para_ref: str, parent: Co
     )
     core.register(conv)
     if conv.caps.mode == MODE_USER:
-        # 能力自述：保留根 caps 绑定到 $MEM.caps.<cid>，由 Core 拥有，不参与授予
+        # 能力自述：保留根 caps 绑定到 $MEM.caps.<空间路径>，由 Core 拥有，不参与授予
         roots = dict(conv.caps.roots)
-        roots["caps"] = ("caps", str(conv.cid))
+        roots["caps"] = ("caps", *tuple(conv.home_space or ()), conv.member_name)
         conv.caps = conv.caps.copy(roots=roots)
     conv.para_ref = para_ref
     conv.is_python = is_python
@@ -507,19 +514,17 @@ class Core:
     def __init__(self, services: Optional[Services] = None):
         # 服务层（计划 S5）：LLM 与 PLM 服务由组合根注入；默认装配见 services.py。
         self.services: Services = services if services is not None else default_services()
-        self._conv_by_cid: Dict[int, Conversation] = {}
-        self._next_cid: int = 0
-        self._next_uid: int = 1                 # 本代际内的 UID 序号（u<generation>-<n>）
         self._live_by_uid: Dict[str, Conversation] = {}
-        self._closed_uids: Dict[int, str] = {}  # cid → 已关闭对话的 uid（cid 复用前保留，用于报错）
+        self._next_uid: int = 1                 # 本代际内的 UID 序号（u<generation>-<n>）
+        self._closed_uids: set = set()          # 已关闭对话的稳定 uid（只用于区分不存在与已关闭）
         self.mem: Memory = Memory()
-        self._executors: Dict[int, Executor] = {}  # cid → PLM 执行器（Python 对话；PLM 状态跨轮次保留）
-        self._finished: set = set()  # 已关闭（个体结束）的对话 cid；记录供监测/信息设备展示
+        self._executors: Dict[str, Executor] = {}  # uid → PLM 执行器
+        self._finished: set = set()  # 已关闭对话的 uid；记录供监测/信息设备展示
         # 调度状态（活跃位、就绪/休眠队列、激活预算、关机共享预算）由 Scheduler
         # 独占写入；这里只注入它需要的事实查询，不把整个 Core 交给调度器。
         self.scheduler = Scheduler(
             instruction_budget=50,
-            is_waiting=self._is_waiting_cid,
+            is_waiting=self._is_waiting_uid,
             same_chain=self.same_chain,
             is_finished=self.is_finished,
         )
@@ -545,7 +550,7 @@ class Core:
         # 放在这里是因为本函数末尾的 install_model_catalog 要枚举它。
         self.plms: Dict[str, type] = {}
         # 安全配置（批次一 S4）：根注册表（名字 -> 真实段）。
-        # 用户态对话的根表由软件动态授予（$MEM.conversations.<cid>.roots），内核不分配目录。
+        # 用户态对话的根表由软件动态授予（$MEM.conversations.<路径>.roots），内核不分配目录。
         self.root_registry: Dict[str, tuple] = {}
         self.debug: bool = False
         self.monitor: Monitor = Monitor()
@@ -564,7 +569,7 @@ class Core:
         self.pause_category: Optional[str] = None
         # 本次暂停由哪个对话的连续失败触发；clear_api_pause 只重置它的计数，
         # 不遍历对话表（宿主线程恢复时主线程可能还在动表）。
-        self._paused_cid: Optional[int] = None
+        self._paused_uid: Optional[str] = None
         # run() 只做一次启动初始化（基线帧、断电边沿基线、resume 的 boot 唤醒）；
         # API 暂停后宿主再次进入 run() 时不能重复做这些事。
         self._run_started: bool = False
@@ -593,7 +598,7 @@ class Core:
         self._journal_seq: int = 0                # 已提交/已重放到的日志位置
         # 日志代际：resume 续当前代际；reboot/reset 由宿主归档当前日志并开新代际（seq 归零）。
         self.journal_generation: int = 1
-        self._journal_batch: Dict[int, dict] = {}  # cid → 上次提交的待发批次（增量记录用）
+        self._journal_batch: Dict[str, dict] = {}  # uid → 上次提交的待发批次（增量记录用）
         self._scheduler_committed: Optional[dict] = None  # 上次提交后的调度状态（增量基线）
         self.snapshot_every: Optional[int] = None  # 每 N 个已提交回合写一次定时快照；None 关闭
         self._last_snapshot_seq: int = 0           # 上次写快照对应的日志 seq
@@ -608,7 +613,7 @@ class Core:
         # （镜像没有声明 guest 程序、宿主也没注册 idle 向量）时，run() 在队列空了
         # 时正常返回。
         self.strict_scheduler: bool = False
-        self.guest_roles: Dict[str, dict] = {}      # 角色 → {"cid", "entry", "kind"}（宿主中断向量来源）
+        self.guest_roles: Dict[str, dict] = {}      # 角色 → {"uid", "entry", "kind"}（宿主中断向量来源）
         self.guest_programs_decl: Dict[str, str] = {}  # 镜像 meta.guest_programs（角色 → 程序节点引用）
         self._image_init = None                     # load_image(restore=True) 暂存的 init 段（冷启动补跑）
         self._power_state_seen = None               # 断电判定的边沿基线（见 power_off_requested）
@@ -661,7 +666,7 @@ class Core:
         只刷新这一个保留对话；已有普通对话不扩权（作者 2026-11-16 定夺：新库只给
         之后创建的新对话用）。
         """
-        conv = self._conv_by_cid.get(PANEL_CID)
+        conv = self._live_by_uid.get(PANEL_UID)
         if conv is None:
             return
         current = grantable_module_names()
@@ -688,13 +693,13 @@ class Core:
         self.refresh_panel_caps()
         return spec
 
-    def is_hidden_cid(self, cid) -> bool:
+    def is_hidden_uid(self, cid) -> bool:
         """对话是否对普通对话隐藏、不可寻址（显示/寻址策略，不影响恢复）。
 
         判定只读对话自己的 `attrs["hidden"]`（宿主在保留对话创建时写 "1"）；
         cid 是身份，不参与显示策略。
         """
-        conv = self._conv_by_cid.get(cid)
+        conv = self._live_by_uid.get(cid)
         return conv is not None and (conv.attrs or {}).get("hidden") == "1"
 
     # ------------------------------------------------------------------
@@ -723,11 +728,11 @@ class Core:
             checked[name] = target
         if check_live:
             others = []
-            for conv in self._conv_by_cid.values():
+            for conv in self._live_by_uid.values():
                 for root_name, root_target in conv.caps.roots.items():
                     if root_name == MEM_ROOT_NAME:
                         continue
-                    others.append((conv.cid, tuple(root_target)))
+                    others.append((conv.uid, tuple(root_target)))
             for name, target in checked.items():
                 for cid, other_target in others:
                     if target == other_target:
@@ -743,7 +748,7 @@ class Core:
 
         校验项：根名规则、目标前缀无关、保留区。失败抛 VMMemoryError
         （镜像装载器翻成 ImageError）。工作目录不再由内核分配：目录由软件用
-        memory_make 建，根由 `$MEM.conversations.<cid>.roots` 动态授予。
+        memory_make 建，根由 `$MEM.conversations.<路径>.roots` 动态授予。
         """
         checked = self._validate_root_specs(roots_spec, check_live=False)
         self.root_registry = checked
@@ -792,8 +797,8 @@ class Core:
                     raise IllegalOperationError(f"根 {n1!r} 与 {n2!r} 的目标前缀冲突")
         # 与其他存活对话的根表、根注册表比较
         others = []
-        for cid, other in self._conv_by_cid.items():
-            if cid == conv.cid:
+        for cid, other in self._live_by_uid.items():
+            if cid == conv.uid:
                 continue
             for other_name, other_target in other.caps.roots.items():
                 if other_name == MEM_ROOT_NAME:
@@ -810,14 +815,14 @@ class Core:
                         f"根 {name!r} 与已有根 {other_name!r} 的目标前缀冲突"
                     )
 
-    def set_conversation_roots(self, cid: int, roots_map: dict) -> None:
-        """整体替换用户态对话的非 core 根表（控制面 `$MEM.conversations.<cid>.roots`）。
+    def set_conversation_roots(self, cid: str, roots_map: dict) -> None:
+        """整体替换用户态对话的非 core 根表（控制面 `$MEM.conversations.<路径>.roots`）。
 
         `roots_map` 是"根名 -> 目标段序列（list/tuple，不含 MEM 根）"的完整映射；
         控制面语义是替换，不是合并。Core 自述根（caps）不可覆盖。
         校验通过后先记 conversation_roots 效果、再写 caps（日志与内存一致）。
         """
-        conv = self._conv_by_cid.get(cid)
+        conv = self._live_by_uid.get(cid)
         if conv is None:
             raise VMMemoryError(f"对话 {cid} 不存在")
         if cid in self._finished:
@@ -850,7 +855,7 @@ class Core:
         new_roots = dict(core_roots)
         new_roots.update(grants)
         self.note_effect(
-            "conversation_roots", cid=cid,
+            "conversation_roots", uid=conv.uid,
             roots={name: list(target) for name, target in grants.items()},
         )
         conv.caps = conv.caps.copy(roots=new_roots)
@@ -861,13 +866,6 @@ class Core:
         self._next_uid += 1
         return uid
 
-    def _allocate_cid(self) -> int:
-        """分配当前最小的空闲 cid（关闭释放后复用；-1 留给宿主面板）。"""
-        cid = 0
-        while cid in self._conv_by_cid:
-            cid += 1
-        return cid
-
     def _assign_membership(self, conv: Conversation) -> None:
         """补齐并校验归属路径/局部名；空间本身从活对话路径投影，不保存节点。"""
         home = conv.home_space
@@ -877,12 +875,11 @@ class Core:
             home = tuple(home)
         if not isinstance(home, tuple):
             raise VMMemoryError(f"归属路径必须是段序列，得到 {type(home).__name__}")
-        view = SpaceView(self._conv_by_cid.values())
+        view = SpaceView(self._live_by_uid.values())
         view.validate_new_home(home)
         name = conv.member_name
         if name is None:
-            base = "~" + str(conv.uid or "member").replace(".", "_")
-            name = view.auto_member_name(home, base)
+            name = view.auto_member_name(home, "~member")
         else:
             check_member_name(name)
             view.check_name_free(home, name)
@@ -895,51 +892,52 @@ class Core:
         relative = parse_relative_space_path(space_path)
         base = creator.home_space if creator.home_space is not None else ()
         home = tuple(base) + tuple(relative)
-        view = SpaceView(self._conv_by_cid.values())
+        view = SpaceView(self._live_by_uid.values())
         view.validate_new_home(home)
         if member_name is not None:
             check_member_name(member_name)
             view.check_name_free(home, member_name)
         return home
 
-    def register(self, conv: Conversation, cid: Optional[int] = None) -> Conversation:
-        if conv.uid is None:
-            conv.uid = f"u{int(self.journal_generation)}-panel" if (cid is not None and cid < 0) else self._new_uid()
-        conv.cid = self._allocate_cid() if cid is None else cid
-        assert conv.cid not in self._conv_by_cid, f"cid {conv.cid} 已存在"
+    def register(self, conv: Conversation) -> Conversation:
+        if not isinstance(conv.uid, str) or not conv.uid:
+            conv.uid = self._new_uid()
         assert conv.uid not in self._live_by_uid, f"uid {conv.uid} 已存在"
         self._assign_membership(conv)
-        self._conv_by_cid[conv.cid] = conv
         self._live_by_uid[conv.uid] = conv
-        if conv.cid >= 0:
-            self._next_cid = max(self._next_cid, conv.cid + 1)
-            # cid 复用：旧的终结标记与关闭 UID 属于上一个槽位，必须清掉。
-            self._finished.discard(conv.cid)
-            self._closed_uids.pop(conv.cid, None)
+        self._finished.discard(conv.uid)
+        self._closed_uids.discard(conv.uid)
         self.note_uid(conv.uid)
         return conv
 
-    def get_conversation(self, cid: int) -> Optional[Conversation]:
-        return self._conv_by_cid.get(cid)
+    def get_conversation(self, uid: str) -> Optional[Conversation]:
+        """按内部 uid 查存活对话。"""
+        return self._live_by_uid.get(uid) if isinstance(uid, str) else None
 
     def get_conversation_by_uid(self, uid: str) -> Optional[Conversation]:
-        """按历史 UID 查存活对话；已结束的对话不在运行期表里。"""
-        return self._live_by_uid.get(uid) if isinstance(uid, str) else None
+        """按内部 uid 查存活对话；已结束的对话不在运行期表里。"""
+        return self.get_conversation(uid)
 
     def uid_is_closed(self, uid: str) -> bool:
         """该 uid 是否在本代际里已经结束（用来区分“不存在”和“已关闭”）。"""
-        return isinstance(uid, str) and uid in self._closed_uids.values()
+        return uid in self._closed_uids
 
-    def closed_uid(self, cid: int) -> Optional[str]:
-        """某个已关闭 cid 对应的 uid（cid 复用前有效）。"""
-        return self._closed_uids.get(cid)
+    def get_conversation_by_path(self, path: str) -> Optional[Conversation]:
+        """按空间规范路径找当前在任对话；路径段不存在或落在非成员上返回 None。"""
+        if not isinstance(path, str) or not path:
+            return None
+        parts = path.split(".")
+        if any(not part for part in parts):
+            return None
+        home, name = tuple(parts[:-1]), parts[-1]
+        found = None
+        for conv in self._live_by_uid.values():
+            if tuple(conv.home_space or ()) == home and conv.member_name == name:
+                if found is not None:
+                    return None
+                found = conv
+        return found
 
-    def note_closed_uid(self, cid: int, uid: Optional[str]) -> None:
-        if isinstance(uid, str) and uid:
-            self._closed_uids[int(cid)] = uid
-
-    def forget_closed_uid(self, cid: int) -> None:
-        self._closed_uids.pop(int(cid), None)
 
     def note_uid(self, uid: Optional[str]) -> None:
         """登记一个已见 UID，把本代际计数器推到它之后（快照/日志恢复用）。"""
@@ -959,25 +957,17 @@ class Core:
 
     @property
     def conversations(self):
-        """对话表的只读视图（cid → Conversation）。
+        """对话表的只读视图（uid → Conversation）。"""
+        return MappingProxyType(self._live_by_uid)
 
-        持久化、事件、设备、宿主都只需要查表，不该直接摸 _conv_by_cid。收口到这里之后，
-        表结构变化只需要改本类，外部模块跟着接口走。返回只读代理，写操作仍走本类的
-        register / remove / clear。
-        """
-        return MappingProxyType(self._conv_by_cid)
-
-    def remove_conversation(self, cid: int) -> Optional[Conversation]:
+    def remove_conversation(self, uid: str) -> Optional[Conversation]:
         """从对话表移除并返回该对话（日志重放撤销用）。不存在时返回 None。"""
-        conv = self._conv_by_cid.pop(cid, None)
-        if conv is not None and conv.uid in self._live_by_uid:
-            del self._live_by_uid[conv.uid]
-        self._journal_batch.pop(cid, None)
+        conv = self._live_by_uid.pop(uid, None)
+        self._journal_batch.pop(uid, None)
         return conv
 
     def clear_conversations(self) -> None:
-        """清空对话表（快照恢复重建时用）。原地清空，保留字典对象本身。"""
-        self._conv_by_cid.clear()
+        """清空对话表（快照恢复重建时用）。"""
         self._live_by_uid.clear()
         self._closed_uids.clear()
 
@@ -994,9 +984,9 @@ class Core:
         """调度状态快照：{active, ready, dormant}。两个队列是副本，改了不影响内核。"""
         return self.scheduler.schedule_state()
 
-    def active_conversation_id(self) -> Optional[int]:
+    def active_conversation_id(self) -> Optional[str]:
         """当前活跃对话 cid；没有则为 None。"""
-        return self.scheduler.active_cid
+        return self.scheduler.active_uid
 
     def is_ready(self, cid) -> bool:
         return self.scheduler.is_ready(cid)
@@ -1004,11 +994,11 @@ class Core:
     def is_dormant(self, cid) -> bool:
         return self.scheduler.is_dormant(cid)
 
-    def ready_ids(self) -> List[int]:
+    def ready_ids(self) -> List[str]:
         """就绪队列的副本（按执行顺序）。"""
         return self.scheduler.ready_ids()
 
-    def dormant_ids(self) -> List[int]:
+    def dormant_ids(self) -> List[str]:
         """休眠集合的副本。"""
         return self.scheduler.dormant_ids()
 
@@ -1059,7 +1049,7 @@ class Core:
         """该对话是否已终结（关闭/结束，不再参与调度与投递）。"""
         return cid in self._finished
 
-    def finished_ids(self) -> List[int]:
+    def finished_ids(self) -> List[str]:
         """已终结 cid 的升序副本（观测输出用）。"""
         return sorted(self._finished)
 
@@ -1083,15 +1073,6 @@ class Core:
     # 它们的不变量只在写入点成立：cid 只能增、"已提交位置"只能由提交推进、
     # 预算只能由本链消费。所以读取用属性，写入各给一个具名方法。
     # ------------------------------------------------------------------
-
-    @property
-    def next_cid(self) -> int:
-        """下一个可分配的对话 cid。"""
-        return self._next_cid
-
-    def restore_next_cid(self, cid: int) -> None:
-        """恢复 cid 分配器（快照 / 日志重放用），保证重启后继续增长、不撞号。"""
-        self._next_cid = int(cid)
 
     @property
     def journal_seq(self) -> int:
@@ -1134,9 +1115,9 @@ class Core:
         self.scheduler.set_activation_instructions(count)
 
     @property
-    def shutdown_cid(self) -> Optional[int]:
-        """关机处理程序 cid；None 表示未在关机预算模式。"""
-        return self.scheduler.shutdown_cid
+    def shutdown_uid(self) -> Optional[str]:
+        """关机处理程序 uid；None 表示未在关机预算模式。"""
+        return self.scheduler.shutdown_uid
 
     @property
     def shutdown_budget(self) -> int:
@@ -1153,7 +1134,7 @@ class Core:
         info = self.guest_roles.get("shutdown")
         if info is None:
             return False
-        self.scheduler.begin_shutdown_budget(info.get("cid"))
+        self.scheduler.begin_shutdown_budget(info.get("uid"))
         return True
 
     def end_shutdown_budget(self) -> None:
@@ -1186,20 +1167,20 @@ class Core:
         """取出暂存的 init 段；没暂存过（非恢复路径）为 None。"""
         return self._image_init
 
-    def checkpoint_path(self, cid: int) -> str:
-        """调试用：单对话检查点的默认路径（镜像目录/out/<镜像名>.conv.json；无镜像上下文时用 checkpoints/conv-<cid>.json）"""
+    def checkpoint_path(self, cid: str) -> str:
+        """调试用：单对话检查点的默认路径（镜像目录/out/<镜像名>.conv.json；无镜像上下文时用 checkpoints/conv-<uid>.json）"""
         if self.image_dir and self.image_name:
             return os.path.join(self.image_dir, "out", f"{self.image_name}.conv.json")
         return os.path.join("checkpoints", f"conv-{cid}.json")
 
-    def save_conversation(self, cid: int, path: str) -> None:
+    def save_conversation(self, cid: str, path: str) -> None:
         """调试用：保存单对话检查点（独立 JSON 文件，无损、确定性）。
 
         若历史末尾是未配对的 assistant 工具调用（如等待输入响应时），截掉该条，
         保证恢复后的历史是"截至最后一条完整交换"的干净前缀，to_api_messages()
         与保存时的请求前缀逐字节一致（前缀缓存命中）。v1 不支持 Python 对话。
         """
-        conv = self._conv_by_cid.get(cid)
+        conv = self._live_by_uid.get(cid)
         if conv is None:
             raise VMMemoryError(f"对话 {cid} 不存在")
         if conv.is_python:
@@ -1228,9 +1209,9 @@ class Core:
             raise ValueError("v1 检查点不支持 Python 对话")
         self.register(conv)
         if schedule == "ready":
-            self.scheduler.add_ready(conv.cid)
+            self.scheduler.add_ready(conv.uid)
         else:
-            self.scheduler.add_dormant(conv.cid)
+            self.scheduler.add_dormant(conv.uid)
         return conv
 
     # ------------------------------------------------------------------
@@ -1296,7 +1277,7 @@ class Core:
         try:
             close()
         except Exception as exc:
-            print(f"[AVM] 关闭执行器失败 cid={cid}: {exc}", file=sys.stderr)
+            print(f"[AVM] 关闭执行器失败 uid={cid}: {exc}", file=sys.stderr)
 
     def drop_executor(self, cid) -> None:
         """丢掉该对话的执行器并关闭它（对话关闭/删除时释放 PLM 状态）。"""
@@ -1325,13 +1306,12 @@ class Core:
             "dormant": state["dormant"],
             "finished": set(self._finished),
             "activation_instructions": int(self.scheduler.activation_instructions),
-            "next_cid": int(self._next_cid),
         }
 
     def refresh_journal_batch(self) -> None:
         """重放/恢复完成后，把"上次提交的批次"对齐到当前对话状态。"""
         self._journal_batch = {
-            cid: batch_to_dict(conv.user_batch) for cid, conv in self._conv_by_cid.items()
+            cid: batch_to_dict(conv.user_batch) for cid, conv in self._live_by_uid.items()
         }
 
     def _refresh_journal_scheduler(self) -> None:
@@ -1353,18 +1333,17 @@ class Core:
             changes.append({"kind": "message", "message": item})
         for effect in effects:
             changes.append({"kind": "effect", "effect": effect})
-        cid = conv.cid
         empty_batch = {"tool_responses": [], "user_contents": []}
         # 批次变化可能发生在别的对话上（delivery 效果给目标加输入），所以对所有对话
         # 取差量；数量与对话数同级，单条改动通常为空。
-        for other_cid, other_conv in self._conv_by_cid.items():
+        for other_uid, other_conv in self._live_by_uid.items():
             current_batch = batch_to_dict(other_conv.user_batch)
-            previous = self._journal_batch.get(other_cid, empty_batch)
+            previous = self._journal_batch.get(other_uid, empty_batch)
             if current_batch != previous:
                 changes.append(
-                    {"kind": "batch", "cid": other_cid, "batch": current_batch}
+                    {"kind": "batch", "uid": other_uid, "batch": current_batch}
                 )
-            self._journal_batch[other_cid] = current_batch
+            self._journal_batch[other_uid] = current_batch
         scheduler_before = self._scheduler_committed
         if scheduler_before is None:
             scheduler_before = self._scheduler_state()
@@ -1377,7 +1356,6 @@ class Core:
         record = {
             "v": JOURNAL_RECORD_VERSION,
             "generation": int(self.journal_generation),
-            "cid": cid,
             "uid": conv.uid,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "changes": changes,
@@ -1497,7 +1475,7 @@ class Core:
                 _report_tool_error(conv, f"工具 {cmd_type} 参数不合法：{error}")
                 conv.user_batch.add_tool_response(f"Illegal: {error}", call_id)
                 continue
-            instr = instr_cls(call_id, conv.cid, args)
+            instr = instr_cls(call_id, conv.uid, args)
             instr.execute(self, conv)
 
     def _after_tool_returns(self, conv: Conversation, return_calls) -> None:
@@ -1509,17 +1487,17 @@ class Core:
         """
         self._process_return_calls(return_calls, conv)
         self.scheduler.add_activation(len(return_calls))
-        if conv.cid in self._finished or conv.cid not in self._conv_by_cid:
+        if conv.uid in self._finished or conv.uid not in self._live_by_uid:
             # 内核级关闭或亚对话用完即删：本轮结束后选择下一个活跃对话
             self.scheduler.clear_active()
             self.scheduler.pick_next_active()
-        elif self.scheduler.is_dormant(conv.cid):
+        elif self.scheduler.is_dormant(conv.uid):
             # 对话自己让出（等待返回/子完成）
             self.scheduler.pick_next_active()
         elif self.scheduler.shutdown_active:
             # 关机期间预算合并：普通预算不再按对话生效。guest-shutdown 是内核
             # 进程管理，豁免；其余对话的指令从共享池扣，用尽时补 shutdown 中断。
-            if conv.cid != self.scheduler.shutdown_cid:
+            if conv.uid != self.scheduler.shutdown_uid:
                 # 非 shutdown 对话跑过一轮：世界变了，下一次空闲应该再给处理程序
                 # 一次检查机会。
                 self.scheduler.set_shutdown_idle_handed(False)
@@ -1527,7 +1505,7 @@ class Core:
         elif self.scheduler.activation_instructions >= self.scheduler.instruction_budget:
             # 核心中断：工具返回已加入 batch、状态完整；让出执行权，进就绪队列末尾
             self.scheduler.set_activation_instructions(0)  # 链被中断，重新计数
-            self.scheduler.add_ready(conv.cid)
+            self.scheduler.add_ready(conv.uid)
             self.scheduler.pick_next_active()
 
     def _on_conversation_finished(self, conv: Conversation, result: str):
@@ -1537,7 +1515,7 @@ class Core:
             return
         # 交互结束：对话进入休眠（个体保留，等待事件/再次被调用）。
         # "finished" 是概念态（被内核级关闭指令关闭的对话），Core 调度状态只有活跃/休眠/就绪。
-        self.scheduler.sleep(conv.cid)
+        self.scheduler.sleep(conv.uid)
         self.scheduler.clear_active()
         self.scheduler.pick_next_active()
 
@@ -1548,9 +1526,9 @@ class Core:
         亚对话：同一轮可能声明了多个 create_sub，只有最后一个返回才该唤醒它。
         """
         parent = conv.parent
-        if parent is None or parent.cid in self._finished:
+        if parent is None or parent.uid in self._finished:
             # 父已关闭或不存在：没有返回通道，亚对话用完即删
-            self._delete_conversation(conv.cid)
+            self._delete_conversation(conv.uid)
             self.scheduler.clear_active()
             self.scheduler.pick_next_active()
             return
@@ -1561,38 +1539,38 @@ class Core:
             call_id = conv.metadata.get("call_id", "direct_output")
             parent.user_batch.add_tool_response(result, call_id)
             self.note_effect(
-                "delivery", to_cid=parent.cid,
+                "delivery", to_uid=parent.uid,
                 tool_responses=[{"content": result, "tool_call_id": call_id}],
             )
             conv.metadata["returned"] = True
         # 用完即删：返回通道只用一次，个体不再保留
-        self._delete_conversation(conv.cid)
+        self._delete_conversation(conv.uid)
         if not self.is_waiting_for_return(parent):
             # 同一轮可能声明多个 create_sub：全部返回后才唤醒父
-            self._resume(parent.cid)
+            self._resume(parent.uid)
         else:
             # 父还在等别的亚对话：让出活跃权，继续调度（活跃指针不能留在已删个体上）
             self.scheduler.clear_active()
             self.scheduler.pick_next_active()
 
-    def _resume(self, cid: int):
+    def _resume(self, cid: str):
         """将等待中的对话唤醒为活跃对话（亚对话完成唤醒父：同一调用链，延续预算不重置）。"""
         self.scheduler.resume(cid)
 
-    def _forget_guest_binding(self, cid: int) -> None:
+    def _forget_guest_binding(self, cid: str) -> None:
         """个体结束后撤销它的角色绑定。
 
         保守语义：角色不自动移交给复用同一 cid 的新对话。撤销中断向量、角色表项，
         若它正是关机预算指向的对话则一并退出预算模式。
         """
-        self.interrupts.forget_cid(cid)
+        self.interrupts.forget_uid(cid)
         for role, info in list(self.guest_roles.items()):
-            if info.get("cid") == cid:
+            if info.get("uid") == cid:
                 del self.guest_roles[role]
-        if self.scheduler.shutdown_cid == cid:
+        if self.scheduler.shutdown_uid == cid:
             self.end_shutdown_budget()
 
-    def _close_conversation(self, cid: int) -> None:
+    def _close_conversation(self, cid: str) -> None:
         """内核级关闭：对话个体结束，不需要被关闭对话的回应。
 
         效果：标记 finished、移出调度队列、释放 PLM 执行器（变量空间）。
@@ -1602,53 +1580,51 @@ class Core:
         """
         if cid in self._finished:
             return
-        conv = self._conv_by_cid.get(cid)
+        conv = self._live_by_uid.get(cid)
         if conv is None:
             self._finished.add(cid)
             return
         uid = conv.uid
-        self.note_effect("conversation_close", cid=cid, uid=uid)
+        self.note_effect("conversation_close", uid=uid)
         if conv.is_sub:
             # 亚对话用完即删：先给等待中的父补响应，再移除个体
             self._answer_parent_on_sub_close(conv)
             self._delete_conversation(cid)
-            if self.scheduler.active_cid == cid:
+            if self.scheduler.active_uid == cid:
                 self.scheduler.clear_active()
             return
         self._finished.add(cid)
-        self._closed_uids[cid] = uid
-        self.scheduler.drop_from_schedule(cid)
+        self._closed_uids.add(uid)
+        self.scheduler.drop_from_schedule(uid)
         self.events.cancel_all_for_owner(uid)
-        self._forget_guest_binding(cid)
-        self.drop_executor(cid)  # 释放 PLM 状态（命名空间等）
-        # 关闭即释放 cid：个体离开运行期表，历史身份留在 uid；cid 可被新对话复用。
-        self._conv_by_cid.pop(cid, None)
+        self._forget_guest_binding(uid)
+        self.drop_executor(uid)  # 释放 PLM 状态（命名空间等）
         self._live_by_uid.pop(uid, None)
-        self._journal_batch.pop(cid, None)
+        self._journal_batch.pop(uid, None)
 
-    def _delete_conversation(self, cid: int) -> None:
+    def _delete_conversation(self, cid: str) -> None:
         """亚对话用完即删：移除个体与全部内核引用（调度队列、监听器、执行器、finished 标记）。
 
         级联：以它为父的亚对话一并删除（它们已经没有返回通道）。create_cmd 子对话
         是独立个体（is_sub=False），不在此列。
         """
-        conv = self._conv_by_cid.get(cid)
+        conv = self._live_by_uid.get(cid)
         uid = conv.uid if conv is not None else None
-        self.note_effect("conversation_delete", cid=cid, uid=uid)
-        for child in list(self._conv_by_cid.values()):
-            if child.is_sub and child.parent is not None and child.parent.cid == cid:
-                self._delete_conversation(child.cid)
-        conv = self._conv_by_cid.pop(cid, None)
+        self.note_effect("conversation_delete", uid=uid)
+        for child in list(self._live_by_uid.values()):
+            if child.is_sub and child.parent is not None and child.parent.uid == cid:
+                self._delete_conversation(child.uid)
+        conv = self._live_by_uid.pop(cid, None)
         if conv is None:
             return
         self._live_by_uid.pop(conv.uid, None)
-        self._closed_uids.pop(cid, None)
-        self.scheduler.drop_from_schedule(cid)
-        self._finished.discard(cid)
+        self._closed_uids.discard(uid)
+        self.scheduler.drop_from_schedule(uid)
+        self._finished.discard(uid)
         self.events.cancel_all_for_owner(uid)
-        self._forget_guest_binding(cid)
-        self.drop_executor(cid)
-        self._journal_batch.pop(cid, None)
+        self._forget_guest_binding(uid)
+        self.drop_executor(uid)
+        self._journal_batch.pop(uid, None)
 
     def _answer_parent_on_sub_close(self, sub: Conversation,
                                     reason: Optional[str] = None) -> None:
@@ -1656,15 +1632,15 @@ class Core:
         if not sub.is_sub or sub.metadata.get("returned"):
             return
         parent = sub.parent
-        if parent is None or parent.cid in self._finished:
+        if parent is None or parent.uid in self._finished:
             return
         call_id = sub.metadata.get("call_id", "direct_output")
-        text = (f"Error: 亚对话（cid={sub.cid}）在返回结果前被关闭"
+        text = (f"Error: 亚对话（{sub.path}）在返回结果前被关闭"
                 if reason is None
-                else f"Error: 亚对话（cid={sub.cid}）{reason}")
+                else f"Error: 亚对话（{sub.path}）{reason}")
         parent.user_batch.add_tool_response(text, call_id)
         self.note_effect(
-            "delivery", to_cid=parent.cid,
+            "delivery", to_uid=parent.uid,
             tool_responses=[{
                 "content": text,
                 "tool_call_id": call_id,
@@ -1672,9 +1648,9 @@ class Core:
         )
         sub.metadata["returned"] = True
         # 同一轮多个 create_sub：父还有别的待答调用时只补响应，等全部返回后再唤醒
-        if parent.cid != self.scheduler.active_cid and not self.is_waiting_for_return(parent):
-            self.scheduler.prioritize(parent.cid)  # 亚对话结束后父对话先跑
-        _report_tool_error(sub, f"亚对话被跳过，已给父对话 cid={parent.cid} 补一条响应")
+        if parent.uid != self.scheduler.active_uid and not self.is_waiting_for_return(parent):
+            self.scheduler.prioritize(parent.uid)  # 亚对话结束后父对话先跑
+        _report_tool_error(sub, f"亚对话被跳过，已给父对话 {parent.path} 补一条响应")
 
     def _pick_next_active(self):
         """从就绪队列取下一个可运行的个体（等待返回者退回休眠）。"""
@@ -1684,20 +1660,20 @@ class Core:
         """亚对话与父对话是同一调用链（预算共享）：
         亚对话激活时续用父的剩余预算；亚对话完成、父恢复时也续用。
         create_cmd 子对话（is_sub=False）独立预算，不在此列。"""
-        prev = self._conv_by_cid.get(prev_cid)
-        new = self._conv_by_cid.get(new_cid)
+        prev = self._live_by_uid.get(prev_cid)
+        new = self._live_by_uid.get(new_cid)
         if prev is None or new is None:
             return False
-        if new.is_sub and new.parent is not None and new.parent.cid == prev.cid:
+        if new.is_sub and new.parent is not None and new.parent.uid == prev.uid:
             return True
-        if prev.is_sub and prev.parent is not None and prev.parent.cid == new.cid:
+        if prev.is_sub and prev.parent is not None and prev.parent.uid == new.uid:
             return True
         return False
 
     def advance_conversation(self):
         self._turn_events.clear()
         self._turn_effects.clear()  # 只记录本轮；异常回合的效果随下一轮一起丢弃
-        conv = self._conv_by_cid[self.active_conversation_id()]
+        conv = self._live_by_uid[self.active_conversation_id()]
         executor = None
         attempt = 0
         history_delta: List[dict] = []
@@ -1710,7 +1686,7 @@ class Core:
                 # 没有新输入时报告中断并跳过，由宿主决定关闭或另起任务。批次里另有
                 # 新用户内容时，那份输入可以重新开始工作，孤儿回执随批次交给新执行器
                 # （它不会执行它），历史里的调用配对保持完整。
-                if (conv.is_python and conv.cid not in self._executors
+                if (conv.is_python and conv.uid not in self._executors
                         and conv.user_batch.tool_responses
                         and not conv.user_batch.user_contents):
                     self._report_lost_continuation(conv)
@@ -1753,7 +1729,7 @@ class Core:
                     self._pause_for_api_error(
                         category,
                         f"API 调用失败：余额不足，执行已暂停（{e}）",
-                        cid=conv.cid,
+                        uid=conv.uid,
                     )
                     return
                 if category == CONTEXT_LIMIT:
@@ -1766,7 +1742,7 @@ class Core:
                         category,
                         f"API 调用连续失败 {conv.api_error_streak} 次"
                         f"（重试上限 {limit}，超过后暂停），执行已暂停（{e}）",
-                        cid=conv.cid,
+                        uid=conv.uid,
                     )
                     return
                 continue
@@ -1776,12 +1752,12 @@ class Core:
                 # 崩溃前已经执行的工具效果无法回滚——重复风险与回合内异常相同，
                 # 属于执行协议的范围。
                 self.monitor.record(self, error=e, last_call=self._last_call_for(executor))
-                self.drop_executor(conv.cid)
-                self.mark_warmup_needed(conv.cid)
+                self.drop_executor(conv.uid)
+                self.mark_warmup_needed(conv.uid)
                 self._pause_for_api_error(
                     "executor_failed",
                     f"执行器失败：{e}",
-                    cid=conv.cid,
+                    uid=conv.uid,
                 )
                 return
             except Exception as e:
@@ -1814,22 +1790,22 @@ class Core:
         return retry_limit(getattr(self, "api_error_max_retries", 5))
 
     def _pause_for_api_error(self, category: str, reason: str,
-                             cid: Optional[int] = None) -> None:
+                             uid: Optional[str] = None) -> None:
         """暂停执行：run() 在下一个安全点返回，宿主持有恢复权；不关对话、不抛异常。"""
         self.paused = True
         self.pause_category = category
         self.pause_reason = reason
-        self._paused_cid = cid
+        self._paused_uid = uid
 
     def clear_api_pause(self) -> None:
         """清除 API 暂停并重置本次重试计数（宿主 resume 时调用）。"""
         self.paused = False
         self.pause_category = None
         self.pause_reason = None
-        cid, self._paused_cid = self._paused_cid, None
-        if cid is None:
+        uid, self._paused_uid = self._paused_uid, None
+        if uid is None:
             return
-        conv = self._conv_by_cid.get(cid)
+        conv = self._live_by_uid.get(uid)
         if conv is not None:
             conv.api_error_streak = 0
 
@@ -1839,7 +1815,7 @@ class Core:
     def _report_lost_continuation(self, conv: Conversation) -> None:
         """执行器在工具调用中途失去续接位置：报告中断并跳过，不消费该回应。
 
-        错误挂在对话运行态（`$MEM.conversations.<cid>.context` 的 `last_error`），
+        错误挂在对话运行态（`$MEM.conversations.<路径>.context` 的 `last_error`），
         宿主或机内软件据此关闭对话或另起任务。待处理批次保留供查看。
         """
         message = (
@@ -1861,20 +1837,20 @@ class Core:
         设备信息后决定（裁剪上下文、总结、或关闭）。普通对话回休眠等待再次被唤醒；
         亚对话不能留在等待链外——给父补一条 Error 响应后按"用完即删"删除个体。
         """
-        cid = conv.cid
+        cid = conv.uid
         conv.api_error_streak = 0
         if conv.is_sub:
             self._answer_parent_on_sub_close(conv, reason=reason)
             self._delete_conversation(cid)
-            if self.scheduler.active_cid == cid:
+            if self.scheduler.active_uid == cid:
                 self.scheduler.clear_active()
             self.scheduler.pick_next_active()
             return
         self.scheduler.remove_ready(cid)
-        if (cid in self._conv_by_cid and cid not in self._finished
+        if (cid in self._live_by_uid and cid not in self._finished
                 and not self.scheduler.is_dormant(cid)):
             self.scheduler.add_dormant(cid)
-        if self.scheduler.active_cid == cid:
+        if self.scheduler.active_uid == cid:
             self.scheduler.clear_active()
         self.scheduler.pick_next_active()
 
@@ -1882,18 +1858,18 @@ class Core:
         """按对话的程序类型选择执行器（由 Core 管理，不挂在对话上）。
         Python 对话：model 必须在内建 PLM_REGISTRY 或本核的 self.plms 中，
         否则报错（不静默回退）；LLM 对话：用 core.lmu（model 交给 API 校验）。"""
-        if conv.cid in self._executors:
-            return self._executors[conv.cid]
+        if conv.uid in self._executors:
+            return self._executors[conv.uid]
         model = para.get("model")
         plm_service = self.services.plm
         if conv.is_python:
             if not isinstance(model, str) or model not in plm_service.available(self.plms):
                 raise ValueError(
-                    f"Python 对话 {conv.cid} 的 model {model!r} 不在 PLM_REGISTRY 中"
+                    f"Python 对话 {conv.path} 的 model {model!r} 不在 PLM_REGISTRY 中"
                     f"（可用: {plm_service.available(self.plms)}）"
                 )
             executor = plm_service.create_executor(model, extra=self.plms)
-            self._executors[conv.cid] = executor
+            self._executors[conv.uid] = executor
             self._warm_restored_python_executor(executor, conv)
             return executor
         return self.lmu
@@ -1905,9 +1881,9 @@ class Core:
         程序自己落在 `$MEM`；执行器重建后 setup 代码要再执行一遍，而历史里的 user/tool
         消息不能再执行（否则副作用重复发生）。新对话（历史只有 system）不走这里。
         """
-        if conv.cid not in self._warmup_needed:
+        if conv.uid not in self._warmup_needed:
             return
-        self._warmup_needed.discard(conv.cid)
+        self._warmup_needed.discard(conv.uid)
         messages = conv.to_api_messages()
         processed = self._python_processed_prefix(messages)
         executor.warm_restore(processed, {"tools": _build_tools(conv), "imports": _build_imports(conv)})
@@ -1970,18 +1946,17 @@ class Core:
     def start(self, system: str, user: str, para_ref: str = "$MEM.model_params") -> Conversation:
         conv = Conversation(
             messages=[SystemMessage(content=system), UserMessage(content=user)],
-            cid=0,
             is_sub=False,
             parent=None,
             is_root=True,
         )
         self.register(conv)
         conv.para_ref = para_ref
-        self.scheduler.add_ready(conv.cid)
+        self.scheduler.add_ready(conv.uid)
         return conv
 
     def ensure_operator_conversation(self, para_ref: Optional[str] = None) -> Conversation:
-        """确保保留对话（cid = PANEL_CID）存在并返回它；不绑定执行器。
+        """确保保留对话（cid = PANEL_UID）存在并返回它；不绑定执行器。
 
         - 身份固定：cid 是作者规定的保留值，不参与正常分配，也不依赖创建顺序；
         - 初始进休眠队列、不进就绪队列：它不主动抢占，只有中断能激活它；
@@ -1989,24 +1964,24 @@ class Core:
         - 执行器由 bind_console_conversation 在宿主启动后注入（plm.operator 需要通道，
           注册表无参构造出来的实例不能用）。
         """
-        conv = self._conv_by_cid.get(PANEL_CID)
+        conv = self._live_by_uid.get(PANEL_UID)
         if conv is not None:
             # -1 是完整权限、非创建时固定的：每次取用时按当前目录刷新。
             self.refresh_panel_caps()
             return conv
         conv = Conversation(
             messages=[SystemMessage(content=_OPERATOR_SYSTEM_PROMPT)],
-            cid=0,
+            uid=PANEL_UID,
             is_sub=False,
             parent=None,
             is_root=False,
             # 宿主标记：控制台持有的保留对话对普通对话隐藏。判定只读 attrs。
             attrs={"host": "console", "hidden": "1"},
         )
-        self.register(conv, cid=PANEL_CID)
+        self.register(conv)
         conv.para_ref = para_ref or self.para_ref
         conv.is_python = True
-        self.scheduler.add_dormant(conv.cid)
+        self.scheduler.add_dormant(conv.uid)
         return conv
 
     def bind_console_conversation(
@@ -2017,7 +1992,7 @@ class Core:
         """把控制台通道绑到保留对话；没有就先建出来，返回该对话。"""
         conv = self.ensure_operator_conversation(para_ref)
         conv.para_ref = para_ref or self.para_ref
-        self._executors[conv.cid] = self.services.plm.create_executor("plm.operator", channel=channel)
+        self._executors[conv.uid] = self.services.plm.create_executor("plm.operator", channel=channel)
         return conv
 
     # ------------------------------------------------------------------
@@ -2044,9 +2019,9 @@ class Core:
         if not isinstance(activation, int) or activation < 0:
             raise KernelPanic(f"指令预算计数不合法：{activation!r}")
         # 2 活跃有来源
-        active = self.scheduler.active_cid
+        active = self.scheduler.active_uid
         if active is not None:
-            conv = self._conv_by_cid.get(active)
+            conv = self._live_by_uid.get(active)
             if conv is None:
                 raise KernelPanic(f"活跃 cid {active} 不在对话表里")
             if active in self._finished:
@@ -2069,9 +2044,9 @@ class Core:
         answered = set(got)
         return [call_id for call_id in wanted if call_id not in answered]
 
-    def _is_waiting_cid(self, cid: int) -> bool:
+    def _is_waiting_uid(self, cid: str) -> bool:
         """调度器使用的等待事实；不存在的 cid 不算等待。"""
-        conv = self._conv_by_cid.get(cid)
+        conv = self._live_by_uid.get(cid)
         return conv is not None and self.is_waiting_for_return(conv)
 
     def is_waiting_for_return(self, conv: Conversation) -> bool:
@@ -2091,7 +2066,7 @@ class Core:
             return
         if sorted(wanted) != sorted(got):
             raise KernelPanic(
-                f"对话 {conv.cid} 的历史配对被破坏：assistant 声明 {sorted(wanted)}，"
+                f"对话 {conv.uid} 的历史配对被破坏：assistant 声明 {sorted(wanted)}，"
                 f"现存 tool 消息 {sorted(got)}"
             )
 
@@ -2101,17 +2076,17 @@ class Core:
         for resp in conv.user_batch.tool_responses:
             if not isinstance(resp.content, str) or not isinstance(resp.tool_call_id, str):
                 raise KernelPanic(
-                    f"对话 {conv.cid} 的工具响应值域不合法："
+                    f"对话 {conv.uid} 的工具响应值域不合法："
                     f"content={type(resp.content).__name__} tool_call_id={type(resp.tool_call_id).__name__}"
                 )
         for content in conv.user_batch.user_contents:
             if not isinstance(content, str):
-                raise KernelPanic(f"对话 {conv.cid} 的待发用户内容不是字符串：{type(content).__name__}")
+                raise KernelPanic(f"对话 {conv.uid} 的待发用户内容不是字符串：{type(content).__name__}")
         if conv.messages:
             content = conv.messages[-1].content
             if content is not None and not isinstance(content, str):
                 raise KernelPanic(
-                    f"对话 {conv.cid} 最后一条消息的内容不是字符串：{type(content).__name__}"
+                    f"对话 {conv.uid} 最后一条消息的内容不是字符串：{type(content).__name__}"
                 )
 
     def _check_device_table(self) -> None:
@@ -2444,13 +2419,13 @@ class Core:
                     if brief.get("messages"):
                         brief["messages"] = []
                         brief["messages_truncated"] = True
-                        doc["truncated"]["conversations"].append(brief["cid"])
+                        doc["truncated"]["conversations"].append(brief["uid"])
                 text = json.dumps(doc, ensure_ascii=False, indent=2)
             if len(text.encode("utf-8")) > max_bytes:
                 for brief in doc["conversations"][:-1]:
                     brief.pop("messages", None)
-                    if brief["cid"] not in doc["truncated"]["conversations"]:
-                        doc["truncated"]["conversations"].append(brief["cid"])
+                    if brief["uid"] not in doc["truncated"]["conversations"]:
+                        doc["truncated"]["conversations"].append(brief["uid"])
                 text = json.dumps(doc, ensure_ascii=False, indent=2)
             doc["truncated"]["total_bytes"] = len(text.encode("utf-8"))
             text = json.dumps(doc, ensure_ascii=False, indent=2)
@@ -2516,8 +2491,8 @@ class Core:
                 "roots": {name: list(target) for name, target in self.root_registry.items()},
             },
             "conversations": [
-                self._conversation_dump(self._conv_by_cid[cid], limit)
-                for cid in sorted(self._conv_by_cid)
+                self._conversation_dump(self._live_by_uid[uid], limit)
+                for uid in sorted(self._live_by_uid)
             ],
             "event_nodes": event_nodes,
             "devices": [
@@ -2532,13 +2507,13 @@ class Core:
     def _conversation_dump(self, conv: Conversation, limit: int) -> dict:
         """单个对话的现场：状态、身份、历史（保最后 limit 条）、待发批次。"""
         state = "?"
-        if conv.cid == self.scheduler.active_cid:
+        if conv.uid == self.scheduler.active_uid:
             state = "active"
-        elif conv.cid in self._finished:
+        elif conv.uid in self._finished:
             state = "finished"
-        elif self.scheduler.is_ready(conv.cid):
+        elif self.scheduler.is_ready(conv.uid):
             state = "ready"
-        elif self.scheduler.is_dormant(conv.cid):
+        elif self.scheduler.is_dormant(conv.uid):
             state = "dormant"
         try:
             messages = conv.to_checkpoint().get("messages", [])
@@ -2546,13 +2521,14 @@ class Core:
             messages = [{"error": f"历史序列化失败：{type(e).__name__}: {e}"}]
         total = len(messages)
         brief = {
-            "cid": conv.cid,
+            "uid": conv.uid,
+            "path": conv.path,
             "identity": conv.identity,
             "name": getattr(conv, "name", None),
             "state": state,
             "is_python": conv.is_python,
             "is_sub": conv.is_sub,
-            "parent": conv.parent.cid if conv.parent is not None else None,
+            "parent": conv.parent.uid if conv.parent is not None else None,
             "para_ref": conv.para_ref,
             "metadata": dict(conv.metadata or {}),
             "caps": caps_to_dict(conv.caps),
@@ -2645,7 +2621,7 @@ class Core:
         严格调度模式下空闲是严重错误（guest 活体错误），见 `run`。
         """
         return (
-            self.scheduler.active_cid is None
+            self.scheduler.active_uid is None
             and not self.scheduler.ready_ids()
             and self.interrupts.pending_count == 0
         )
@@ -2686,7 +2662,7 @@ class Core:
             self._run_started = True
             # 恢复出的合法活跃个体原位续跑：它不在就绪队列里，无条件重选会把它清空。
             # 没有活跃者才从就绪队列选人；非法活跃状态留给安全点自检。
-            if self.scheduler.active_cid is None:
+            if self.scheduler.active_uid is None:
                 self.scheduler.pick_next_active()
 
             self.monitor.record_baseline(self)
@@ -2721,7 +2697,7 @@ class Core:
                 # 并退出（宿主退出路径负责，不经 request_stop）。这是 VM 唯一读取的
                 # OS 节点：断电寄存器，软件通过中断与普通写入维护它。
                 return
-            if self.scheduler.active_cid is None and self.scheduler.ready_ids():
+            if self.scheduler.active_uid is None and self.scheduler.ready_ids():
                 self.scheduler.pick_next_active()
             if self._idle_now():
                 if self._shutdown_budget_active() and not self.scheduler.shutdown_idle_handed:
@@ -2731,7 +2707,7 @@ class Core:
                     self.scheduler.set_shutdown_idle_handed(True)
                     self._raise_shutdown_interrupt()
                     self.interrupts.dispatch()
-                    if self.scheduler.active_cid is not None or self.scheduler.ready_ids():
+                    if self.scheduler.active_uid is not None or self.scheduler.ready_ids():
                         continue
                     # 处理程序没有接住（帧里没有可运行目标）：退出关机模式，按普通
                     # 空闲处理，由宿主 force-stop 兜底。
@@ -2742,7 +2718,7 @@ class Core:
                 vector_cid = self.interrupts.vectors.get("idle")
                 guest_idle = self.guest_roles.get("idle")
                 guest_vector = (
-                    guest_idle is not None and guest_idle.get("cid") == vector_cid
+                    guest_idle is not None and guest_idle.get("uid") == vector_cid
                 )
                 if vector_cid is None:
                     if not self.strict_scheduler:
@@ -2762,7 +2738,7 @@ class Core:
                 payload = guest_idle.get("entry") if guest_vector else None
                 self.interrupts.raise_("idle", payload=payload)
                 self.interrupts.dispatch()
-                if self.scheduler.active_cid is None and not self.scheduler.ready_ids():
+                if self.scheduler.active_uid is None and not self.scheduler.ready_ids():
                     if self._idle_now():
                         self._panic_idle(
                             "idle 中断已派发，但没有任何对话可运行"
@@ -2772,10 +2748,10 @@ class Core:
                     continue
                 idle_cid = vector_cid
                 idle_retry = guest_vector
-            elif self.scheduler.active_cid is None and not self.scheduler.ready_ids():
+            elif self.scheduler.active_uid is None and not self.scheduler.ready_ids():
                 continue  # 并发挂起的中断：回到循环顶部派发
-            elif (self.scheduler.active_cid is not None
-                  and self.scheduler.active_cid != idle_cid):
+            elif (self.scheduler.active_uid is not None
+                  and self.scheduler.active_uid != idle_cid):
                 # 空闲之后有别的对话拿到执行权：系统确实离开了空闲。
                 idle_retry = False
             self.advance_conversation()
@@ -2851,22 +2827,7 @@ class Core:
         # 剩余的原字符串整段交给设备、由设备自己定义子路径语法——现在不能确定；
         # 它与 split_path 的最长挂载键匹配、设备授权是同一件事，要一起想。
         value = [value[0], *value[1:].split(".")]
-        if len(value) > 1 and value[1] in ("conv", "batch"):
-            assert value[0] == "$"
-            if space is not None and not space.has_mem():
-                raise VMMemoryError(
-                    f"引用根不可用：{value[1]!r}（本对话根表不含 MEM）"
-                )
-            try:
-                cid = int(value[2])
-            except (IndexError, ValueError):
-                raise VMMemoryError(f"${value[1]}.<cid> 的 cid 必须是数字：{value[2:] or '（缺）'}")
-            conv = self._conv_by_cid.get(cid)
-            if conv is None or self.is_hidden_cid(cid):
-                raise VMMemoryError(f"对话 {cid} 不存在：${value[1]}.{cid}")
-            return conv if value[1] == "conv" else conv.user_batch
-        else:
-            return self.mem.unwrap(value, for_llm=for_llm, space=space)
+        return self.mem.unwrap(value, for_llm=for_llm, space=space)
 
 
 def __getattr__(name):

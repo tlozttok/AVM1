@@ -164,32 +164,32 @@ class TestThroughCore:
         core = Core()
         channel = RecordingChannel(actions)
         panel = core.bind_console_conversation(channel)
-        core.interrupts.register("operator", panel.cid)
+        core.interrupts.register("operator", panel.uid)
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert core.active_conversation_id() == panel.cid
+        assert core.active_conversation_id() == panel.uid
         return core, panel, channel
 
     def test_panel_conversation_is_an_ordinary_participant(self):
         core, panel, channel = self._panel()
-        assert core._conv_by_cid[panel.cid] is panel
+        assert core._live_by_uid[panel.uid] is panel
         assert panel.is_python is True
         assert panel.is_sub is False
         assert panel.is_root is False
         assert panel.name is None, "面板对话不做特殊标记"
-        assert core._executors[panel.cid].plm._channel is channel
+        assert core._executors[panel.uid].plm._channel is channel
 
     def test_panel_does_not_preempt_on_its_own(self):
         core = Core()
         channel = RecordingChannel()
         panel = core.bind_console_conversation(channel)
-        assert panel.cid in core.dormant_ids()
-        assert panel.cid not in core.ready_ids()
+        assert panel.uid in core.dormant_ids()
+        assert panel.uid not in core.ready_ids()
 
     def test_panel_cannot_be_checkpointed(self):
         core, panel, channel = self._panel()
         with pytest.raises(ValueError):
-            core.save_conversation(panel.cid, "/tmp/avm-operator-checkpoint.json")
+            core.save_conversation(panel.uid, "/tmp/avm-operator-checkpoint.json")
 
     def test_instruction_runs_and_result_returns_to_operator(self):
         core, panel, channel = self._panel([
@@ -199,12 +199,12 @@ class TestThroughCore:
         _seed(core.mem, "$MEM.x", "")
         core.advance_conversation()
         assert core.mem["x"] == "hi"
-        assert core.active_conversation_id() == panel.cid, "有工具返回时对话保持活跃"
+        assert core.active_conversation_id() == panel.uid, "有工具返回时对话保持活跃"
         assert core.activation_instructions == 1
 
         core.advance_conversation()
         assert core.active_conversation_id() is None, "结束动作让出执行权"
-        assert panel.cid in core.dormant_ids()
+        assert panel.uid in core.dormant_ids()
 
         assert channel.kinds() == ["tool_call", "tool_result"]
         assert "$MEM.x" in channel.of("tool_result")[0]["content"]
@@ -218,8 +218,9 @@ class TestThroughCore:
         core.advance_conversation()
         writes = [e for e in core._turn_events if e["event_type"] == "memory_write"]
         assert [e["phase"] for e in writes] == ["request", "result"]
-        assert writes[0]["source"]["uid"] == panel.uid and writes[0]["source"]["mode"] == "kernel"
-        assert writes[1]["source"]["uid"] == panel.uid
+        assert writes[0]["source"]["path"] == panel.path and writes[0]["source"]["mode"] == "kernel"
+        assert "uid" not in writes[0]["source"]
+        assert writes[1]["source"]["path"] == panel.path
         assert writes[1]["target"] == {"kind": "memory", "ref": "$MEM.x"}
 
     def test_unknown_tool_name_is_reported_to_the_runner(self, capsys):
@@ -233,13 +234,13 @@ class TestThroughCore:
             {"end": True},
         ])
         core.advance_conversation()
-        assert core.active_conversation_id() == panel.cid, "有工具调用，对话保持活跃"
+        assert core.active_conversation_id() == panel.uid, "有工具调用，对话保持活跃"
         assert channel.kinds() == ["tool_call"], "本轮没有工具响应回到操作员手里"
         assert [(r.content, r.tool_call_id) for r in panel.user_batch.tool_responses] == [
             ("（该工具调用未执行）", "op-1")
         ]
         err = capsys.readouterr().err
-        assert f"对话 {panel.cid}: 未知工具 no_such_tool" in err
+        assert f"对话 {panel.uid}: 未知工具 no_such_tool" in err
         assert '{"a": 1}' in err
 
     def test_panel_history_records_the_operator_turns(self):

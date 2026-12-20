@@ -75,7 +75,7 @@ class TestMemoryStrCtrl:
     def test_edit_metadata_on_str(self):
         core = Core()
         conv = core.start("sys", "user")
-        core.set_active(conv.cid)
+        core.set_active(conv.uid)
         core.mem.make("$MEM", "s", "str")
         conv.user_batch.tool_responses.clear()
         core._process_return_calls([{

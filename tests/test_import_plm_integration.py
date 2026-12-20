@@ -63,8 +63,8 @@ class TestTwoConversationsSameModel:
         conv = _python_conv(core, ["itertools"], content="import itertools")
         assert _exec(core, conv, "x = 1") == ""
         # 模拟重启：执行器被回收，Python 对话恢复时重放 setup
-        core._executors.pop(conv.cid)
-        core._warmup_needed.add(conv.cid)
+        core._executors.pop(conv.uid)
+        core._warmup_needed.add(conv.uid)
         assert _exec(core, conv, "print(next(itertools.count()))") == "0\n"
 
 
@@ -118,7 +118,7 @@ class TestImageDeclaredImports:
                        caps_imports=["itertools"])
         core = load_image(Core(), _write(tmp_path, image))
         core.run()
-        conv = core.get_conversation(0)
+        conv = next(iter(core._live_by_uid.values()))
         assert conv.messages[-1].content == "0\n"
         assert conv.caps.imports == {"itertools"}
 

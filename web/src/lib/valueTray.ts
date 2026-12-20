@@ -2,11 +2,11 @@
  * 值暂存区的纯逻辑：只存文本值，不做字段语义判断。
  *
  * 指令表的参数规格只有后端一份（`GET /api/tools`），前端不生成、不预填参数；
- * 这里记录的是操作员从界面上复制出来的地址、cid 与参数 JSON，由人点选填进某个输入框。
+ * 这里记录的是操作员从界面上复制出来的地址、路径与参数 JSON，由人点选填进某个输入框。
  * 状态留在 React 里，页面刷新即失：不写 localStorage、不发端点、不新增持久化文件。
  */
 
-export type TrayLabel = 'ref' | 'cid' | 'json' | 'text'
+export type TrayLabel = 'ref' | 'path' | 'json' | 'text'
 
 export interface TrayValue {
   id: string
@@ -20,7 +20,7 @@ export const TRAY_LIMIT = 8
 
 export const TRAY_LABEL_TEXT: Record<TrayLabel, string> = {
   ref: '地址',
-  cid: 'cid',
+  path: '路径',
   json: 'JSON',
   text: '文本',
 }
@@ -29,7 +29,7 @@ export const TRAY_LABEL_TEXT: Record<TrayLabel, string> = {
 export function labelForValue(value: string): TrayLabel {
   const trimmed = value.trim()
   if (trimmed.startsWith('$')) return 'ref'
-  if (/^\d+$/.test(trimmed)) return 'cid'
+
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     try {
       JSON.parse(trimmed)

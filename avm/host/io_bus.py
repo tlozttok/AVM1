@@ -44,7 +44,7 @@ class IOBus:
 
     def publish_output(self, source: Any, text: str, kind: str = "text",
                        meta: Optional[dict] = None) -> dict:
-        """一条输出。source 是产出它的对话标识（cid 或 None）。"""
+        """一条输出。source 是产出它的对话路径或 None。"""
         return self._publish("output", {
             "kind": kind, "source": source, "target": None,
             "text": str(text), "meta": dict(meta or {}),
@@ -91,7 +91,7 @@ class IOBus:
     def take_input(self, identities: List[Any]) -> Optional[dict]:
         """取走一条发给这些身份的输入；取不到返回 None。
 
-        身份是 [cid, name, identity] 之类的字符串集合。目标为 None（全局）或
+        身份是 [path, name, identity] 之类的字符串集合。目标为 None（全局）或
         命中任一身份的记录都算匹配；按流顺序取第一条未被消费的，取走即全局标记。
         """
         ids = self._identity_set(identities)

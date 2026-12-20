@@ -19,7 +19,7 @@ from avm.types import MetaDict, MetaList
 def _core():
     core = Core()
     conv = core.start("sys", "user")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 
@@ -443,7 +443,7 @@ class TestNamespaceCheck:
         _with_nodes(core)
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_py", "para_ref": "$MEM.para_plm"})
-        assert _responses(conv) == ["Success created: cid=1"]
+        assert _responses(conv) == ["Success created: ~member-2"]
 
     def test_host_only_plm_rejected_generically(self):
         core, conv = _core()
@@ -453,7 +453,7 @@ class TestNamespaceCheck:
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_py", "para_ref": "$MEM.para_host"})
         assert _responses(conv) == ["Illegal: 操作被外部原因拒绝"]
-        assert core.get_conversation(1) is None
+        assert len(core._live_by_uid) == 1
         assert "plm.operator" not in [e["name"] for e in _catalog(core)["plm"]]
 
     def test_python_program_rejects_llm_model(self):
@@ -462,7 +462,7 @@ class TestNamespaceCheck:
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_py", "para_ref": "$MEM.para_llm"})
         assert "不是 PLM 注册名" in _responses(conv)[0]
-        assert core.get_conversation(1) is None
+        assert len(core._live_by_uid) == 1
 
     def test_settingup_program_requires_provider(self):
         core, conv = _core()
@@ -472,7 +472,7 @@ class TestNamespaceCheck:
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_setup", "para_ref": "$MEM.para_no_provider"})
         assert "缺少 provider" in _responses(conv)[0]
-        assert core.get_conversation(1) is None
+        assert len(core._live_by_uid) == 1
 
     def test_unknown_provider_is_rejected(self):
         core, conv = _core()
@@ -482,7 +482,7 @@ class TestNamespaceCheck:
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_setup", "para_ref": "$MEM.para_bad_provider"})
         assert "provider 'zzz' 不在" in _responses(conv)[0]
-        assert core.get_conversation(1) is None
+        assert len(core._live_by_uid) == 1
 
     def test_settingup_program_rejects_unlisted_model_when_list_known(self):
         core, conv = _core()
@@ -492,14 +492,14 @@ class TestNamespaceCheck:
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_setup", "para_ref": "$MEM.para_llm"})
         assert "不在 chat/default 的模型清单里" in _responses(conv)[0]
-        assert core.get_conversation(1) is None
+        assert len(core._live_by_uid) == 1
 
     def test_settingup_program_passes_when_list_unavailable(self, capsys):
         core, conv = _core()
         _with_nodes(core)
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_setup", "para_ref": "$MEM.para_llm"})
-        assert _responses(conv) == ["Success created: cid=1"]
+        assert _responses(conv) == ["Success created: ~member-2"]
         assert "跳过模型名校验" in capsys.readouterr().err
 
     def test_unknown_api_is_rejected(self):
@@ -511,13 +511,13 @@ class TestNamespaceCheck:
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_setup", "para_ref": "$MEM.para_api"})
         assert "api 'anthropic' 未配置" in _responses(conv)[0]
-        assert core.get_conversation(1) is None
+        assert len(core._live_by_uid) == 1
 
     def test_second_interface_model_is_validated_against_its_own_list(self):
         core = _core_with_interfaces(
             responses=FakeAdapter({"object": "list", "data": [{"id": "resp-model"}]}))
         conv = core.start("sys", "user")
-        core.set_active(conv.cid)
+        core.set_active(conv.uid)
         _with_nodes(core)
         core.refresh_model_catalog()
         core.mem["para_resp"] = MetaDict(
@@ -526,7 +526,7 @@ class TestNamespaceCheck:
         _call(core, conv, "create_cmd",
               {"system_ref": "$MEM.prog_setup", "para_ref": "$MEM.para_resp"},
               call_id="c1")
-        assert _responses(conv) == ["Success created: cid=1"]
+        assert _responses(conv) == ["Success created: ~member-2"]
 
         core.mem["para_resp_bad"] = MetaDict(
             data={"model": "other-model", "api": "responses", "provider": "default"},

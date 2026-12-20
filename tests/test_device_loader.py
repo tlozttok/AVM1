@@ -100,11 +100,11 @@ def run_instructions(core, channel, panel, pairs):
         for ref, content in pairs
     ] + [{"end": True}]
     channel.submit_actions(actions)
-    if panel.cid in core.dormant_ids():
-        core.remove_dormant(panel.cid)
-    core.set_active(panel.cid)
+    if panel.uid in core.dormant_ids():
+        core.remove_dormant(panel.uid)
+    core.set_active(panel.uid)
     for _ in range(20):
-        if core.active_conversation_id() != panel.cid:
+        if core.active_conversation_id() != panel.uid:
             return
         core.advance_conversation()
     raise AssertionError("面板对话没有让出执行权")
@@ -113,12 +113,12 @@ def run_instructions(core, channel, panel, pairs):
 def responses(core, cid):
     from avm.types import ToolMessage
 
-    conv = core._conv_by_cid[cid]
+    conv = core._live_by_uid[cid]
     return [m.content for m in conv.messages if isinstance(m, ToolMessage)]
 
 
 def last_response(core, panel):
-    return responses(core, panel.cid)[-1]
+    return responses(core, panel.uid)[-1]
 
 
 def device(core):
@@ -195,7 +195,7 @@ class TestRequestProtocol:
         response = submit_request(core, channel, panel, "extra", device_file)
         assert response == "Success set: $MEM.device_loader.request.extra"
         assert "extra" not in core.mem.mounted_devices()
-        assert device(core)._records["extra"]["requested_by"] == panel.cid
+        assert device(core)._records["extra"]["requested_by"] == panel.uid
         root = core.unwrap("$MEM.device_loader", for_llm=True)
         assert "待批准 1 台：extra" in root
         detail = core.unwrap(request_ref("extra"), for_llm=True)

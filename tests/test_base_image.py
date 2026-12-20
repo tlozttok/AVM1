@@ -24,7 +24,7 @@ import time
 import pytest
 
 from avm.console import Console, OperatorChannel
-from avm.core import Core, PANEL_CID
+from avm.core import Core, PANEL_UID
 from avm.instructions import CloseInstruction, CreateInstruction, MemoryReadInstruction
 from avm.exceptions import MemoryTypeError
 from avm.image import load_image
@@ -126,11 +126,11 @@ def boot_cold(core):
 def _panel_actions(core, channel, panel, actions):
     """让保留对话把一批动作跑完（批里要带 end，否则它会阻塞等下一个动作）。"""
     channel.submit_actions(actions)
-    if panel.cid in core.dormant_ids():
-        core.remove_dormant(panel.cid)
-    core.set_active(panel.cid)
+    if panel.uid in core.dormant_ids():
+        core.remove_dormant(panel.uid)
+    core.set_active(panel.uid)
     for _ in range(20):
-        if core.active_conversation_id() != panel.cid:
+        if core.active_conversation_id() != panel.uid:
             return
         core.advance_conversation()
     raise AssertionError("保留对话没有让出执行权")
@@ -149,79 +149,76 @@ def test_cold_boot_and_idle_is_panel_blocking():
     console = Console(core, mount_io_devices=True)
     thread, errors = start_run(core)
     try:
-        wait_for(lambda: core.active_conversation_id() == console.panel.cid,
+        wait_for(lambda: core.active_conversation_id() == console.panel.uid,
                  message="空闲时执行权没有交给面板对话")
         assert thread.is_alive(), "面板对话阻塞保持活跃，宿主应保持运行"
         assert not errors
 
-        # boot 角色暂不预置：冷启动只有 init 与 guest-shutdown。
-        assert set(core._conv_by_cid) == {PANEL_CID, 0, 1, 2, 3}
-        assert core.get_conversation(0).name == "init"
-        assert core.get_conversation(1).name == "guest-resume"
-        assert core.get_conversation(2).name == "guest-shutdown"
+        by_name = {c.name: c for c in core._live_by_uid.values()}
+        assert set(core._live_by_uid) == {PANEL_UID} | {c.uid for c in by_name.values() if c.name != "panel"}
+        assert {"init", "guest-resume", "guest-shutdown", "maintainer"} <= set(by_name)
         assert core.guest_roles == {
-            "resume": {"cid": 1, "entry": "yield from resume()",
-                       "kind": "python"},
-            "shutdown": {"cid": 2, "entry": "yield from shutdown()",
-                         "kind": "python"},
+            "resume": {"uid": by_name["guest-resume"].uid,
+                       "entry": "yield from resume()", "kind": "python"},
+            "shutdown": {"uid": by_name["guest-shutdown"].uid,
+                         "entry": "yield from shutdown()", "kind": "python"},
         }
         assert "idle" not in core.guest_roles
-        assert core.interrupts.vectors["idle"] == console.panel.cid
-        assert core.interrupts.vectors["shutdown"] == 2
-        assert 0 in core.dormant_ids()
-        # init 冷启动安装了 memory_read 最终策略（AVMRepo 只放行 maintainer）。
-        config = core.events.policies.config_for("memory_read")
-        assert config["policy"] and config["policy"]["handler_ref"] == "$MEM.sys.handlers.avmrepo_policy"
+        assert core.interrupts.vectors["idle"] == console.panel.uid
+        assert core.interrupts.vectors["shutdown"] == by_name["guest-shutdown"].uid
+        assert by_name["init"].uid in core.dormant_ids()
+        # init 冷启动安装了 memory_read 最终处理器（AVMRepo 只放行 maintainer）。
+        slot = core.events.finalizers.slots.get(("request", "memory_read", None))
+        assert slot and slot["handler_ref"] == "$MEM.sys.handlers.avmrepo_policy"
         # 手册是镜像预置的普通 str 节点。
         with open(os.path.join(os.path.dirname(BASE_IMAGE), "manual.md"),
                   encoding="utf-8") as f:
             manual = f.read()
         assert core.unwrap("$MEM.sys.manual", for_llm=False) == manual
-        assert core.get_conversation(3).name == "maintainer"
     finally:
         stop_run(core, thread, console)
     assert errors == []
 
 
-def test_uid_close_and_cid_reuse(tmp_path):
-    """UID 是历史身份；close 用 UID；关闭后 cid 释放并被下一条对话复用。"""
+def test_path_close_and_uid_retirement(tmp_path):
+    """close 用规范路径；关闭后旧 uid 不回收，新对话获得新 uid。"""
     core = load_core(prepared_image(tmp_path), journal=True)
     boot_cold(core)
-    init = core.get_conversation(0)
-    init_uid = init.uid
-    maint = next(c for c in core._conv_by_cid.values() if c.name == "maintainer")
-    old_cid, uid = maint.cid, maint.uid
-    assert uid and core.get_conversation_by_uid(uid) is maint
+    init = next(c for c in core._live_by_uid.values() if c.name == "init")
+    init_uid, init_path = init.uid, init.path
+    maint = next(c for c in core._live_by_uid.values() if c.name == "maintainer")
+    assert maint.uid and core.get_conversation_by_uid(maint.uid) is maint
 
-    CloseInstruction("cl", init.cid, {"uid": uid}).execute(core, init)
-    assert core.get_conversation(old_cid) is None
-    assert core.is_finished(old_cid)
-    assert core.get_conversation_by_uid(uid) is None
+    CloseInstruction("cl", init.uid, {"target": maint.path}).execute(core, init)
+    assert core.get_conversation(maint.uid) is None
+    assert core.is_finished(maint.uid)
+    assert core.get_conversation_by_uid(maint.uid) is None
     response = init.user_batch.tool_responses[-1].content
-    assert "已关闭" in response and uid in response and f"cid={old_cid}" in response
+    assert "已关闭" in response and maint.path in response and "cid" not in response
 
-    # 历史设备以日志为权威：init 自己的回合在日志里，按 UID 可查。
-    summary = core.unwrap(f"$MEM.history.by_uid.{init_uid}", for_llm=True)
-    assert init_uid in summary
+    # 历史设备以日志为权威：路径入口可用，且不暴露内部 uid。
+    recent = core.unwrap("$MEM.history.recent", for_llm=False)
+    assert json.loads(recent) == [] and init_uid not in recent
 
-    CreateInstruction("cc", init.cid, {
+    CreateInstruction("cc", init.uid, {
         "system_ref": "$MEM.sys.programs.builder",
         "para_ref": "$MEM.sys.para.builder",
+        "member_name": "builder",
     }).execute(core, init)
-    new = core.get_conversation(old_cid)
+    new = core.get_conversation_by_path("builder")
     assert new is not None and new.name == "builder"
-    assert new.uid != uid
+    assert new.uid != maint.uid and new.uid != init_uid
 
 
 def test_avmrepo_only_maintainer_can_read():
     """init 登记的监听器：AVMRepo 只对名为 maintainer 的对话开放。"""
     core = load_core(BASE_IMAGE)
     boot_cold(core)
-    init = core.get_conversation(0)
-    maint = next(c for c in core._conv_by_cid.values() if c.name == "maintainer")
-    MemoryReadInstruction("r-maint", maint.cid, {"ref": "$MEM.AVMRepo"}).execute(core, maint)
+    init = next(c for c in core._live_by_uid.values() if c.name == "init")
+    maint = next(c for c in core._live_by_uid.values() if c.name == "maintainer")
+    MemoryReadInstruction("r-maint", maint.uid, {"ref": "$MEM.AVMRepo"}).execute(core, maint)
     assert "AVMRepo" in str(maint.user_batch.tool_responses[-1])
-    MemoryReadInstruction("r-init", init.cid, {"ref": "$MEM.AVMRepo"}).execute(core, init)
+    MemoryReadInstruction("r-init", init.uid, {"ref": "$MEM.AVMRepo"}).execute(core, init)
     assert "只允许 maintainer" in str(init.user_batch.tool_responses[-1])
 
 
@@ -259,11 +256,11 @@ def test_panel_write_survives_snapshot_and_journal_tail(tmp_path):
     assert restored.replay_journal() >= 1
 
     assert restored.unwrap("$MEM.sys.manual", for_llm=False) == "second"
-    conv = restored.get_conversation(PANEL_CID)
+    conv = restored.get_conversation(PANEL_UID)
     assert conv is not None
     assert conv.attrs.get("host") == "console" and conv.attrs.get("hidden") == "1"
-    assert restored.is_hidden_cid(PANEL_CID)
-    assert f"cid={PANEL_CID} " not in restored.unwrap("$MEM.conversations")
+    assert restored.is_hidden_uid(PANEL_UID)
+    assert f"path={panel.path}" not in restored.unwrap("$MEM.conversations")
 
 
 def test_device_loader_mounts_device_and_replay_keeps_it(tmp_path):

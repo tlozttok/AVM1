@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { apiGet, apiSend, describeError } from '../api/client'
+import { apiSend, describeError } from '../api/client'
 import type { DeviceInfo, MemoryNode } from '../api/types'
 import { useOperatorAction } from '../api/useOperatorAction'
 import type { FrameState } from '../lib/frames'
@@ -267,9 +267,6 @@ export default function NodeWorkbench({
   const summary = typeSummary(ctrlType)
   const children = childEntries(node)
   const launch = programLaunchState(node, ctrlType)
-  const handlerMissing = checks.filter((check) => !check.ok).map((check) => check.label)
-  // 启动/注册都只认节点上已保存的数据：快捷修改框里的草稿必须先「保存」。
-  const handlerReady = isHandlerType(ctrlType) && handlerMissing.length === 0
   const deleteControls = confirmDelete ? (
     <div className="node-actions" data-testid="node-delete-confirm">
       <span className="node-warn">删除 {refName}？叶子 / 空容器 / 树链接可删。</span>
@@ -309,7 +306,7 @@ export default function NodeWorkbench({
         )}
         <span className="workbench-spacer" />
         <button type="button" className="link" onClick={() => onCopyRef(refName)}>复制地址</button>
-        <span className="workbench-note">操作员以 <code>cid -1</code> 身份执行内存指令</span>
+        <span className="workbench-note">操作员以面板对话身份执行内存指令</span>
       </header>
 
       <div className="node-view">
@@ -541,7 +538,7 @@ export default function NodeWorkbench({
                         查看事件树
                       </button>
                       <span className="node-note">
-                        事件节点与采用位置通过 listen_event 的 apply / bind / policy 动作管理。
+                        事件节点与最终处理器通过 listen_event 的 query / apply / final 动作管理。
                       </span>
                     </>
                   ) : null}

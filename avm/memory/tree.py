@@ -256,8 +256,8 @@ class Memory:
         kind, real, display = self._expand_ref_parts(list(path), space)
         # 设备读上下文只来自调用者的空间；宿主/无调用者的解析保持旧的路径语义。
         context = (
-            DeviceContext(caller_cid=space.caller_cid, for_llm=for_llm)
-            if space is not None and space.caller_cid is not None
+            DeviceContext(caller_uid=space.caller_uid, for_llm=for_llm)
+            if space is not None and space.caller_uid is not None
             else None
         )
         # 根别名：目标本身缺失时报"根无效"（不通过别名路径的错误表达目标位置）
@@ -754,7 +754,7 @@ class Memory:
         """
         real, display = self._expand_write_ref(ref, space)
         context = DeviceContext(
-            caller_cid=space.caller_cid if space is not None else None
+            caller_uid=space.caller_uid if space is not None else None
         )
         return self.set_by_path(real, value, display=display, context=context)
 

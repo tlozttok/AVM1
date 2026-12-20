@@ -171,21 +171,22 @@ class TestReplay:
         responses = [
             ("", [{"call_id": "c1", "cmd_type": "create_cmd",
                    "args": {"system_ref": "$MEM.programs.main",
-                            "para_ref": "$MEM.model_params"}},
+                            "para_ref": "$MEM.model_params",
+                            "member_name": "child"}},
                   {"call_id": "c2", "cmd_type": "send_instruction",
-                   "args": {"cid": 1, "content": "子对话任务"}}]),
+                   "args": {"target": "child", "content": "子对话任务"}}]),
             ("parent done", []),
             ("child done", []),
         ]
         image = write_image(tmp_path)
         mine = _run(image, responses)
-        assert set(mine._conv_by_cid) == {0, 1}
-        child = mine._conv_by_cid[1]
+        assert len(mine._live_by_uid) == 2
+        child = mine.get_conversation_by_path("child")
         assert [m.content for m in child.messages][-1] == "child done"
 
         replayed, applied = _replay(image)
         assert applied == 3
-        assert set(replayed._conv_by_cid) == {0, 1}
+        assert len(replayed._live_by_uid) == 2
         assert_same_state(mine, replayed)
 
     def test_event_config_apply_and_remove_replay(self, tmp_path):
@@ -245,7 +246,7 @@ class TestApplyErrors:
         core.attach_journal(core.journal_path)
         run_turns(core, 1)
         record = core.journal.read()[0]
-        record["cid"] = 99
+        record["uid"] = "u-missing"
         with pytest.raises(JournalError, match="不存在"):
             apply(core, record)
 
@@ -277,32 +278,34 @@ class TestSubConversationLifecycle:
         ]
         image = write_image(tmp_path)
         mine = _run(image, responses)
-        assert set(mine._conv_by_cid) == {0}
-        tool_msgs = [m for m in mine._conv_by_cid[0].messages if isinstance(m, ToolMessage)]
+        assert len(mine._live_by_uid) == 1
+        root = next(iter(mine._live_by_uid.values()))
+        tool_msgs = [m for m in root.messages if isinstance(m, ToolMessage)]
         assert tool_msgs[-1].content == "子对话结果"
 
         replayed, applied = _replay(image)
         assert applied == 3
-        assert set(replayed._conv_by_cid) == {0}
+        assert len(replayed._live_by_uid) == 1
         assert_same_state(mine, replayed)
 
     def test_close_conversation_replay(self, tmp_path):
         responses = [
             ("", [{"call_id": "c1", "cmd_type": "create_cmd",
                    "args": {"system_ref": "$MEM.programs.main",
-                            "para_ref": "$MEM.model_params"}}]),
+                            "para_ref": "$MEM.model_params",
+                            "member_name": "child"}}]),
             ("", [{"call_id": "c2", "cmd_type": "close_conversation",
-                   "args": {"uid": "u1-2"}}]),
+                   "args": {"target": "child"}}]),
             ("done", []),
         ]
         image = write_image(tmp_path)
         mine = _run(image, responses)
-        assert mine.get_conversation(1) is None
-        assert 1 in mine._finished
+        assert mine.get_conversation_by_path("child") is None
+        assert len(mine._finished) == 1
         replayed, applied = _replay(image)
         assert applied == 3
-        assert 1 in replayed._finished
-        assert replayed.get_conversation(1) is None
+        assert len(replayed._finished) == 1
+        assert replayed.get_conversation_by_path("child") is None
         assert_same_state(mine, replayed)
 
 
@@ -343,7 +346,7 @@ class TestImagePersistenceFields:
 
         image = write_image(tmp_path)
         core = load_image(Core(), image, restore=True)
-        assert core._conv_by_cid == {}
+        assert core._live_by_uid == {}
         with pytest.raises(ImageError, match="不能同时使用"):
             load_image(Core(), image, restore=True, checkpoint_in="cp.json")
 
@@ -393,7 +396,7 @@ class TestReservedConversationRecord:
 
     def test_operator_turn_replays_into_reserved_conversation(self, tmp_path):
         from avm.console import OperatorChannel
-        from avm.core import PANEL_CID
+        from avm.core import PANEL_UID
 
         image = write_image(tmp_path)
         core = load_core(image)
@@ -404,27 +407,27 @@ class TestReservedConversationRecord:
             "arguments": {"ref": "$MEM.dst", "content": "hi"},
         })
         panel = core.bind_console_conversation(channel)
-        assert panel.cid == PANEL_CID
-        core.set_active(panel.cid)
+        assert panel.uid == PANEL_UID
+        core.set_active(panel.uid)
         core.advance_conversation()
 
         records = core.journal.read()
         assert len(records) == 1
-        assert records[0]["cid"] == PANEL_CID
+        assert records[0]["uid"] == PANEL_UID
 
         restored = load_core(image)
         restored.attach_journal(restored.journal_path)
         assert restored.replay_journal() == 1
         assert restored.mem["dst"] == "hi"
-        conv = restored.get_conversation(PANEL_CID)
-        assert conv is not None and restored.is_hidden_cid(PANEL_CID)
+        conv = restored.get_conversation(PANEL_UID)
+        assert conv is not None and restored.is_hidden_uid(PANEL_UID)
         assert conv.attrs.get("hidden") == "1", "补建出来的保留对话要带宿主隐藏标记"
 
     def test_reserved_conversation_survives_snapshot_and_journal_tail(self, tmp_path):
         import json as _json
 
         from avm.console import OperatorChannel
-        from avm.core import Core, PANEL_CID
+        from avm.core import Core, PANEL_UID
         from avm.image import load_image
 
         image = write_image(tmp_path)
@@ -432,14 +435,14 @@ class TestReservedConversationRecord:
         core.attach_journal(core.journal_path)
         channel = OperatorChannel()
         panel = core.bind_console_conversation(channel)
-        assert panel.cid == PANEL_CID
+        assert panel.uid == PANEL_UID
 
         def act(ref, value):
             channel.submit_action({
                 "tool": "memory_write",
                 "arguments": {"ref": ref, "content": value},
             })
-            core.set_active(panel.cid)
+            core.set_active(panel.uid)
             core.advance_conversation()
 
         act("$MEM.dst", "in-snapshot")
@@ -453,8 +456,8 @@ class TestReservedConversationRecord:
         assert restored.mem["dst"] == "in-snapshot"
         assert restored.replay_journal() == 1
         assert restored.mem["dst"] == "in-tail"
-        conv = restored.get_conversation(PANEL_CID)
-        assert conv is not None and restored.is_hidden_cid(PANEL_CID)
+        conv = restored.get_conversation(PANEL_UID)
+        assert conv is not None and restored.is_hidden_uid(PANEL_UID)
         assert conv.attrs.get("hidden") == "1", "补建出来的保留对话要带宿主隐藏标记"
 
 
@@ -489,10 +492,10 @@ class TestRecordShape:
         scheduler_keys = {
             "kind", "active", "ready_add", "ready_remove", "dormant_add",
             "dormant_remove", "finished_add", "finished_remove",
-            "activation_instructions", "next_cid",
+            "activation_instructions",
         }
         for record in records:
-            assert record["v"] == 5
+            assert record["v"] == 6
             for legacy in ("history", "call", "batch", "scheduler", "effects"):
                 assert legacy not in record
             assert isinstance(record["changes"], list)
@@ -525,9 +528,9 @@ class TestDeviceMountReplay:
 
         image = write_image(tmp_path)
         core = load_core(image)
-        core.start("sys", "user", para_ref="$MEM.model_params")
+        started = core.start("sys", "user", para_ref="$MEM.model_params")
         record = {
-            "v": 5, "generation": 1, "seq": 1, "cid": 0,
+            "v": 6, "generation": 1, "seq": 1, "uid": started.uid,
             "changes": [{"kind": "effect", "effect": {
                 "kind": "device_mount", "mount": "echo",
                 "spec": {"path": "echo.py", "class": "EchoDevice", "args": {}},
@@ -597,7 +600,8 @@ CREATE_AND_GRANT = [
     ("", [
         {"call_id": "c1", "cmd_type": "create_cmd",
          "args": {"system_ref": "$MEM.programs.worker",
-                  "para_ref": "$MEM.model_params"}},
+                  "para_ref": "$MEM.model_params",
+                  "member_name": "worker"}},
         {"call_id": "c2", "cmd_type": "memory_make",
          "args": {"ref": "$MEM", "key": "workdirs", "mem_type": "dict"}},
         {"call_id": "c3", "cmd_type": "memory_make",
@@ -605,7 +609,7 @@ CREATE_AND_GRANT = [
         {"call_id": "c4", "cmd_type": "memory_write",
          "args": {"ref": "$MEM.control",
                   "content": json.dumps({
-                      "action": "set_conversation_roots", "cid": 1,
+                      "action": "set_conversation_roots", "path": "worker",
                       "roots": {"work": "$MEM.workdirs.w0"},
                   })}},
     ]),
@@ -617,7 +621,7 @@ REMOVE_GRANT = [
     ("", [{"call_id": "c5", "cmd_type": "memory_write",
            "args": {"ref": "$MEM.control",
                     "content": json.dumps({
-                        "action": "set_conversation_roots", "cid": 1, "roots": {},
+                        "action": "set_conversation_roots", "path": "worker", "roots": {},
                     })}}]),
     ("done", []),
 ]
@@ -627,15 +631,16 @@ CONTROL_ACTIONS = [
     ("", [
         {"call_id": "c1", "cmd_type": "create_cmd",
          "args": {"system_ref": "$MEM.programs.worker",
-                  "para_ref": "$MEM.model_params"}},
+                  "para_ref": "$MEM.model_params",
+                  "member_name": "worker"}},
         {"call_id": "c2", "cmd_type": "memory_write",
          "args": {"ref": "$MEM.control", "content": json.dumps({
-             "action": "set_conversation_groups", "cid": 1,
+             "action": "set_conversation_groups", "path": "worker",
              "groups": ["worker"],
          })}},
         {"call_id": "c3", "cmd_type": "memory_write",
          "args": {"ref": "$MEM.control", "content": json.dumps({
-             "action": "set_conversation_meta", "cid": 1,
+             "action": "set_conversation_meta", "path": "worker",
              "meta": {"role": "admin"},
          })}},
         {"call_id": "c4", "cmd_type": "memory_write",
@@ -660,7 +665,7 @@ class TestControlActionsReplay:
     def test_groups_attrs_and_root_registry_replay(self, tmp_path):
         image = _user_image(tmp_path)
         mine = _run(image, CONTROL_ACTIONS)
-        child = mine._conv_by_cid[1]
+        child = mine.get_conversation_by_path("worker")
         assert child.caps.groups == ("worker",)
         assert child.attrs == {"role": "admin"}
         assert mine.root_registry == {"lib": ("src",)}
@@ -672,8 +677,8 @@ class TestControlActionsReplay:
 
         replayed, applied = _replay(image)
         assert applied == 2
-        assert replayed._conv_by_cid[1].caps.groups == ("worker",)
-        assert replayed._conv_by_cid[1].attrs == {"role": "admin"}
+        assert replayed.get_conversation_by_path("worker").caps.groups == ("worker",)
+        assert replayed.get_conversation_by_path("worker").attrs == {"role": "admin"}
         assert replayed.root_registry == {"lib": ("src",)}
         assert_same_state(mine, replayed)
 
@@ -682,26 +687,26 @@ class TestConversationRootsReplay:
     def test_grant_effect_recorded_and_replays_from_log_only(self, tmp_path):
         image = _user_image(tmp_path)
         mine = _run(image, CREATE_AND_GRANT)
-        child = mine._conv_by_cid[1]
+        child = mine.get_conversation_by_path("worker")
         assert child.caps.roots["work"] == ("workdirs", "w0")
 
         roots_effects = [e for e in _effects(image) if e["kind"] == "conversation_roots"]
         assert roots_effects == [{
-            "kind": "conversation_roots", "cid": 1,
+            "kind": "conversation_roots", "uid": child.uid,
             "roots": {"work": ["workdirs", "w0"]},
         }]
 
         # 只靠日志恢复：不读快照
         replayed, applied = _replay(image)
         assert applied == 2
-        assert replayed._conv_by_cid[1].caps.roots["work"] == ("workdirs", "w0")
+        assert replayed.get_conversation_by_path("worker").caps.roots["work"] == ("workdirs", "w0")
         assert "w0" in replayed.mem["workdirs"]
         assert_same_state(mine, replayed)
 
     def test_removal_effect_replays(self, tmp_path):
         image = _user_image(tmp_path)
         mine = _run(image, REMOVE_GRANT)
-        assert "work" not in mine._conv_by_cid[1].caps.roots
+        assert "work" not in mine.get_conversation_by_path("worker").caps.roots
         roots_effects = [e for e in _effects(image) if e["kind"] == "conversation_roots"]
         assert [e["roots"] for e in roots_effects] == [
             {"work": ["workdirs", "w0"]}, {},
@@ -709,8 +714,8 @@ class TestConversationRootsReplay:
 
         replayed, applied = _replay(image)
         assert applied == 3
-        assert "work" not in replayed._conv_by_cid[1].caps.roots
-        assert replayed._conv_by_cid[1].caps.roots["caps"][0] == "caps"
+        assert "work" not in replayed.get_conversation_by_path("worker").caps.roots
+        assert replayed.get_conversation_by_path("worker").caps.roots["caps"][0] == "caps"
         assert_same_state(mine, replayed)
 
 

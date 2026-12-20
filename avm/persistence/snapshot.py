@@ -5,7 +5,7 @@
 seq 之后的日志。快照缺失或损坏时没有可恢复的对话状态：启动模式必须选 `reset`
 （`auto` 在快照不可读时自动等价 `reset`）。
 
-快照格式由 `format` + `version` 显式版本化（当前 `version=5`）；`generation`
+快照格式由 `format` + `version` 显式版本化（当前 `version=7`）；`generation`
 必须存在且为正整数。旧版本快照不读取也不迁移，`SnapshotError` 提示用 `reset`
 重建世界。
 
@@ -35,7 +35,7 @@ from ..memory.tree import Memory
 from ..types import MetaDict
 
 SNAPSHOT_FORMAT = "avm.snapshot"
-SNAPSHOT_VERSION = 6
+SNAPSHOT_VERSION = 7
 
 
 class SnapshotError(ValueError):
@@ -55,13 +55,12 @@ def snapshot(core) -> dict:
     resume 续代际，reboot/reset 归档当前代际日志后开新代际。
     """
     scheduler = scheduler_to_snapshot(core)
-    # 宿主侧对话（面板，负 cid）不写进快照：新宿主启动时自己重建一条。调度项里
-    # 留着它们只会让恢复侧 apply_scheduler 当成"引用不存在的对话"丢弃并告警；
-    # 生成侧和恢复侧保持同一口径——快照不含宿主对话，也不含指向它们的调度项。
-    if scheduler["active"] is not None and scheduler["active"] < 0:
+    from ..types import PANEL_UID
+    # 宿主侧对话（面板）不写进快照：新宿主启动时自己重建一条。
+    if scheduler["active"] == PANEL_UID:
         scheduler["active"] = None
     for key in ("ready", "dormant", "finished"):
-        scheduler[key] = [cid for cid in scheduler[key] if cid >= 0]
+        scheduler[key] = [uid for uid in scheduler[key] if uid != PANEL_UID]
     return {
         "format": SNAPSHOT_FORMAT,
         "version": SNAPSHOT_VERSION,
@@ -73,15 +72,14 @@ def snapshot(core) -> dict:
         "para_ref": core.para_ref,
         "note": "重启快照（加速缓存）；memory 段与 persist_to 同格式",
         "scheduler": scheduler,
-        "next_cid": core.next_cid,
         "next_uid": core.next_uid,
         "memory": core.mem.to_image_dict(),
         "security": {
             "roots": {name: list(target) for name, target in core.root_registry.items()},
         },
         "conversations": [
-            core.get_conversation(cid).to_snapshot()
-            for cid in sorted(core.conversations) if cid >= 0
+            core.get_conversation(uid).to_snapshot()
+            for uid in sorted(core.conversations) if uid != PANEL_UID
         ],
         "event_config": core.events.serialize_config(),
         "devices": [
@@ -174,11 +172,7 @@ def restore(core, doc: dict) -> None:
 
 
 def restore_world(core, doc: dict) -> None:
-    """reboot 的世界段恢复：内存/设备来源表/安全配置/para/next_cid，不碰对话态。
-
-    对话、监听器、调度全部丢弃（init 稍后重跑）；日志尾部里的世界类效果由
-    `avm.persistence.boot` 在这之后重放。`_next_cid` 取快照记录，保证重启后 cid 继续增长。
-    """
+    """reboot 的世界段恢复：内存/设备来源表/安全配置/para/next_uid，不碰对话态。"""
     doc = _validate_doc(doc)
     _rebuild_memory_and_devices(core, doc)
     core.install_host_devices()
@@ -313,12 +307,12 @@ def _rebuild_modules(core, doc: dict) -> None:
 def _rebuild_conversations(core, doc: dict) -> list:
     """重建快照里的对话并接父链接。
 
-    返回父对话是宿主保留对话（负 cid，如面板 cid=-1）的子对话列表：宿主对话不写进
+    返回父对话是宿主保留对话（面板对话）的子对话列表：宿主对话不写进
     快照（见 `snapshot()`），它们的子对话不能按"父对话缺失"处理，要等调度状态恢复
     完再挂到重建出的宿主对话上（见 `_reattach_host_children`）。普通父对话缺失仍是
     快照损坏，报 `SnapshotError`。
     """
-    from ..types import Conversation, PANEL_CID
+    from ..types import Conversation, PANEL_UID
 
     core.clear_conversations()
     core.restore_schedule(None, [], [])
@@ -328,34 +322,34 @@ def _rebuild_conversations(core, doc: dict) -> list:
     if not isinstance(briefs, list):
         raise SnapshotError("快照 conversations 段必须是数组")
     for brief in briefs:
-        if not isinstance(brief, dict) or not isinstance(brief.get("cid"), int):
+        if not isinstance(brief, dict) or not isinstance(brief.get("uid"), str) or not brief["uid"]:
             raise SnapshotError(f"快照里的对话条目形状不合法：{brief!r}")
-        if brief["cid"] in core.conversations:
-            raise SnapshotError(f"快照里对话 cid 重复：{brief['cid']}")
+        if brief["uid"] in core.conversations:
+            raise SnapshotError(f"快照里对话 uid 重复：{brief['uid']}")
         try:
             conv = Conversation.from_snapshot(brief)
         except (TypeError, ValueError) as e:
-            raise SnapshotError(f"快照里对话 cid={brief['cid']} 的记录不合法：{e}") from e
+            raise SnapshotError(f"快照里对话 {brief['uid']} 的记录不合法：{e}") from e
         try:
-            core.register(conv, cid=brief["cid"])
+            core.register(conv)
         except (IllegalOperationError, VMMemoryError) as e:
             raise SnapshotError(
-                f"快照里对话 cid={brief['cid']} 的归属路径或成员名不合法：{e}"
+                f"快照里对话 {brief['uid']} 的归属路径或成员名不合法：{e}"
             ) from e
-        core.mark_warmup_needed(conv.cid)  # 恢复出来的对话：Python 执行器首次创建时预热
+        core.mark_warmup_needed(conv.uid)
     host_children = []
     for brief in briefs:
-        parent_cid = brief.get("parent_cid")
-        if parent_cid is None:
+        parent_uid = brief.get("parent_uid")
+        if parent_uid is None:
             continue
-        conv = core.get_conversation(brief["cid"])
-        if parent_cid == PANEL_CID:
+        conv = core.get_conversation(brief["uid"])
+        if parent_uid == PANEL_UID:
             host_children.append(conv)
             continue
-        parent = core.get_conversation(parent_cid)
+        parent = core.get_conversation(parent_uid)
         if parent is None:
             raise SnapshotError(
-                f"对话 {brief['cid']} 的父对话 cid={parent_cid} 不在快照里"
+                f"对话 {brief['uid']} 的父对话 {parent_uid} 不在快照里"
             )
         conv.parent = parent
     return host_children
@@ -392,10 +386,6 @@ def _restore_security_and_pointer(core, doc: dict) -> None:
     para_ref = doc.get("para_ref")
     if isinstance(para_ref, str) and para_ref:
         core.para_ref = para_ref
-    next_cid = doc.get("next_cid")
-    if not isinstance(next_cid, int):
-        next_cid = (max(core.conversations) + 1) if core.conversations else 0
-    core.restore_next_cid(next_cid)
     next_uid = doc.get("next_uid")
     if isinstance(next_uid, int) and next_uid >= 1:
         core.restore_next_uid(next_uid)

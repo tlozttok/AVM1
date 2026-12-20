@@ -11,7 +11,7 @@ describe('toolReturns', () => {
     const rows = toolReturns([
       entry(1, 'tool_call', { call_id: 'op-1', tool: 'memory_read', arguments: { ref: '$MEM.a' } }),
       entry(2, 'tool_result', { call_id: 'op-1', content: 'hi' }),
-      entry(3, 'tool_call', { call_id: 'op-2', tool: 'send_instruction', arguments: { cid: 5, content: 'help' } }),
+      entry(3, 'tool_call', { call_id: 'op-2', tool: 'send_instruction', arguments: { target: 'calc', content: 'help' } }),
     ])
     expect(rows).toHaveLength(2)
     expect(rows[0]).toMatchObject({ callId: 'op-1', tool: 'memory_read', result: 'hi' })

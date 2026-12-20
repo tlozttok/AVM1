@@ -46,16 +46,16 @@ class IOInputDevice(MetaListDevice):
         return getattr(self._core, "io_bus", None) if self._core is not None else None
 
     def _identities(self) -> list:
-        """当前对话的可寻址身份：cid、名字、identity。"""
+        """当前对话的可寻址身份：空间路径、名字、identity。"""
         if self._core is None:
             return []
-        cid = self._core.active_conversation_id()
-        if cid is None:
+        uid = self._core.active_conversation_id()
+        if uid is None:
             return []
-        conv = self._core.get_conversation(cid)
+        conv = self._core.get_conversation(uid)
         if conv is None:
             return []
-        return [str(cid), getattr(conv, "name", None),
+        return [getattr(conv, "path", None), getattr(conv, "name", None),
                 getattr(conv, "identity", None)]
 
     # -- 调试动作（与标准输入设备同名同形）----------------------------
@@ -170,8 +170,10 @@ class IOOutputDevice(MetaListDevice):
         bus = getattr(self._core, "io_bus", None) if self._core is not None else None
         if bus is None:
             return
+        active_uid = self._core.active_conversation_id()
+        conv = self._core.get_conversation(active_uid) if active_uid is not None else None
         bus.publish_output(
-            source=self._core.active_conversation_id(),
+            source=conv.path if conv is not None else None,
             text=value,
             kind="notify" if notify else "text",
             meta={"notify": True} if notify else None,

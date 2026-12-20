@@ -37,7 +37,7 @@ class TestConversationCheckpoint:
                 ToolMessage(content="用户输入", tool_call_id="c1"),
                 AssistantMessage(content="final", reasoning_content="think2"),
             ],
-            cid=0,
+            uid="u1-1",
             is_root=True,
             metadata={"k": "v"},
             name="init",
@@ -60,7 +60,7 @@ class TestConversationCheckpoint:
             UserMessage(content="u"),
             AssistantMessage(content="a", reasoning_content=None),
             AssistantMessage(content="b", reasoning_content=""),
-        ], cid=0)
+        ], uid="u1-1")
         restored = Conversation.from_checkpoint(conv.to_checkpoint())
         assert restored.messages[-2].reasoning_content is None
         assert restored.messages[-1].reasoning_content == ""
@@ -78,12 +78,12 @@ class TestCoreCheckpoint:
         root.append_assistant_message("done")
         path = str(tmp_path / "cp.json")
 
-        core.save_conversation(root.cid, path)
+        core.save_conversation(root.uid, path)
         assert os.path.isfile(path)
 
         restored = core.restore_conversation(path)
-        assert restored.cid != root.cid
-        assert restored.cid in core.dormant_ids()
+        assert restored.uid != root.uid
+        assert restored.uid in core.dormant_ids()
         assert restored.para_ref == root.para_ref
         assert restored.to_api_messages() == root.to_api_messages()
 
@@ -92,10 +92,10 @@ class TestCoreCheckpoint:
         root = _root(core)
         root.append_assistant_message("done")
         path = str(tmp_path / "cp.json")
-        core.save_conversation(root.cid, path)
+        core.save_conversation(root.uid, path)
 
         restored = core.restore_conversation(path, schedule="ready")
-        assert restored.cid in core.ready_ids()
+        assert restored.uid in core.ready_ids()
 
     def test_save_truncates_unmatched_tool_call(self, tmp_path):
         """历史末尾是未配对工具调用（等待输入响应）时，检查点截到最后一个完整交换"""
@@ -107,7 +107,7 @@ class TestCoreCheckpoint:
         }])
         path = str(tmp_path / "cp.json")
 
-        core.save_conversation(root.cid, path)
+        core.save_conversation(root.uid, path)
         cp = json.loads(open(path, encoding="utf-8").read())
         assert cp["messages"][-1]["role"] == "user"  # 末尾未配对工具调用已被截掉
         assert all("tool_calls" not in m for m in cp["messages"])
@@ -123,7 +123,7 @@ class TestCoreCheckpoint:
         py = _build_conversation(core, "$MEM.prog", "$MEM.p", parent=root, is_sub=False)
 
         with pytest.raises(ValueError, match="Python"):
-            core.save_conversation(py.cid, str(tmp_path / "cp.json"))
+            core.save_conversation(py.uid, str(tmp_path / "cp.json"))
 
         path = tmp_path / "py.json"
         path.write_text(json.dumps(py.to_checkpoint(), ensure_ascii=False), encoding="utf-8")
@@ -194,7 +194,7 @@ class TestSaveDebugCommand:
         core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         root = core.start("sys", "hello")
         root.name = "tester"
-        core.set_active(root.cid)
+        core.set_active(root.uid)
 
         dev = InputsListDevice()
         dev.attach_core(core)
@@ -206,5 +206,5 @@ class TestSaveDebugCommand:
 
         monkeypatch.setattr("builtins.input", fake_input)
         assert dev["next"] == "x"
-        assert "tester" in seen["prompt"]
+        assert root.path in seen["prompt"]
         assert "等待输入" in seen["prompt"]

@@ -106,7 +106,7 @@ ASSISTANT_PROMPT = ""
 MAINTAINER_PROMPT = (
     "你是一个维护AVM系统的助手，目的是解决系统中需要底层原理的问题，"
     "你可以访问$MEM.AVMRepo获取系统的代码、文档。"
-    "由于你的权限极高，请只执行用户通过cid为-1的对话发送的指令，只做执行指令必须做的事情，"
+    "由于你的权限极高，请只执行操作员对话发送的指令，只做执行指令必须做的事情，"
     "不要自行设计方案实现目标，对于AVM仓库中未明确定义的设计，必须从用户那里获取相关信息。"
     "可以在$MEM.sys.impl_info里存放用户的非指令信息，以供以后参考"
 )
@@ -158,7 +158,7 @@ def build():
                 "母板镜像：持久化三件套 + 设备（装载入口 / 仓库 / 包仓库 / 标准 IO）"
                 "+ init / resume / shutdown 三个 guest 角色 + 构造器命令程序"
                 "（plm.command）+ maintainer 维护助手（AVMRepo 只对它开放）+ AI 说明"
-                "手册（manual.md → sys.manual；技术手册设备 $MEM.manual）。init 拉起服务与监听器，resume 处理"
+                "手册（manual.md → sys.manual；技术手册设备 $MEM.manual）。init 拉起服务并安装事件最终处理器，resume 处理"
                 "异常关机。para 在 sys.para；不带业务；空闲由宿主面板对话承担；关机"
                 "等待由 VM 的关机预算与 shutdown 中断驱动。"
             ),

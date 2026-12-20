@@ -25,8 +25,8 @@ export type DrawerTab =
   | 'system'
 
 const TAB_LABEL: Record<DrawerTab, string> = {
-  raw: '原始动作（cid -1）',
-  operator: '面板对话（cid -1）',
+  raw: '原始动作（面板对话）',
+  operator: '面板对话',
   events: '事件流',
   listeners: '监听器编辑',
   io: 'IO 调试输入',
@@ -57,7 +57,7 @@ interface Props {
   tools: ToolTable
   devices: DeviceInfo[]
   conversations: ConversationBrief[]
-  selectedCid: number | null
+  selectedCid: string | null
   selectedMessageCount: number
   tray: TrayValue[]
   traySelected: string | null
@@ -67,13 +67,13 @@ interface Props {
   onDevicesChanged: () => void
   onToolResult: () => void
   onCopy: (value: string) => void
-  onSelectCid: (cid: number, source: string) => void
+  onSelectCid: (uid: string, source: string) => void
   onSelectRef: (ref: string, source: string) => Promise<void>
   onClearFrames: () => void
 }
 
 /**
- * 底部调试抽屉：原始动作（保留「直接作为 cid -1 对话执行指令」的通道）、事件流、
+ * 底部调试抽屉：原始动作（保留「直接以面板对话执行指令」的通道）、事件流、
  * 监听器编辑、IO 调试输入、值暂存区、对话原始详情、系统信息。
  * 默认收起，主界面不放调试能力。
  */
@@ -103,7 +103,7 @@ export default function DebugDrawer({
   onClearFrames,
 }: Props) {
   const [trace, setTrace] = useState<ActionTrace | null>(null)
-  const activeCid = state?.schedule.active_cid ?? null
+  const activeUid = state?.schedule.active_uid ?? null
   const channel = state?.panel.channel
 
   const onSubmitted = useCallback(
@@ -126,7 +126,7 @@ export default function DebugDrawer({
       <div className="drawer-bar" data-testid="debug-toggle" onClick={onToggle}>
         <span className="drawer-label">调试抽屉</span>
         <span className="drawer-desc">
-          原始动作（以 cid -1 直接执行） · 事件流 · 监听器编辑 · IO 调试输入 · 值暂存区 ·
+          原始动作（以面板对话直接执行） · 事件流 · 监听器编辑 · IO 调试输入 · 值暂存区 ·
           对话原始详情 · 系统信息
         </span>
         <span className="drawer-toggle">{open ? '收起' : '展开'}</span>
@@ -150,7 +150,7 @@ export default function DebugDrawer({
             {tab === 'raw' ? (
               <div className="drawer-pane" data-testid="drawer-pane-raw">
                 <div className="drawer-note">
-                  操作员以面板对话 <code>cid -1</code> 的身份直接执行任意指令——「直接作为 -1 对话」的保留通道。
+                  操作员以面板对话的身份直接执行任意指令。
                   未暂停时提交会自动中断并在下一个安全点执行；操作员接管时直接执行。主界面的对象操作在成功后自动让出执行权，
                   这里保持手动暂停/继续的调试语义。
                 </div>
@@ -162,7 +162,7 @@ export default function DebugDrawer({
                 <div className="drawer-meta">
                   每次动作的返回值在
                   <button type="button" className="link" data-testid="open-operator-detail" onClick={() => onTab('operator')}>
-                    面板对话（cid -1）
+                    面板对话
                   </button>
                   页签按 call_id 列出。
                 </div>
@@ -177,7 +177,7 @@ export default function DebugDrawer({
             ) : null}
 
             {tab === 'operator' ? (
-              <OperatorDetail cid={state?.panel.cid ?? -1} frames={frames} />
+              <OperatorDetail frames={frames} />
             ) : null}
 
             {tab === 'events' ? (
@@ -202,7 +202,7 @@ export default function DebugDrawer({
             {tab === 'io' ? (
               <div className="drawer-pane" data-testid="drawer-pane-io">
                 <InputFeed devices={devices} onDevicesChanged={onDevicesChanged} />
-                <DebugInput conversations={conversations} activeCid={activeCid} />
+                <DebugInput conversations={conversations} activeUid={activeUid} />
               </div>
             ) : null}
 
@@ -217,7 +217,7 @@ export default function DebugDrawer({
                 {selectedCid === null ? (
                   <div className="drawer-note">先在资源栏或事件流里选中一个对话。</div>
                 ) : (
-                  <ConversationView cid={selectedCid} token={frames.lastSeq} messageCount={selectedMessageCount} />
+                  <ConversationView uid={selectedCid} token={frames.lastSeq} messageCount={selectedMessageCount} />
                 )}
               </div>
             ) : null}
@@ -245,7 +245,7 @@ function SystemInfo({ state }: { state: State | null }) {
         <dt>API 暂停</dt>
         <dd>{state.paused ? `${state.pause_category ?? '未知分类'} · ${state.pause_reason ?? ''}` : '无'}</dd>
         <dt>面板对话</dt>
-        <dd>cid {state.panel.cid} · {state.panel.active ? '持有执行权' : '休眠'} · {state.panel.messages} 条消息</dd>
+        <dd>{state.panel.uid} · {state.panel.active ? '持有执行权' : '休眠'} · {state.panel.messages} 条消息</dd>
         <dt>中断向量</dt>
         <dd className="mono">{JSON.stringify(state.interrupts.vectors)}</dd>
         <dt>待派发中断</dt>

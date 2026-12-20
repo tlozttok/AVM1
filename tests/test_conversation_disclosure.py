@@ -15,7 +15,7 @@ def _core(responses=None):
     if responses is not None:
         core.lmu = ScriptedLMU(responses)
     root = core.start("sys", "user", para_ref="$MEM.p")
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
@@ -24,7 +24,7 @@ class TestBatchField:
         core, root = _core()
         root.user_batch.add_user_content("hello")
         root.user_batch.add_tool_response("tool result", "call_1")
-        data = json.loads(core.unwrap("$MEM.conversations.0.batch", for_llm=False))
+        data = json.loads(core.unwrap(f"$MEM.conversations.{root.path}.batch", for_llm=False))
         assert data["user_contents"] == ["hello"]
         assert data["tool_responses"] == [
             {"content": "tool result", "tool_call_id": "call_1"}
@@ -32,7 +32,7 @@ class TestBatchField:
 
     def test_batch_empty_is_lists(self):
         core, root = _core()
-        data = json.loads(core.unwrap("$MEM.conversations.0.batch", for_llm=False))
+        data = json.loads(core.unwrap(f"$MEM.conversations.{root.path}.batch", for_llm=False))
         assert data == {"user_contents": [], "tool_responses": []}
 
 
@@ -44,12 +44,12 @@ class TestLastTurnEvents:
         ])
         core.advance_conversation()
         events = json.loads(
-            core.unwrap("$MEM.conversations.0.last_turn.events", for_llm=False)
+            core.unwrap(f"$MEM.conversations.{root.path}.last_turn.events", for_llm=False)
         )
         assert events
         assert any(e["event_type"] == "memory_read" for e in events)
         summary = json.loads(
-            core.unwrap("$MEM.conversations.0.last_turn", for_llm=False)
+            core.unwrap(f"$MEM.conversations.{root.path}.last_turn", for_llm=False)
         )
         assert summary["events"] == events
 
@@ -70,7 +70,7 @@ class TestLastTurnEvents:
                 raise APIError("boom")
 
         core.lmu = _Fail()
-        core.set_active(root.cid)
+        core.set_active(root.uid)
         core.advance_conversation()
         assert root.last_turn_events == [{"marker": 1}]
         assert core.paused is True
@@ -90,30 +90,37 @@ class TestLastTurnEvents:
 class TestSchedulerSetSemantics:
     def test_ready_is_sorted_set(self):
         core, root = _core()
-        core.restore_schedule(core.active_conversation_id(), [2, 0], core.dormant_ids())
-        assert core.unwrap("$MEM.scheduler.ready", for_llm=False) == [0, 2]
+        a = core.start("sys", "a")
+        b = core.start("sys", "b")
+        core.restore_schedule(core.active_conversation_id(), [b.uid, a.uid], core.dormant_ids())
+        expected = sorted([a.path, b.path])
+        assert core.unwrap("$MEM.scheduler.ready", for_llm=False) == expected
         text = core.unwrap("$MEM.scheduler")
-        assert "ready=[0, 2]" in text
+        assert f"ready={json.dumps(expected, ensure_ascii=False)}" in text
         assert "顺序无意义" in text
 
     def test_dormant_is_sorted_set(self):
         core, root = _core()
-        core.restore_schedule(core.active_conversation_id(), core.ready_ids(), [3, 1])
-        assert core.unwrap("$MEM.scheduler.dormant", for_llm=False) == [1, 3]
+        a = core.start("sys", "a")
+        b = core.start("sys", "b")
+        core.restore_schedule(core.active_conversation_id(), core.ready_ids(), [b.uid, a.uid])
+        assert core.unwrap("$MEM.scheduler.dormant", for_llm=False) == sorted([a.path, b.path])
 
     def test_fields_are_tool_readable_as_json_text(self):
         from avm.instructions import MemoryReadInstruction
 
         core, root = _core()
-        core.restore_schedule(core.active_conversation_id(), [2, 0], [3, 1])
+        a = core.start("sys", "a")
+        b = core.start("sys", "b")
+        core.restore_schedule(root.uid, [b.uid, a.uid], [])
 
         def read(ref):
             root.user_batch.tool_responses.clear()
-            MemoryReadInstruction("r", root.cid, {"ref": ref}).execute(core, root)
+            MemoryReadInstruction("r", root.uid, {"ref": ref}).execute(core, root)
             return root.user_batch.tool_responses[-1].content
 
-        assert json.loads(read("$MEM.scheduler.active")) == core.active_conversation_id()
-        assert json.loads(read("$MEM.scheduler.ready")) == [0, 2]
-        assert json.loads(read("$MEM.scheduler.dormant")) == [1, 3]
+        assert json.loads(read("$MEM.scheduler.active")) == root.path
+        assert json.loads(read("$MEM.scheduler.ready")) == sorted([a.path, b.path])
+        assert json.loads(read("$MEM.scheduler.dormant")) == []
         # 宿主直接读取仍保留设备返回的原类型。
-        assert core.unwrap("$MEM.scheduler.ready", for_llm=False) == [0, 2]
+        assert core.unwrap("$MEM.scheduler.ready", for_llm=False) == sorted([a.path, b.path])

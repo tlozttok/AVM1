@@ -313,7 +313,7 @@ def _setup_core(program_content, model):
     root = core.start("sys", "hello", "$MEM.model_params")
     root.name = "init"
     core.restore_schedule(core.active_conversation_id(), [], core.dormant_ids())
-    core.set_active(root.cid)
+    core.set_active(root.uid)
     return core, root
 
 
@@ -326,8 +326,8 @@ class TestRegistryAndIntegration:
         program = "def handle(input):\n    return input['x'] + 1"
         core, root = _setup_core(program, "plm.function")
         core.lmu = MockLMU([
-            (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.program", "para_ref": "$MEM.params"}}], None),
-            (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"cid": 1, "content": json.dumps({"x": 41})}}], None),
+            (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.program", "para_ref": "$MEM.params", "member_name": "calc"}}], None),
+            (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"target": "calc", "content": json.dumps({"x": 41})}}], None),
             ("done", [], None),
         ])
 
@@ -336,7 +336,7 @@ class TestRegistryAndIntegration:
         core.advance_conversation()  # root: finish, child becomes active
         core.advance_conversation()  # child: plm.function executes
 
-        child = core.get_conversation(1)
+        child = core.get_conversation_by_path("calc")
         assert child.is_python is True
         assert child.messages[-1].content == "42"
 
@@ -353,12 +353,12 @@ state running:
         core, root = _setup_core(dsl, "plm.machine")
         _seed(core.mem, "$MEM.log", "")
         core.lmu = MockLMU([
-            (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.program", "para_ref": "$MEM.params"}}], None),
-            (None, [{"call_id": "s1", "cmd_type": "send_instruction", "args": {"cid": 1, "content": json.dumps({"event": "start"})}}], None),
+            (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.program", "para_ref": "$MEM.params", "member_name": "machine"}}], None),
+            (None, [{"call_id": "s1", "cmd_type": "send_instruction", "args": {"target": "machine", "content": json.dumps({"event": "start"})}}], None),
             ("done", [], None),
-            (None, [{"call_id": "s2", "cmd_type": "send_instruction", "args": {"cid": 1, "content": json.dumps({"event": "tick"})}}], None),
+            (None, [{"call_id": "s2", "cmd_type": "send_instruction", "args": {"target": "machine", "content": json.dumps({"event": "tick"})}}], None),
             ("done", [], None),
-            (None, [{"call_id": "s3", "cmd_type": "send_instruction", "args": {"cid": 1, "content": json.dumps({"event": "stop"})}}], None),
+            (None, [{"call_id": "s3", "cmd_type": "send_instruction", "args": {"target": "machine", "content": json.dumps({"event": "stop"})}}], None),
             ("done", [], None),
         ])
 
@@ -367,20 +367,20 @@ state running:
         core.advance_conversation()  # root: finish, child active
         core.advance_conversation()  # child: start event -> running, no tools
 
-        child = core.get_conversation(1)
+        child = core.get_conversation_by_path("machine")
         assert child.is_python is True
-        executor = core._executors[child.cid]
+        executor = core._executors[child.uid]
         assert executor.plm._state == "running"
         assert executor.plm._vars == {"counter": 0}
 
         # 手工唤醒 root 继续投递 tick / stop，验证 machine action 经 Core 执行。
-        core._resume(root.cid)
+        core._resume(root.uid)
         core.advance_conversation()  # root: send tick
         core.advance_conversation()  # root: finish, child active
         core.advance_conversation()  # child: tick -> counter=1
         assert executor.plm._vars == {"counter": 1}
 
-        core._resume(root.cid)
+        core._resume(root.uid)
         core.advance_conversation()  # root: send stop
         core.advance_conversation()  # root: finish, child active
         core.advance_conversation()  # child: stop -> memory_write tool

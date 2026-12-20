@@ -136,13 +136,13 @@ class DeviceLoader(MemoryDevice):
             "$MEM.device_loader.resume.<名字>")
 
     def write_path(self, path, value, context) -> None:
-        """完整剩余路径入口：申请带上调用者 cid，挂载沿用旧语义。"""
+        """完整剩余路径入口：申请带上调用者内部 uid，挂载沿用旧语义。"""
         if not path:
             self.set_value(value)
             return
         head = path[0]
         if head == "request" and len(path) == 2:
-            self._submit(path[1], value, requested_by=context.caller_cid)
+            self._submit(path[1], value, requested_by=context.caller_uid)
             return
         if head == "resume" and len(path) == 2:
             self._resume(path[1])
@@ -248,8 +248,12 @@ class DeviceLoader(MemoryDevice):
     # 地址内容
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _record_lines(record: dict) -> list:
+    def _requester_text(self, uid) -> str:
+        core = getattr(self, "_core", None)
+        conv = core.get_conversation(uid) if core is not None and isinstance(uid, str) else None
+        return conv.path if conv is not None else "未知对话"
+
+    def _record_lines(self, record: dict) -> list:
         args_text = json.dumps(record.get("args") or {}, ensure_ascii=False)
         return [
             f"  设备名（挂载名）：{record['name']}",
@@ -257,7 +261,7 @@ class DeviceLoader(MemoryDevice):
             f"  设备类：{record['class']}",
             f"  args：{args_text}",
             f"  sha256：{record['sha256']}",
-            f"  申请时间：{record['requested_at']}  申请人 cid：{record['requested_by']}",
+            f"  申请时间：{record['requested_at']}  申请人：{self._requester_text(record['requested_by'])}",
             f"  请求方写的 file：{record['file']}",
         ]
 

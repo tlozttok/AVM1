@@ -48,44 +48,7 @@ def _note_memory_write(core: 'Core', conv: Conversation, ref: str, content: str)
 
 def _report_tool_error(conv: Conversation, message: str):
     """工具调用错误面向运行者（stderr）输出，不喂回给 LLM。"""
-    print(f"[AVM] 对话 {conv.cid}: {message}", file=sys.stderr)
-
-
-def _canonical_ref(core: 'Core', target, space=None, follow_final: bool = True):
-    """把请求别名转成事件内部 canonical target_ref；无法解析时返回 None。
-
-    follow_final=False 用于删除链接：最终段不跟随，canonical 指向链接节点本身。
-    """
-    return core.canonical_ref(target, space=space, follow_final=follow_final)
-
-
-def _condition_before_target(condition: dict) -> tuple:
-    """listen_event before 事件的目标：condition 目标的 canonical ref。
-
-    无 target（全局条件）时用 "*"；返回 (target 别名, canonical target_ref)。
-    """
-    target = (condition or {}).get("target") or {}
-    kind = target.get("kind")
-    ref = None
-    if kind in ("exact", "subtree"):
-        ref = (target.get("refs") or {}).get("normal")
-    elif kind in ("cid_owner", "self_lifecycle"):
-        cid = target.get("cid")
-        if isinstance(cid, int):
-            ref = ("cid", cid)
-    if not ref:
-        return "*", ("*",)
-    ref = tuple(ref)
-    tag = ref[0]
-    if tag == "memory":
-        return "$MEM" + ("." + ".".join(ref[1]) if ref[1] else ""), ref
-    if tag == "device":
-        return "$MEM." + ref[1] + ("." + ".".join(ref[2]) if ref[2] else ""), ref
-    if tag == "cid":
-        return f"cid:{ref[1]}", ref
-    if tag == "listener":
-        return f"listener:{ref[1]}", ref
-    return "*", ("*",)
+    print(f"[AVM] 对话 {conv.uid}: {message}", file=sys.stderr)
 
 
 def _request(core: 'Core', conv: Conversation, op: str, *, target: str = "", kind: str = "memory",
@@ -232,16 +195,14 @@ def _check_create_placement_args(args) -> Optional[str]:
 
 
 def _check_listen_event_args(args) -> Optional[str]:
-    """listen_event：四种动作的必填组合；语义由事件系统继续裁决。"""
+    """listen_event：query/apply/final 的必填组合；语义由事件系统继续裁决。"""
     action = args.get("action")
-    if action not in ("query", "apply", "bind", "policy"):
-        return f"action 必须是 query/apply/bind/policy，得到 {action!r}"
+    if action not in ("query", "apply", "final"):
+        return f"action 必须是 query/apply/final，得到 {action!r}"
     if action == "apply" and "changes" not in args:
         return "action=apply 时必须提供 changes"
-    if action == "bind" and "source" not in args:
-        return "action=bind 时必须提供 source"
-    if action == "policy" and "op" not in args:
-        return "action=policy 时必须提供 op"
+    if action == "final" and "op" not in args:
+        return "action=final 时必须提供 op"
     return None
 
 
@@ -604,7 +565,7 @@ class CreateInstruction(Instruction):
         "function": {
             "name": "create_cmd",
             "description": (
-                "创建独立子对话，成功返回 Success created: cid=N。本对话继续执行。"
+                "创建独立子对话，成功返回 Success created 和完整空间路径。本对话继续执行。"
                 "子对话初始休眠，收到投递后才开始执行，有独立的指令预算和生命周期。"
                 "创建关系不提供自动返回通道。"
             ),
@@ -650,14 +611,14 @@ class CreateInstruction(Instruction):
             name = node.get("name")
             if isinstance(name, str) and name:
                 child.name = name
-        core.sleep(child.cid)
+        core.sleep(child.uid)
         if core.is_journaling():
             core.note_effect("conversation_create", **conversation_create_payload(core, child))
-        conv.user_batch.add_tool_response(f"Success created: cid={child.cid}", self.call_id)
+        conv.user_batch.add_tool_response(f"Success created: {child.path}", self.call_id)
         try:
-            core.events.complete(prep, {"uid": child.uid, "name": child.name, "is_sub": False},
+            core.events.complete(prep, {"path": child.path, "name": child.name, "is_sub": False},
                                  target=core.events._make_target("conversation", "",
-                                                                 target_uid=child.uid, target_name=child.name))
+                                                                 target_uid=child.uid, target_name=child.path))
         except Exception as e:
             _report_tool_error(conv, f"create_cmd 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
@@ -721,14 +682,14 @@ class CreateSubInstruction(Instruction):
             return
         sub.append_user_message(user_content)
         sub.metadata["call_id"] = self.call_id
-        core.prioritize(sub.cid)
-        core.sleep(conv.cid)
+        core.prioritize(sub.uid)
+        core.sleep(conv.uid)
         if core.is_journaling():
             core.note_effect("conversation_create", **conversation_create_payload(core, sub))
         try:
-            core.events.complete(prep, {"uid": sub.uid, "name": sub.name, "is_sub": True},
+            core.events.complete(prep, {"path": sub.path, "name": sub.name, "is_sub": True},
                                  target=core.events._make_target("conversation", "",
-                                                                 target_uid=sub.uid, target_name=sub.name))
+                                                                 target_uid=sub.uid, target_name=sub.path))
         except Exception as e:
             _report_tool_error(conv, f"create_sub 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
@@ -740,121 +701,129 @@ class SendInstruction(Instruction):
         "function": {
             "name": "send_instruction",
             "description": (
-                "向已有对话投递内容，唤醒休眠的目标。投递确认仅表示送达，本对话继续执行，不等待答复。"
-                "不能发给自身或隐藏的宿主对话，亚对话不能发给祖先。多播先检查全部目标，"
-                "任一不存在或已关闭则整体不投。之后逐个投递，单个目标被拦截或失败不影响其余目标。"
+                "按空间规范路径向已有对话投递内容，唤醒休眠的目标。目标可为一个路径字符串或路径数组。"
+                "投递确认仅表示送达，本对话继续执行，不等待答复。不能发给自身或隐藏的宿主对话，"
+                "亚对话不能发给祖先。多播先检查全部目标，任一不存在或已关闭则整体不投。之后逐个投递，"
+                "单个目标被拦截或失败不影响其余目标。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "cid": {"anyOf": [{"type": "integer"}, {"type": "array", "items": {"type": "integer"}}], "description": "目标对话的 cid 或 cid 列表"},
+                    "target": {
+                        "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                        "description": "目标对话的空间规范路径（从根空间起，点号连接空间段与成员名）或其数组",
+                    },
                     "content": {"type": "string", "description": "投递的指令内容"},
                 },
-                "required": ["cid", "content"],
+                "required": ["target", "content"],
             }
         }
     }
-    cid: int
+    target: object
     content: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        targets = self.cid if isinstance(self.cid, list) else [self.cid]
-        if not self._check_legal(conv, targets):
+        raw_targets = self.target if isinstance(self.target, list) else [self.target]
+        if not raw_targets:
+            self._reject(conv, "send_instruction 失败：目标列表为空")
             return
-        # 先解析目标，任一不存在或已关闭即整体失败
-        resolved = self._resolve_targets(core, conv, targets)
+        resolved = self._resolve_targets(core, conv, raw_targets)
         if resolved is None:
             return
-        delivered_cids, blocked, failed = self._deliver_all(core, conv, resolved)
-        self._report(conv, resolved, delivered_cids, blocked, failed)
+        if not self._check_legal(conv, resolved):
+            return
+        delivered, blocked, failed = self._deliver_all(core, conv, resolved)
+        self._report(conv, resolved, delivered, blocked, failed)
 
     def _reject(self, conv: Conversation, msg: str, kind: str = "Error") -> None:
         """整次投递不成立：记终端提示并回一条工具响应。kind=Illegal 表示越权/非法用法。"""
         _report_tool_error(conv, msg)
         conv.user_batch.add_tool_response(f"{kind}: {msg}", self.call_id)
 
-    def _check_legal(self, conv: Conversation, targets: list) -> bool:
-        """投递前置校验（空列表 / 亚对话发往主对话 / 自我投递）。False 表示已回复、不再继续。"""
-        if not targets:
-            self._reject(conv, "send_instruction 失败：cid 列表为空")
-            return False
+    def _check_legal(self, conv: Conversation, resolved: list) -> bool:
+        """结构约束：亚对话不能向祖先投递，不能向自身投递。"""
         if conv.is_sub:
             ancestor = conv.parent
             while ancestor is not None:
-                if ancestor.cid in targets:
+                if any(ancestor is target for target in resolved):
                     self._reject(conv, "send_instruction 失败：亚对话不能向主对话发送消息，"
                                        "只能用 create_sub 的返回通道", "Illegal")
                     return False
                 ancestor = ancestor.parent
-        for cid in targets:
-            if cid == conv.cid:
-                self._reject(conv, f"send_instruction 不允许自我投递（cid={cid} 是当前对话）",
-                             "Illegal")
+        for target in resolved:
+            if target.uid == conv.uid:
+                self._reject(conv, "send_instruction 不允许自我投递", "Illegal")
                 return False
         return True
 
     def _resolve_targets(self, core: 'Core', conv: Conversation, targets: list) -> Optional[list]:
-        """把 cid 列表解析成对话对象。任一不存在或已关闭即整体失败（多播的原子性）。"""
+        """把空间路径列表解析成当前对话对象。任一路径不存在、已关闭或被隐藏即整体失败。"""
         resolved = []
-        for cid in targets:
-            target = core.get_conversation(cid)
-            if target is None or core.is_hidden_cid(cid):
-                self._reject(conv, f"send_instruction 失败：对话 {cid} 不存在")
+        for raw in targets:
+            if not isinstance(raw, str) or not raw:
+                self._reject(conv, f"send_instruction 失败：目标必须是非空路径，得到 {raw!r}")
                 return None
-            if core.is_finished(cid):
-                self._reject(conv, f"send_instruction 失败：对话 {cid} 已关闭")
+            target = core.get_conversation_by_path(raw)
+            if target is None:
+                self._reject(conv, f"send_instruction 失败：对话 {raw} 不存在")
+                return None
+            if core.is_hidden_uid(target.uid):
+                self._reject(conv, f"send_instruction 失败：对话 {raw} 不存在")
+                return None
+            if core.is_finished(target.uid):
+                self._reject(conv, f"send_instruction 失败：对话 {raw} 已关闭")
                 return None
             resolved.append(target)
         return resolved
 
     def _deliver_all(self, core: 'Core', conv: Conversation, resolved: list) -> tuple:
         """逐个投递。单个目标被拦截/处理失败不阻断其他目标，结果分三堆收着。"""
-        delivered_cids, blocked, failed = [], [], []
+        delivered, blocked, failed = [], [], []
         for target in resolved:
             outcome, text = self._deliver_one(core, conv, target)
             if outcome == "delivered":
-                delivered_cids.append(target.cid)
+                delivered.append(target)
             elif outcome == "blocked":
                 blocked.append(text)
             else:
                 failed.append(text)
-        return delivered_cids, blocked, failed
+        return delivered, blocked, failed
 
     def _deliver_one(self, core: 'Core', conv: Conversation, target: Conversation) -> tuple:
-        """向单个目标投递：每个目标各自经过分支、采用、评分和最终策略。"""
+        """向单个目标投递：每个目标各自经过请求分支与最终处理器。"""
         prep = _request(core, conv, "send_instruction", kind="conversation",
-                        uid=target.uid, name=target.name,
-                        facts={"target_uid": target.uid},
+                        uid=target.uid, name=target.path,
+                        facts={"target": target.path},
                         values={"content": self.content})
         if not prep.allowed:
-            if prep.policy == "reject":
+            if prep.final.get("decision") == "reject":
                 return "blocked", prep.error
             _report_tool_error(conv, prep.error)
             return "failed", prep.error
         content = prep.values.get("content", self.content)
         target.user_batch.add_user_content(content)
-        core.note_effect("delivery", to_cid=target.cid, user_contents=[content])
+        core.note_effect("delivery", to_uid=target.uid, user_contents=[content])
         try:
-            core.events.complete(prep, {"uid": target.uid, "name": target.name, "content": content},
+            core.events.complete(prep, {"path": target.path, "name": target.name, "content": content},
                                  target=core.events._make_target("conversation", "",
-                                                                 target_uid=target.uid, target_name=target.name))
+                                                                 target_uid=target.uid, target_name=target.path))
         except Exception as e:
             _report_tool_error(conv, f"send_instruction 的结果观察失败（{type(e).__name__}: {e}），已忽略")
         if not core.is_waiting_for_return(target):
-            core.wake(target.cid)
+            core.wake(target.uid)
         return "delivered", None
 
     def _report(self, conv: Conversation, resolved: list,
-                delivered_cids: list, blocked: list, failed: list) -> None:
-        """回报投递结果：部分成功要说明拦截/失败数量，全失败时把第一条原因原样带回去。"""
-        delivered = len(delivered_cids)
-        if delivered > 0 and (blocked or failed):
+                delivered: list, blocked: list, failed: list) -> None:
+        """回报投递结果：部分成功说明拦截/失败数量；空集合与失败按原方式给出。"""
+        paths = [target.path for target in delivered]
+        if len(paths) > 0 and (blocked or failed):
             conv.user_batch.add_tool_response(
-                f"已投递到 cid={delivered_cids}（{len(blocked)} 个被拦截，{len(failed)} 个处理失败）",
+                f"已投递到 {paths}（{len(blocked)} 个被拦截，{len(failed)} 个处理失败）",
                 self.call_id,
             )
             return
-        if delivered == 0:
+        if not paths:
             if failed:
                 conv.user_batch.add_tool_response(failed[0], self.call_id)
                 return
@@ -862,11 +831,9 @@ class SendInstruction(Instruction):
                 conv.user_batch.add_tool_response(blocked[0], self.call_id)
                 return
         if len(resolved) > 1:
-            conv.user_batch.add_tool_response(f"已投递到 cid={delivered_cids}", self.call_id)
+            conv.user_batch.add_tool_response(f"已投递到 {paths}", self.call_id)
         else:
-            conv.user_batch.add_tool_response(
-                f"已投递到 {resolved[0].identity}（cid={resolved[0].cid}）", self.call_id
-            )
+            conv.user_batch.add_tool_response(f"已投递到 {paths[0]}", self.call_id)
 
 
 class CloseInstruction(Instruction):
@@ -876,64 +843,58 @@ class CloseInstruction(Instruction):
         "function": {
             "name": "close_conversation",
             "description": (
-                "按历史 UID 关闭对话，可关闭自身。关闭后丢弃未执行批次，撤销该对话注册的监听，"
-                "释放可复用的 cid。用户态不能关闭内核态对话，亚对话不能关闭祖先。"
+                "按空间规范路径关闭当前在任对话，可关闭自身。关闭后丢弃未执行批次，撤销该对话注册的监听与最终处理器。"
+                "用户态不能关闭内核态对话，亚对话不能关闭祖先。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "uid": {"type": "string", "description": "要关闭的对话的历史 UID，不能填运行时 cid"},
+                    "target": {"type": "string", "description": "要关闭对话的空间规范路径"},
                 },
-                "required": ["uid"],
+                "required": ["target"],
             }
         }
     }
-    uid: str
+    target: str
 
     def execute(self, core: 'Core', conv: Conversation):
-        target = core.get_conversation_by_uid(self.uid)
+        if not isinstance(self.target, str) or not self.target:
+            conv.user_batch.add_tool_response("Illegal: target 必须是非空空间路径", self.call_id)
+            return
+        target = core.get_conversation_by_path(self.target)
         if target is None:
-            if core.uid_is_closed(self.uid):
-                msg = f"uid {self.uid} 已结束"
-                if core.journal is not None and conv.caps.has_mem() and conv.caps.tool_allowed("memory_read"):
-                    msg += f"（已提交的历史记录可查 $MEM.history.by_uid.{self.uid}）"
-            else:
-                msg = f"uid {self.uid} 不存在"
-            conv.user_batch.add_tool_response(f"Error: {msg}", self.call_id)
+            conv.user_batch.add_tool_response(f"Error: 对话 {self.target} 不存在", self.call_id)
             return
-        if core.is_hidden_cid(target.cid):
-            conv.user_batch.add_tool_response(f"Error: uid {self.uid} 不存在", self.call_id)
+        if core.is_hidden_uid(target.uid):
+            conv.user_batch.add_tool_response(f"Error: 对话 {self.target} 不存在", self.call_id)
             return
-        if conv.is_sub and target.cid != conv.cid:
+        if conv.is_sub and target.uid != conv.uid:
             ancestor = conv.parent
             while ancestor is not None:
-                if ancestor.cid == target.cid:
+                if ancestor is target:
                     msg = "close_conversation 失败：亚对话不能关闭主对话，只能通过返回通道结束"
                     _report_tool_error(conv, msg)
                     conv.user_batch.add_tool_response(f"Illegal: {msg}", self.call_id)
                     return
                 ancestor = ancestor.parent
         if conv.caps.mode != MODE_KERNEL and target.caps.mode == MODE_KERNEL:
-            msg = (f"用户态对话不能关闭内核态对话（目标 uid={self.uid} "
-                   f"cid={target.cid} mode=kernel）")
+            msg = f"用户态对话不能关闭内核态对话（目标 {target.path}）"
             _report_tool_error(conv, msg)
             conv.user_batch.add_tool_response(f"Illegal: {msg}", self.call_id)
             return
         prep = _request(core, conv, "close_conversation", kind="conversation",
-                        uid=target.uid, name=target.name, facts={"uid": self.uid})
+                        uid=target.uid, name=target.path, facts={"target": target.path})
         if not prep.allowed:
             _blocked(core, conv, self.call_id, prep)
             return
         dropped = bool(target.user_batch.tool_responses or target.user_batch.user_contents)
-        dropped = dropped or core.is_ready(target.cid)
-        cid = target.cid
-        uid = target.uid
-        core._close_conversation(cid)
+        dropped = dropped or core.is_ready(target.uid)
+        path = target.path
+        core._close_conversation(target.uid)
         hint = "，其待执行批次已丢弃" if dropped else ""
-        conv.user_batch.add_tool_response(
-            f"对话 cid={cid}（uid={uid}）已关闭（finished）{hint}", self.call_id)
+        conv.user_batch.add_tool_response(f"对话 {path} 已关闭（finished）{hint}", self.call_id)
         try:
-            core.events.complete(prep, {"uid": uid})
+            core.events.complete(prep, {"path": path})
         except Exception as e:
             _report_tool_error(conv, f"close_conversation 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 
@@ -945,28 +906,33 @@ class ListenEventInstruction(Instruction):
         "function": {
             "name": "listen_event",
             "description": (
-                "管理事件树、输入采用位置与 OS 策略。action=query 只读查询事件树（可带 ref）；"
-                "action=apply 用 changes 数组原子增加/更新/移除节点；action=bind 把输入采用位置"
-                "绑定到 original 或同一操作请求树中的节点；action=policy 仅内核态，为一个操作"
-                "设置唯一最终策略处理器和评分处理器列表。apply/bind/policy 自身也是 listen_event "
-                "请求，经过当前事件树、评分和最终策略通过后才提交配置。"
-                "节点角色：请求侧 bus/process，结果侧 bus/observe；process 可改 values/flags 或 drop "
-                "本分支；observe 返回 notify 字符串列表。"
+                "管理事件树与最终处理器。action=query 只读查询（可带 ref 与 log 条数）；"
+                "action=apply 用 changes 数组原子增加/更新/移除分支节点；action=final 为一个事件"
+                "配置或清除唯一最终处理器（handler_ref=null 清除，默认 original）。"
+                "query/apply/final 自身也是 listen_event 请求，经当前最终处理器通过后才提交配置。"
+                "请求节点角色为 bus/process，结果节点角色为 bus/observe。process 返回 "
+                "{values?, flags?} 或 {drop:true}；observe 返回 {notify:[非空字符串]}。最终处理器"
+                "返回 {} 或 {decision:allow|reject, source?:original|<节点引用>, reason?}。"
+                "普通对话默认只可操作自己的入站投递与自身发起的事件，由 caps 裁减；系统只提供"
+                "普通对话自己收件投递请求的最终处理器槽位。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["query", "apply", "bind", "policy"]},
-                    "ref": {"type": "string", "description": "query 的根/节点 id/路径"},
+                    "action": {"type": "string", "enum": ["query", "apply", "final"]},
+                    "ref": {"type": "string", "description": "query 的根/节点/最终处理器引用"},
+                    "log": {"type": "integer", "minimum": 0, "maximum": 50,
+                            "description": "query 附带读取该处理器最近多少条行为日志，省略为 0"},
                     "changes": {"type": "array", "items": {"type": "object"},
                                 "description": "apply：{op:add/update/remove,...} 数组；add 需 parent/role 等节点字段，update 需 ref 与 fields，remove 需 ref"},
-                    "port": {"type": "string", "description": "bind：输入采用位置；省略表示调用者自己的 inbox"},
-                    "source": {"type": "string", "description": "bind：original 或同一操作请求树的节点引用"},
-                    "op": {"type": "string", "description": "policy：要配置的操作名"},
-                    "policy": {"anyOf": [{"type": "object"}, {"type": "null"}],
-                               "description": "policy：{handler_ref, params?} 或 null（默认放行）"},
-                    "assessors": {"type": "array", "items": {"type": "object"},
-                                  "description": "policy：评分处理器数组 {name, handler_ref, params?, scope?}"},
+                    "op": {"type": "string", "description": "final：要配置最终处理器的事件操作名"},
+                    "phase": {"type": "string", "enum": ["request", "result"],
+                              "description": "final：事件阶段，省略为 request"},
+                    "target": {"type": "string",
+                               "description": "final：收件投递的收件对话路径；省略表示调用者自己的收件槽位，只有内核态可指定他人"},
+                    "handler_ref": {"anyOf": [{"type": "string"}, {"type": "null"}],
+                                    "description": "final：处理器内存引用；null 清除最终处理器"},
+                    "params": {"type": "object", "description": "final：处理器参数"},
                 },
                 "required": ["action"],
             }
@@ -975,7 +941,8 @@ class ListenEventInstruction(Instruction):
 
     def execute(self, core: 'Core', conv: Conversation):
         args = {}
-        for name in ("action", "ref", "changes", "port", "source", "op", "policy", "assessors"):
+        for name in ("action", "ref", "log", "changes", "op", "phase", "target",
+                     "handler_ref", "params"):
             if hasattr(self, name):
                 args[name] = getattr(self, name)
         try:

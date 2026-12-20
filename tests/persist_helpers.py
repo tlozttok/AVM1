@@ -147,7 +147,7 @@ def state_view(core):
     doc = snapshot(core)
     return {
         key: doc[key]
-        for key in ("scheduler", "next_cid", "memory", "security", "para_ref",
+        for key in ("scheduler", "next_uid", "memory", "security", "para_ref",
                     "conversations", "event_config", "devices", "device_specs")
     }
 

@@ -42,10 +42,10 @@ class MockLMU:
         self.ran = []
 
     def exec(self, conversation, para):
-        self.ran.append(conversation.cid)
+        self.ran.append(conversation.uid)
         if self.on_exec is not None:
             self.on_exec(conversation)
-        return (f"done-{conversation.cid}", [], None)
+        return (f"done-{conversation.uid}", [], None)
 
 
 def make_core(on_exec=None):
@@ -58,7 +58,7 @@ def attach_panel(core):
     """建一条操作员对话并把操作员中断指向它。"""
     channel = RecordingChannel()
     panel = core.bind_console_conversation(channel)
-    core.interrupts.register("operator", panel.cid)
+    core.interrupts.register("operator", panel.uid)
     return panel, channel
 
 
@@ -75,33 +75,33 @@ def wait_for(predicate, timeout=5.0):
 class TestVectors:
     def test_register_and_read_back(self):
         core = Core()
-        core.interrupts.register("operator", 7)
-        assert core.interrupts.vectors == {"operator": 7}
+        core.interrupts.register("operator", "u7")
+        assert core.interrupts.vectors == {"operator": "u7"}
 
     def test_vectors_is_a_copy(self):
         core = Core()
-        core.interrupts.register("operator", 7)
-        core.interrupts.vectors["operator"] = 9
-        assert core.interrupts.vectors == {"operator": 7}
+        core.interrupts.register("operator", "u7")
+        core.interrupts.vectors["operator"] = "u9"
+        assert core.interrupts.vectors == {"operator": "u7"}
 
     def test_register_rejects_bad_arguments(self):
         core = Core()
         with pytest.raises(ValueError):
             core.interrupts.register("", 1)
         with pytest.raises(ValueError):
-            core.interrupts.register("operator", "1")
+            core.interrupts.register("operator", 1)
 
     def test_unregister(self):
         core = Core()
-        core.interrupts.register("operator", 7)
+        core.interrupts.register("operator", "u7")
         core.interrupts.unregister("operator")
         assert core.interrupts.vectors == {}
 
     def test_register_replaces_previous_target(self):
         core = Core()
-        core.interrupts.register("operator", 1)
-        core.interrupts.register("operator", 2)
-        assert core.interrupts.vectors == {"operator": 2}
+        core.interrupts.register("operator", "u1")
+        core.interrupts.register("operator", "u2")
+        assert core.interrupts.vectors == {"operator": "u2"}
 
 
 class TestPending:
@@ -134,7 +134,7 @@ class TestPending:
         """控制台在后端线程里挂起中断；派发在 Core 线程里做。"""
         core = Core()
         core.interrupts.register("operator", core.bind_console_conversation(
-            RecordingChannel()).cid)
+            RecordingChannel()).uid)
         threads = [threading.Thread(target=core.interrupts.raise_, args=("op%d" % i,))
                    for i in range(16)]
         for t in threads:
@@ -154,8 +154,8 @@ class TestDispatch:
         first = core.start("sys", "one")
         second = core.start("sys", "two")
         core._pick_next_active()
-        assert core.active_conversation_id() == first.cid
-        assert panel.cid in core.dormant_ids()
+        assert core.active_conversation_id() == first.uid
+        assert panel.uid in core.dormant_ids()
         return core, panel, first, second
 
     def test_switch_preempts_active_into_ready_front(self):
@@ -163,19 +163,19 @@ class TestDispatch:
         core.interrupts.raise_("operator")
         records = core.interrupts.dispatch()
         assert records == [{
-            "type": "operator", "target": panel.cid, "action": "switch",
-            "preempted": first.cid, "payload": None,
+            "type": "operator", "target": panel.uid, "action": "switch",
+            "preempted": first.uid, "payload": None,
         }]
-        assert core.active_conversation_id() == panel.cid
-        assert core.ready_ids() == [first.cid, second.cid]
+        assert core.active_conversation_id() == panel.uid
+        assert core.ready_ids() == [first.uid, second.uid]
 
     def test_switch_takes_target_out_of_waiting_queues(self):
         """目标若仍留在休眠队列里，本轮结束会被当成"自己让出"而立刻交出执行权。"""
         core, panel, first, second = self._three_way()
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert panel.cid not in core.dormant_ids()
-        assert panel.cid not in core.ready_ids()
+        assert panel.uid not in core.dormant_ids()
+        assert panel.uid not in core.ready_ids()
 
     def test_switch_resets_instruction_budget_chain(self):
         """中断是调用链断开：与 _pick_next_active 取新对话时同样重新给满预算。"""
@@ -187,36 +187,36 @@ class TestDispatch:
 
     def test_noop_when_target_already_active(self):
         core, panel, first, second = self._three_way()
-        core.set_active(panel.cid)
+        core.set_active(panel.uid)
         core.interrupts.raise_("operator")
         records = core.interrupts.dispatch()
         assert records[0]["action"] == "noop"
-        assert core.active_conversation_id() == panel.cid
-        assert core.ready_ids() == [second.cid]
+        assert core.active_conversation_id() == panel.uid
+        assert core.ready_ids() == [second.uid]
 
     def test_dropped_when_no_vector(self, capsys):
         core, panel, first, second = self._three_way()
         core.interrupts.raise_("nobody")
         records = core.interrupts.dispatch()
         assert records[0]["action"] == "dropped"
-        assert core.active_conversation_id() == first.cid
+        assert core.active_conversation_id() == first.uid
         assert "丢弃" in capsys.readouterr().err
 
     def test_dropped_when_target_closed(self, capsys):
         core, panel, first, second = self._three_way()
-        core._finished.add(panel.cid)
+        core._finished.add(panel.uid)
         core.interrupts.raise_("operator")
         records = core.interrupts.dispatch()
         assert records[0]["action"] == "dropped"
-        assert core.active_conversation_id() == first.cid
-        assert core.ready_ids() == [second.cid]
+        assert core.active_conversation_id() == first.uid
+        assert core.ready_ids() == [second.uid]
         assert "丢弃" in capsys.readouterr().err
 
     def test_last_dispatch_is_kept_for_inspection(self):
         core, panel, first, second = self._three_way()
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert core.interrupts.last_dispatch[0]["target"] == panel.cid
+        assert core.interrupts.last_dispatch[0]["target"] == panel.uid
 
 
 class TestPauseAndResume:
@@ -225,7 +225,7 @@ class TestPauseAndResume:
         core = make_core()
 
         def on_exec(conv):
-            if conv.cid == first.cid:
+            if conv.uid == first.uid:
                 core.interrupts.raise_("operator")
 
         panel, channel = attach_panel(core)
@@ -236,8 +236,8 @@ class TestPauseAndResume:
         thread = threading.Thread(target=core.run, daemon=True)
         thread.start()
         try:
-            assert wait_for(lambda: core.active_conversation_id() == panel.cid), "面板没有取得执行权"
-            assert core.ready_ids() == [second.cid]
+            assert wait_for(lambda: core.active_conversation_id() == panel.uid), "面板没有取得执行权"
+            assert core.ready_ids() == [second.uid]
 
             channel.submit({"end": True})
             thread.join(timeout=5)
@@ -245,8 +245,8 @@ class TestPauseAndResume:
         finally:
             channel.submit({"end": True})  # 断言失败时也把执行器放出来
 
-        assert panel.cid in core.dormant_ids()
-        assert core.lmu.ran == [first.cid, second.cid]
+        assert panel.uid in core.dormant_ids()
+        assert core.lmu.ran == [first.uid, second.uid]
         assert core.active_conversation_id() is None
 
     def test_run_without_vectors_behaves_as_before(self):
@@ -255,9 +255,9 @@ class TestPauseAndResume:
         first = core.start("sys", "one")
         second = core.start("sys", "two")
         core.run()
-        assert core.lmu.ran == [first.cid, second.cid]
+        assert core.lmu.ran == [first.uid, second.uid]
         assert core.active_conversation_id() is None
-        assert sorted(core.dormant_ids()) == sorted([first.cid, second.cid])
+        assert sorted(core.dormant_ids()) == sorted([first.uid, second.uid])
 
 
 class TestPayloadDelivery:
@@ -293,7 +293,7 @@ class TestPayloadDelivery:
         core, panel, *_ = self._setup()
         core.interrupts.raise_("operator")
         core.interrupts.dispatch()
-        assert core.active_conversation_id() == panel.cid
+        assert core.active_conversation_id() == panel.uid
 
         core.interrupts.raise_("operator", payload="第二条")
         records = core.interrupts.dispatch()
@@ -303,8 +303,8 @@ class TestPayloadDelivery:
     def test_dropped_target_gets_nothing(self):
         core = make_core()
         target = core.start("sys", "one")
-        core.interrupts.register("operator", target.cid)
-        core._finished.add(target.cid)
+        core.interrupts.register("operator", target.uid)
+        core._finished.add(target.uid)
         core.interrupts.raise_("operator", payload="不该到")
         records = core.interrupts.dispatch()
         assert records[0]["action"] == "dropped"
@@ -315,16 +315,16 @@ class TestPayloadDelivery:
         seen = []
 
         def on_exec(conv):
-            seen.append((conv.cid, conv.user_batch.get_user_content()))
+            seen.append((conv.uid, conv.user_batch.get_user_content()))
 
         core = make_core(on_exec)
         target = core.start("sys", "target")
-        core.interrupts.register("operator", target.cid)
+        core.interrupts.register("operator", target.uid)
         core._pick_next_active()
         core.interrupts.raise_("operator", payload="中断正文")
         core.interrupts.dispatch()   # 目标是活跃对话：noop 路径，但照样投递
         core.advance_conversation()  # 跑一轮，执行器在清空 batch 之前看得到正文
-        assert (target.cid, "中断正文") in seen
+        assert (target.uid, "中断正文") in seen
 
 
 class TestDeferredDispatch:
@@ -341,7 +341,7 @@ class TestDeferredDispatch:
         core = Core()
         conv = self._waiting_conversation(core)
         assert core.is_waiting_for_return(conv)
-        core.interrupts.register("shutdown", conv.cid)
+        core.interrupts.register("shutdown", conv.uid)
         core.interrupts.raise_("shutdown", "yield from shutdown()")
 
         records = core.interrupts.dispatch()
@@ -350,7 +350,7 @@ class TestDeferredDispatch:
         assert core.interrupts.pending_types() == ["shutdown"]
         assert core.interrupts.pending_count == 1
         assert conv.user_batch.user_contents == []
-        assert core.active_conversation_id() != conv.cid
+        assert core.active_conversation_id() != conv.uid
 
         conv.messages.append(ToolMessage(content="ok", tool_call_id="c1"))
         assert not core.is_waiting_for_return(conv)
@@ -358,18 +358,18 @@ class TestDeferredDispatch:
 
         assert records[-1]["action"] == "switch"
         assert conv.user_batch.user_contents == ["yield from shutdown()"]
-        assert core.active_conversation_id() == conv.cid
+        assert core.active_conversation_id() == conv.uid
         assert core.interrupts.pending_types() == []
         assert core.interrupts.pending_count == 0
 
     def test_deferred_interrupt_dropped_when_target_closes(self):
         core = Core()
         conv = self._waiting_conversation(core)
-        core.interrupts.register("shutdown", conv.cid)
+        core.interrupts.register("shutdown", conv.uid)
         core.interrupts.raise_("shutdown", "x")
         assert core.interrupts.dispatch()[-1]["action"] == "deferred"
 
-        core._close_conversation(conv.cid)
+        core._close_conversation(conv.uid)
 
         assert "shutdown" not in core.interrupts.vectors
         assert core.interrupts.pending_types() == []
@@ -380,13 +380,13 @@ class TestPendingLifecycle:
     def test_close_purges_queued_interrupt_before_cid_reuse(self):
         core = Core()
         first = core.start("sys", "one")
-        core.interrupts.register("shutdown", first.cid)
+        core.interrupts.register("shutdown", first.uid)
         core.interrupts.raise_("shutdown", "old")
 
-        core._close_conversation(first.cid)
+        core._close_conversation(first.uid)
         assert core.interrupts.pending_types() == []
         replacement = core.start("sys", "two")
-        core.interrupts.register("shutdown", replacement.cid)
+        core.interrupts.register("shutdown", replacement.uid)
 
         records = core.interrupts.dispatch()
         assert records == []
@@ -396,10 +396,10 @@ class TestPendingLifecycle:
         core = Core()
         first = core.start("sys", "one")
         second = core.start("sys", "two")
-        core.interrupts.register("shutdown", first.cid)
+        core.interrupts.register("shutdown", first.uid)
         core.interrupts.raise_("shutdown", "old")
 
-        core.interrupts.register("shutdown", second.cid)
+        core.interrupts.register("shutdown", second.uid)
 
         assert core.interrupts.dispatch() == []
         assert second.user_batch.user_contents == []
@@ -407,7 +407,7 @@ class TestPendingLifecycle:
     def test_raise_during_dispatch_is_not_lost(self, monkeypatch):
         core = Core()
         target = core.start("sys", "one")
-        core.interrupts.register("operator", target.cid)
+        core.interrupts.register("operator", target.uid)
         core.interrupts.raise_("operator", "first")
         delivered = []
         original = core.interrupts._deliver

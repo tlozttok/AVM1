@@ -488,16 +488,16 @@ class TestReadOnly:
         core = _core(_device(root))
         conv = core.start("sys", "user")
         MemoryWriteInstruction(
-            "tc1", conv.cid, {"ref": "$MEM.pkgrepo", "content": "demo"}
+            "tc1", conv.uid, {"ref": "$MEM.pkgrepo", "content": "demo"}
         ).execute(core, conv)
         assert conv.user_batch.tool_responses[-1].content.startswith("Success")
         MemoryWriteInstruction(
-            "tc2", conv.cid, {"ref": "$MEM.pkgrepo.manifest", "content": "x"}
+            "tc2", conv.uid, {"ref": "$MEM.pkgrepo.manifest", "content": "x"}
         ).execute(core, conv)
         response = conv.user_batch.tool_responses[-1].content
         assert response.startswith("Error:") and "只读" in response
         MemoryReadInstruction(
-            "tc3", conv.cid, {"ref": "$MEM.pkgrepo.data"}
+            "tc3", conv.uid, {"ref": "$MEM.pkgrepo.data"}
         ).execute(core, conv)
         assert conv.user_batch.tool_responses[-1].content == data_text
 
@@ -556,20 +556,20 @@ class TestBaseImage:
         _pkg, _manifest_text, data_text = _make_package(package_root)
         image_path = _prepared_image(tmp_path, package_root)
         core = load_image(Core(), str(image_path))
-        conv = core.get_conversation(0)
+        conv = next(iter(core._live_by_uid.values()))
 
         MemoryWriteInstruction(
-            "w1", conv.cid, {"ref": "$MEM.pkgrepo", "content": "demo"}
+            "w1", conv.uid, {"ref": "$MEM.pkgrepo", "content": "demo"}
         ).execute(core, conv)
         assert conv.user_batch.tool_responses[-1].content == "Success set: $MEM.pkgrepo"
 
         MemoryReadInstruction(
-            "r1", conv.cid, {"ref": "$MEM.pkgrepo.data"}
+            "r1", conv.uid, {"ref": "$MEM.pkgrepo.data"}
         ).execute(core, conv)
         assert conv.user_batch.tool_responses[-1].content == data_text
 
         MemoryReadInstruction(
-            "r2", conv.cid, {"ref": "$MEM.pkgrepo.files"}
+            "r2", conv.uid, {"ref": "$MEM.pkgrepo.files"}
         ).execute(core, conv)
         listing = conv.user_batch.tool_responses[-1].content
         assert "manifest.json" in listing and "devices" not in listing

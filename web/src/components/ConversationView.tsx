@@ -3,20 +3,20 @@ import { apiGet, describeError } from '../api/client'
 import type { ConversationDetail } from '../api/types'
 
 interface Props {
-  cid: number
+  uid: string
   /** 手动刷新计数：动作提交、点击刷新时 +1。 */
   token: number
   /** 该对话当前的消息条数：变化即自动重取，正在跑的对话因此跟得上。 */
   messageCount: number
 }
 
-export default function ConversationView({ cid, token, messageCount }: Props) {
+export default function ConversationView({ uid, token, messageCount }: Props) {
   const [detail, setDetail] = useState<ConversationDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
-    apiGet<ConversationDetail>(`/api/conversations/${cid}`)
+    apiGet<ConversationDetail>(`/api/conversations/${encodeURIComponent(uid)}`)
       .then((next) => {
         if (!alive) return
         setDetail(next)
@@ -28,15 +28,15 @@ export default function ConversationView({ cid, token, messageCount }: Props) {
     return () => {
       alive = false
     }
-  }, [cid, token, messageCount])
+  }, [uid, token, messageCount])
 
-  if (error) return <div className="pane-body hint error">对话 {cid} 读取失败：{error}</div>
-  if (!detail) return <div className="pane-body muted">读取对话 {cid}…</div>
+  if (error) return <div className="pane-body hint error">对话 {uid} 读取失败：{error}</div>
+  if (!detail) return <div className="pane-body muted">读取对话 {uid}…</div>
 
   return (
     <div className="pane-body" data-testid="conversation-detail">
       <div className="detail-head">
-        <span className="mono">cid {detail.cid}</span>
+        <span className="mono">{detail.path}</span>
         <span>{detail.name ?? detail.identity}</span>
         <span className={`status status-${detail.status}`}>{detail.status}</span>
         {detail.is_python ? <span className="tag">python</span> : null}

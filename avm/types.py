@@ -7,16 +7,8 @@ from .capabilities import Capability, caps_from_dict, caps_to_dict, default_kern
 
 CHECKPOINT_VERSION = 3
 
-# 保留对话 cid（作者规定）：宿主侧操作员对话的身份，不参与正常分配，也不会撞上
-# `_next_cid` 的正数。它对普通对话隐藏：不出现在 $MEM.conversations / $MEM.scheduler
-# 里，也不可用 send_instruction / close_conversation 或 $conv.<cid> / $batch.<cid>
-# 寻址。隐藏只是显示/寻址策略：对话本身随快照/日志正常恢复，日志里它的回合按普通
-# 回合重放。
-#
-# 定义在类型层而非 avm.core：日志重放要判断「保留对话可能需要补建」，而 avm.core
-# 模块级依赖 journal，journal 反过来依赖 core 就成了环。avm.core 仍重新导出该名字，
-# `from avm.core import PANEL_CID` 保持不变。
-PANEL_CID = -1
+# 宿主面板对话的保留 uid；只存在于内核内部，不进入模型可见接口。
+PANEL_UID = "panel"
 
 
 def _part_field_order(part_type: str) -> tuple:
@@ -606,7 +598,6 @@ class Conversation:
     """
     messages: List[Message]
     user_batch: 'UserMessageBatch'
-    cid: int
     is_sub:bool
     parent: Optional['Conversation'] = None
     is_root: bool = False
@@ -622,17 +613,16 @@ class Conversation:
     caps: 'Capability' = None  # 对话能力（模式/组/根表/工具集）；None 时用默认内核态全能力
     attrs: Dict[str, str] = None  # 自由元数据（镜像层权限策略用；不写内存树）
     # 运行态（不序列化、不写内存树）：最近一次 API 失败的分类详情与连续失败计数。
-    # 由 Core 维护，$MEM.conversations.<cid>.context 从这里生成；成功后清空。
+    # 由 Core 维护，对话观测面从这里生成；成功后清空。
     last_api_error: Optional[dict] = None
     api_error_streak: int = 0
     # 最近一次已提交回合的事件摘要（运行期缓存，不进检查点/快照/日志）。
-    # 由 Core.advance_conversation 在提交后写入；$MEM.conversations.<cid>.last_turn.events 读它。
+    # 由 Core.advance_conversation 在提交后写入；观测会话最近事件时读取它。
     last_turn_events: List[dict] = None
 
-    def __init__(self, messages: List[Message] = None, cid: int = 0, is_sub:bool=False, parent: Optional['Conversation'] = None, is_root: bool = False, metadata: Dict[str, str] = None, name: Optional[str] = None, caps: Optional['Capability'] = None, attrs: Dict[str, str] = None, uid: Optional[str] = None, home_space: Optional[Tuple[str, ...]] = None, member_name: Optional[str] = None):
+    def __init__(self, messages: List[Message] = None, is_sub:bool=False, parent: Optional['Conversation'] = None, is_root: bool = False, metadata: Dict[str, str] = None, name: Optional[str] = None, caps: Optional['Capability'] = None, attrs: Dict[str, str] = None, uid: Optional[str] = None, home_space: Optional[Tuple[str, ...]] = None, member_name: Optional[str] = None):
         self.messages = messages or []
         self.user_batch = UserMessageBatch()
-        self.cid = cid
         self.is_sub = is_sub
         self.parent = parent
         self.is_root = is_root
@@ -651,17 +641,26 @@ class Conversation:
 
     @property
     def identity(self) -> str:
-        """对话身份：有名字用名字；无名字（亚对话）用父身份 + 自身 cid。"""
+        """面向对话的身份文字：名字、空间路径或父路径下的局部位置。"""
         if self.name:
             return self.name
+        if self.home_space is not None and self.member_name:
+            return ".".join(tuple(self.home_space) + (self.member_name,))
         if self.parent is not None:
-            parent_name = self.parent.name or str(self.parent.cid)
-            return f"{parent_name}#{self.cid}"
-        return str(self.cid)
+            base = self.parent.identity
+            return f"{base}.{self.member_name}" if self.member_name else base
+        return "对话"
 
     def space(self):
-        """本对话的地址空间：根表加调用者 cid，供设备按调用者回答读取。"""
-        return self.caps.space(caller_cid=self.cid)
+        """本对话的地址空间：根表加调用者内部 uid，供设备按调用者回答读取。"""
+        return self.caps.space(caller_uid=self.uid)
+
+    @property
+    def path(self) -> str:
+        """空间中的规范路径（空间段加局部名，点号连接）。"""
+        if self.member_name and self.home_space is not None:
+            return ".".join(tuple(self.home_space) + (self.member_name,))
+        return self.member_name or ""
     
     
 
@@ -784,16 +783,12 @@ class Conversation:
         }
 
     def to_snapshot(self) -> dict:
-        """重启快照里的单对话形状：检查点 + cid/parent + 待发批次。
+        """重启快照里的单对话形状：检查点 + parent_uid + 待发批次。
 
-        与 to_checkpoint 的差别（计划 A5）：
-        - 带 `cid` 与 `parent_cid`：重启恢复保留 cid，父子引用按 cid 重建；
-        - 带 `batch`：待发批次是"结束态"的一部分（投递后目标还没跑的输入必须活下来）；
-        - 不拒绝 Python 对话：Python 对话的跨轮状态按约定落在 `$MEM`，命名空间不序列化。
+        uid 是唯一内部主键；空间归属与名字随记录保存；Python 对话的跨轮
+        命名空间不序列化，跨轮状态由约定落在 `$MEM`。
         """
         doc = self.to_checkpoint()
-        doc["cid"] = self.cid
-        doc["parent_cid"] = self.parent.cid if self.parent is not None else None
         doc["parent_uid"] = self.parent.uid if self.parent is not None else None
         doc["batch"] = batch_to_dict(self.user_batch)
         doc["space_path"] = list(self.home_space) if self.home_space is not None else None
@@ -802,7 +797,7 @@ class Conversation:
 
     @classmethod
     def from_checkpoint(cls, cp: dict) -> 'Conversation':
-        """从检查点恢复对话（to_checkpoint 的逆操作；cid 由 Core 恢复时重新分配）。"""
+        """从检查点恢复对话（to_checkpoint 的逆操作；uid 在成功后登记）。"""
         version = cp.get("version")
         if version != CHECKPOINT_VERSION:
             raise ValueError(f"不支持的检查点版本 {version}（当前支持 {CHECKPOINT_VERSION}）")
@@ -826,13 +821,11 @@ class Conversation:
 
     @classmethod
     def from_snapshot(cls, doc: dict) -> 'Conversation':
-        """从重启快照的单对话形状恢复（to_snapshot 的逆操作；cid/parent 由调用方接回）。
+        """从重启快照的单对话形状恢复（to_snapshot 的逆操作；parent 由调用方接回）。
 
-        parent 只按 parent_cid 记录，由 snapshot.restore 在全部对话建好之后统一接；
-        这里 parent 保持 None。
+        parent 按 parent_uid 在 snapshot.restore 中统一接；这里 parent 保持 None。
         """
         conv = cls.from_checkpoint(doc)
-        conv.cid = doc.get("cid", 0)
         conv.uid = doc.get("uid")
         space_path = doc.get("space_path")
         if space_path is not None:

@@ -1,16 +1,13 @@
 """事件树与内核操作共享的静态形状：操作、阶段、角色、可改写字段和视图键。"""
 
-from .contracts import EVENT_TYPES
+from .contracts import EVENT_TYPES, STAGES, REQUEST_ROLES, RESULT_ROLES
 
 OPERATIONS = tuple(EVENT_TYPES)
-REQUEST_ROLES = ("bus", "process")
-RESULT_ROLES = ("bus", "observe")
 MUTABLE_FIELDS = {
     "memory_write": ("content",),
     "edit_metadata": ("value",),
     "send_instruction": ("content",),
 }
-NO_VALUE_OPS = tuple(op for op in OPERATIONS if op not in MUTABLE_FIELDS)
 
 
 def stage_roles(stage: str):

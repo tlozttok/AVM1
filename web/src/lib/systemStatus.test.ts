@@ -6,16 +6,16 @@ function state(overrides: Partial<State> = {}): State {
   const base: State = {
     running: true,
     schedule: {
-      active_cid: null,
+      active_uid: null,
       ready: [],
       dormant: [],
       finished: [],
       instruction_budget: 100,
       activation_instructions: 0,
-      panel_cid: -1,
+      panel_uid: 'panel',
     },
     conversations: [],
-    panel: { cid: -1, active: false, messages: 0, channel: { next_seq: 1, buffered: 0, dropped: 0, pending_actions: 0 } },
+    panel: { uid: 'panel', active: false, messages: 0, channel: { next_seq: 1, buffered: 0, dropped: 0, pending_actions: 0 } },
     interrupts: { vectors: {}, pending: [], last_dispatch: [] },
     mask: { memory: [], devices: [] },
     snapshots: 0,
@@ -25,10 +25,10 @@ function state(overrides: Partial<State> = {}): State {
   return { ...base, ...overrides }
 }
 
-function conv(cid: number, name: string): ConversationBrief {
+function conv(uid: string, name: string, path = name): ConversationBrief {
   return {
-    cid,
-    uid: `u1-${cid}`,
+    uid,
+    path,
     identity: name,
     name,
     status: 'dormant',
@@ -40,7 +40,7 @@ function conv(cid: number, name: string): ConversationBrief {
   }
 }
 
-function dispatch(type: string, target: number): DispatchRecord {
+function dispatch(type: string, target: string): DispatchRecord {
   return { type, target, action: 'switch' }
 }
 
@@ -53,8 +53,8 @@ describe('deriveSystemStatus', () => {
 
   it('API 暂停优先于调度状态', () => {
     const status = deriveSystemStatus(
-      state({ paused: true, pause_category: '余额不足', schedule: { ...state().schedule, active_cid: 3 } }),
-      [conv(3, 'clock_a')],
+      state({ paused: true, pause_category: '余额不足', schedule: { ...state().schedule, active_uid: 'u1-3' } }),
+      [conv('u1-3', 'clock_a', '~member-3')],
     )
     expect(status.phase).toBe('api-paused')
     expect(status.label).toContain('余额不足')
@@ -63,14 +63,14 @@ describe('deriveSystemStatus', () => {
 
   it('面板占执行权：operator 派发 = 操作员接管，idle 派发 = 空闲', () => {
     const paused = deriveSystemStatus(
-      state({ schedule: { ...state().schedule, active_cid: -1 }, interrupts: { vectors: {}, pending: [], last_dispatch: [dispatch('operator', -1)] } }),
+      state({ schedule: { ...state().schedule, active_uid: 'panel' }, interrupts: { vectors: {}, pending: [], last_dispatch: [dispatch('operator', 'panel')] } }),
       [],
     )
     expect(paused.phase).toBe('operator')
     expect(paused.canOperate).toBe(true)
 
     const idle = deriveSystemStatus(
-      state({ schedule: { ...state().schedule, active_cid: -1 }, interrupts: { vectors: {}, pending: [], last_dispatch: [dispatch('idle', -1)] } }),
+      state({ schedule: { ...state().schedule, active_uid: 'panel' }, interrupts: { vectors: {}, pending: [], last_dispatch: [dispatch('idle', 'panel')] } }),
       [],
     )
     expect(idle.phase).toBe('idle')
@@ -78,11 +78,11 @@ describe('deriveSystemStatus', () => {
 
   it('运行中只报 guest 活跃对话的身份', () => {
     const status = deriveSystemStatus(
-      state({ schedule: { ...state().schedule, active_cid: 3 }, interrupts: { vectors: {}, pending: [], last_dispatch: [dispatch('idle', -1)] } }),
-      [conv(3, 'clock_a')],
+      state({ schedule: { ...state().schedule, active_uid: 'u1-3' }, interrupts: { vectors: {}, pending: [], last_dispatch: [dispatch('idle', 'panel')] } }),
+      [conv('u1-3', 'clock_a', '~member-3')],
     )
     expect(status.phase).toBe('running')
     expect(status.label).toBe('运行中')
-    expect(status.activeLabel).toBe('clock_a（cid 3）')
+    expect(status.activeLabel).toBe('clock_a（~member-3）')
   })
 })

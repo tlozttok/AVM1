@@ -11,7 +11,7 @@ import {
 describe('labelForValue', () => {
   it('按文本形状给标签，不查指令表', () => {
     expect(labelForValue('$MEM.note.v')).toBe('ref')
-    expect(labelForValue('  12  ')).toBe('cid')
+    expect(labelForValue('  12  ')).toBe('text')
     expect(labelForValue('{\n  "ref": "$MEM.note"\n}')).toBe('json')
     expect(labelForValue('[0,1]')).toBe('json')
     expect(labelForValue('{坏掉的 JSON')).toBe('text')

@@ -6,25 +6,25 @@
 export type ConvStatus = 'active' | 'ready' | 'dormant' | 'finished' | 'unknown'
 
 export interface Schedule {
-  active_cid: number | null
-  ready: number[]
-  dormant: number[]
-  finished: number[]
+  active_uid: string | null
+  ready: string[]
+  dormant: string[]
+  finished: string[]
   instruction_budget: number
   activation_instructions: number
-  panel_cid: number
+  panel_uid: string
 }
 
 export interface ConversationBrief {
-  cid: number
   uid: string
+  path: string
   identity: string
   name: string | null
   status: ConvStatus
   is_python: boolean
   is_sub: boolean
   is_root: boolean
-  parent: number | null
+  parent: string | null
   messages: number
 }
 
@@ -53,7 +53,7 @@ export interface ChannelStatus {
 }
 
 export interface PanelState {
-  cid: number
+  uid: string
   active: boolean
   messages: number
   channel: ChannelStatus
@@ -63,14 +63,14 @@ export interface PanelState {
 export interface DispatchRecord {
   type: string
   action: 'switch' | 'noop' | 'dropped'
-  target?: number
-  preempted?: number | null
+  target?: string
+  preempted?: string | null
   reason?: string
   payload?: unknown
 }
 
 export interface InterruptsState {
-  vectors: Record<string, number>
+  vectors: Record<string, string>
   pending: string[]
   last_dispatch: DispatchRecord[]
 }
@@ -105,7 +105,7 @@ export interface IOEntry {
   seq: number
   time: number
   kind: string
-  source: number | string | null
+  source: string | null
   target: string | null
   text: string
   meta: Record<string, unknown>
@@ -224,22 +224,29 @@ export interface DevicesResponse {
   action_log: ActionLogEntry[]
 }
 
-export interface Listener {
-  listener_id: number
-  parent?: string | number
-  path?: string | null
-  name?: string | null
-  role?: string
-  enabled?: boolean
-  owner_uid?: string | null
+export interface EventRootSummary {
+  ref: string
+  op: string
+  stage: 'request' | 'result'
+  roles: string[]
+  attach?: string
+  access?: Record<string, unknown>
   [key: string]: unknown
 }
 
+export interface FinalizerSummary {
+  ref: string
+  phase: 'request' | 'result'
+  op: string
+  target?: string
+  handler_ref: string | null
+  params: Record<string, unknown>
+  imports: string[]
+}
+
 export interface ListenersResponse {
-  listeners: Listener[]
-  roots?: Record<string, unknown>[]
-  ports?: Record<string, unknown>
-  policies?: Record<string, unknown>
+  roots: EventRootSummary[]
+  finalizers: FinalizerSummary[]
   editable_fields: string[]
 }
 
@@ -283,7 +290,7 @@ export interface ActionResponse {
 export interface PauseResponse {
   requested: boolean
   pending: string[]
-  panel_cid: number
+  panel_uid: string
   already_active: boolean
 }
 

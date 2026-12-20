@@ -16,7 +16,7 @@ def init():
     if "maintainer" not in str(listing):
         yield from create_cmd("$MEM.sys.programs.maintainer", "$MEM.sys.para.maintainer")
 
-    yield from listen_event(action="policy", op="memory_read", policy={"handler_ref": "$MEM.sys.handlers.avmrepo_policy"}, assessors=[])
+    yield from listen_event(action="final", op="memory_read", handler_ref="$MEM.sys.handlers.avmrepo_policy")
     yield from memory_write(
         "$MEM.outputs.out",
         "init: prior_power=" + str(prior) + " power=on；服务与访问策略已拉起",

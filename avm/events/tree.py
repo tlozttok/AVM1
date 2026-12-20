@@ -5,6 +5,7 @@
 
 import copy
 from ..exceptions import IllegalOperationError
+from ..capabilities import EVENT_INBOUND_SEND, EVENT_OWN_REQUESTS
 from ..modules import BASE_MODULES
 from . import handlers, schema
 
@@ -101,15 +102,15 @@ def validate_scope(scope, what="scope"):
             if (set(target) != {"kind", "ref"} or not isinstance(ref, str)
                     or not ref.startswith("$")):
                 raise IllegalOperationError(f"{what}.target {kind} 需要 $ 开头的 ref")
-        elif kind == "uid":
-            uid = target.get("uid")
-            if set(target) != {"kind", "uid"} or not isinstance(uid, str) or not uid:
-                raise IllegalOperationError(f"{what}.target uid 需要非空 uid")
-        elif kind == "uids":
-            vals = target.get("uids")
-            if (set(target) != {"kind", "uids"} or not isinstance(vals, list)
+        elif kind == "path":
+            path = target.get("path")
+            if set(target) != {"kind", "path"} or not isinstance(path, str) or not path:
+                raise IllegalOperationError(f"{what}.target path 需要非空空间路径")
+        elif kind == "paths":
+            vals = target.get("paths")
+            if (set(target) != {"kind", "paths"} or not isinstance(vals, list)
                     or any(not isinstance(x, str) or not x for x in vals)):
-                raise IllegalOperationError(f"{what}.target uids 需要 uid 列表")
+                raise IllegalOperationError(f"{what}.target paths 需要空间路径列表")
         else:
             raise IllegalOperationError(f"{what}.target.kind 未知：{kind!r}")
     source = scope.get("source")
@@ -142,10 +143,11 @@ def _match_target(target_cond, target, self_uid):
         ref = target_cond.get("ref", "")
         return (target.get("kind") == "memory"
                 and (target.get("ref") == ref or str(target.get("ref", "")).startswith(ref + ".")))
-    if kind == "uid":
-        return target.get("kind") == "conversation" and target.get("uid") == target_cond.get("uid")
-    if kind == "uids":
-        return target.get("kind") == "conversation" and target.get("uid") in (target_cond.get("uids") or [])
+    if kind == "path":
+        return target.get("kind") == "conversation" and target.get("path") == target_cond.get("path")
+    if kind == "paths":
+        return (target.get("kind") == "conversation"
+                and target.get("path") in (target_cond.get("paths") or []))
     return False
 
 
@@ -295,8 +297,39 @@ class TreeConfig:
                     return False
         return True
 
-    def _root_attach_allowed(self, conv):
-        return self._is_kernel(conv)
+    @staticmethod
+    def allowed_roots(conv):
+        if TreeConfig._is_kernel(conv):
+            return set(ROOT_NAMES)
+        scopes = getattr(getattr(conv, "caps", None), "event_scopes", ()) or ()
+        out = set()
+        if EVENT_OWN_REQUESTS in scopes:
+            out.update(f"{op}.request" for op in schema.OPERATIONS)
+        if EVENT_INBOUND_SEND in scopes:
+            out.add("send_instruction.request")
+        return out
+
+    def _root_attach_allowed(self, conv, root=None):
+        if self._is_kernel(conv):
+            return True
+        allowed = self.allowed_roots(conv)
+        if root is None:
+            return bool(allowed)
+        return root in allowed
+
+    @staticmethod
+    def _self_event_allowed(conv, event, owner_uid):
+        if conv is None:
+            return False
+        scopes = getattr(getattr(conv, "caps", None), "event_scopes", ()) or ()
+        source = event.get("source") or {}
+        target = event.get("target") or {}
+        if EVENT_OWN_REQUESTS in scopes and source.get("uid") == owner_uid:
+            return True
+        if (EVENT_INBOUND_SEND in scopes and event.get("op") == "send_instruction"
+                and event.get("stage") == "request" and target.get("uid") == owner_uid):
+            return True
+        return False
 
     def _path_segments(self, node):
         out = []
@@ -425,16 +458,18 @@ class TreeConfig:
             raise IllegalOperationError(f"阶段 {stage} 只允许角色 {schema.stage_roles(stage)}，得到 {role!r}")
         if not self._is_kernel(conv):
             if self.is_root(parent):
-                raise IllegalOperationError("普通对话不能直接接入根来源")
-            p = self._parent_node(parent)
-            if p is None:
-                raise IllegalOperationError("父来源不存在")
-            # 父节点当前有效人群与接入人群
-            if not self.access_allows(p, conv):
-                raise IllegalOperationError("引用不可用")
-            uid, groups = self._subject(conv)
-            if not audience_allows(p.get("attach"), uid, groups, p.get("owner_uid")):
-                raise IllegalOperationError("该来源不允许当前调用者接入")
+                if not self._root_attach_allowed(conv, parent):
+                    raise IllegalOperationError("当前 caps 不允许操作这个事件入口")
+                p = None
+            else:
+                p = self._parent_node(parent)
+            if p is not None:
+                # 父节点当前有效人群与接入人群
+                if not self.access_allows(p, conv):
+                    raise IllegalOperationError("引用不可用")
+                uid, groups = self._subject(conv)
+                if not audience_allows(p.get("attach"), uid, groups, p.get("owner_uid")):
+                    raise IllegalOperationError("该来源不允许当前调用者接入")
         if not self.is_root(parent):
             p = self._parent_node(parent)
             if p is None:
@@ -471,7 +506,7 @@ class TreeConfig:
         can_republish = spec.get("can_republish", current.get("can_republish", False) if current else False)
         if not isinstance(can_republish, bool):
             raise IllegalOperationError("can_republish 必须是布尔值")
-        if not self._is_kernel(conv):
+        if not self._is_kernel(conv) and not self.is_root(parent):
             # 子节点可见人群不能超过父节点；不可再公开时只能 owner
             p = self._parent_node(parent)
             if p is None:
@@ -486,13 +521,17 @@ class TreeConfig:
         handler = self._check_handler_role(role, spec.get("handler_ref", current.get("handler_ref") if current else None),
                                            conv, space, current=current)
         if role == "observe":
-            notify_to = spec.get("notify_to", current.get("notify_uid") if current else None)
-            if notify_to is None:
-                notify_to = conv.uid
-            if not isinstance(notify_to, str) or not notify_to:
-                raise IllegalOperationError("notify_to 必须是 UID")
-            if not self._is_kernel(conv) and notify_to != conv.uid:
+            raw_notify = spec.get("notify_to")
+            if raw_notify is None:
+                raw_notify = conv.path
+            if not isinstance(raw_notify, str) or not raw_notify:
+                raise IllegalOperationError("notify_to 必须是空间路径")
+            target = self.core.get_conversation_by_path(raw_notify)
+            if target is None:
+                raise IllegalOperationError(f"notify_to 目标不存在：{raw_notify}")
+            if not self._is_kernel(conv) and target.uid != conv.uid:
                 raise IllegalOperationError("用户态观察节点只能通知自己")
+            notify_to = target.uid
         else:
             if spec.get("notify_to") is not None:
                 raise IllegalOperationError("只有 observe 节点支持 notify_to")
@@ -608,7 +647,6 @@ class TreeConfig:
             "parent": (f"listener:{node['parent']}" if isinstance(node.get("parent"), int)
                        else node.get("parent")),
             "name": node.get("name"),
-            "owner_uid": node.get("owner_uid"),
             "role": node.get("role"),
             "scope": copy.deepcopy(node.get("scope")),
             "enabled": bool(node.get("enabled", True)),
@@ -624,31 +662,45 @@ class TreeConfig:
             out["params"] = copy.deepcopy(node.get("params") or {})
             out["imports"] = list(node.get("imports") or [])
             if node.get("role") == "observe":
-                out["notify_uid"] = node.get("notify_uid")
+                target = self.core.get_conversation_by_uid(node.get("notify_uid"))
+                out["notify"] = target.path if target is not None else None
         return out
 
-    def _root_summary(self, root):
+    def _root_summary(self, root, conv=None):
         stage = schema.stage_for_root(root)
+        kernel = conv is None or self._is_kernel(conv)
         return {
             "ref": root,
             "op": root.rsplit(".", 1)[0],
             "stage": stage,
             "roles": list(schema.stage_roles(stage)),
             "access": {"kind": "all"},
-            "attach": "kernel",
+            "attach": "kernel" if kernel else "self",
             "allow_roles": list(schema.stage_roles(stage)),
             "child_window": None,
             "can_republish": True,
         }
 
     def root_has_access(self, conv):
-        return True
+        return bool(self.allowed_roots(conv))
 
     def visible_roots(self, conv):
-        return [self._root_summary(r) for r in ROOT_NAMES]
+        allowed = self.allowed_roots(conv)
+        return [self._root_summary(r, conv) for r in ROOT_NAMES if r in allowed]
+
+    def _event_matches_default_scope(self, parent, child, event):
+        if not self.is_root(parent):
+            return True
+        owner_uid = child.get("owner_uid")
+        if owner_uid is None:
+            return True
+        owner = self.core.get_conversation_by_uid(owner_uid)
+        return self._self_event_allowed(owner, event, owner_uid)
 
     def visible_children(self, parent, conv):
         if isinstance(parent, str) and parent in ROOT_NAMES:
+            if not self._is_kernel(conv) and parent not in self.allowed_roots(conv):
+                return []
             children = self.children(parent)
         else:
             p = parent if isinstance(parent, int) else self._node(parent["listener_id"] if isinstance(parent, dict) else parent)
@@ -657,11 +709,12 @@ class TreeConfig:
 
     def query(self, conv, ref=None):
         if ref is None:
-            nodes = [self._summary(n, conv) for n in self.nodes if self._visible_node(n, conv)]
-            return {"roots": self.visible_roots(conv), "nodes": nodes}
+            return {"roots": self.visible_roots(conv)}
         kind, obj = self.resolve(ref, conv)
         if kind == "root":
-            return {"root": self._root_summary(obj), "children": self.visible_children(obj, conv)}
+            if not self._is_kernel(conv) and obj not in self.allowed_roots(conv):
+                raise IllegalOperationError("当前 caps 不允许查询这个事件入口")
+            return {"root": self._root_summary(obj, conv), "children": self.visible_children(obj, conv)}
         return {"node": self._summary(obj, conv), "children": self.visible_children(obj, conv)}
 
     # -- 序列化 -------------------------------------------------------

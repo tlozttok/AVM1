@@ -20,7 +20,7 @@ from avm.types import LinkNode, MetaDict, StrNode
 def _core():
     core = Core()
     conv = core.start("sys", "user")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 

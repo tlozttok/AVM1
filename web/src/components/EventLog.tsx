@@ -35,7 +35,7 @@ interface Props {
   onClear: () => void
   /** 复制出口：写进面板暂存区，并尽量写进浏览器剪贴板。 */
   onCopy: (value: string) => void
-  onSelectCid: (cid: number, source: string) => void
+  onSelectCid: (uid: string, source: string) => void
   /** 解析地址后切内存 / 设备视图；解析失败以 Promise 拒绝，行内给提示。 */
   onSelectRef: (ref: string, source: string) => Promise<void>
 }
@@ -54,7 +54,7 @@ export default function EventLog({
   const [openId, setOpenId] = useState<string | null>(null)
   const [pairOpenId, setPairOpenId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [cidFilter, setCidFilter] = useState('')
+  const [pathFilter, setPathFilter] = useState('')
   const [toolFilter, setToolFilter] = useState('')
   const [locateHint, setLocateHint] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement | null>(null)
@@ -73,12 +73,12 @@ export default function EventLog({
     return map
   }, [frames.entries])
 
-  const cidOptions = useMemo(() => {
-    const set = new Set<number>()
+  const pathOptions = useMemo(() => {
+    const set = new Set<string>()
     for (const entry of frames.entries) {
-      if (entry.link?.cid !== null && entry.link?.cid !== undefined) set.add(entry.link.cid)
+      if (entry.link?.path) set.add(entry.link.path)
     }
-    return [...set].sort((a, b) => a - b)
+    return [...set].sort()
   }, [frames.entries])
 
   const toolOptions = useMemo(() => {
@@ -108,7 +108,7 @@ export default function EventLog({
     (entry) =>
       !hidden.has(entry.kind) &&
       (q === '' || searchable.get(entry.id)?.includes(q)) &&
-      (cidFilter === '' || String(entry.link?.cid ?? '') === cidFilter) &&
+      (pathFilter === '' || (entry.link?.path ?? '') === pathFilter) &&
       (toolFilter === '' || entry.link?.tool === toolFilter),
   )
 
@@ -138,9 +138,9 @@ export default function EventLog({
 
   const locate = (entry: LogEntry) => {
     const source = `事件 #${entry.seq ?? '—'} · ${entry.text}`
-    // 同时带 cid 与地址时优先看「谁发的」；「看地址」在展开区里给出第二条路径。
-    if (entry.link?.cid !== null && entry.link?.cid !== undefined) {
-      onSelectCid(entry.link.cid, source)
+    // 同时带来源路径与地址时优先看「谁发的」；「看地址」在展开区里给出第二条路径。
+    if (entry.link?.path) {
+      onSelectCid(entry.link.path, source)
       setLocateHint(null)
     } else if (entry.link?.ref) {
       void onSelectRef(entry.link.ref, source).then(
@@ -148,7 +148,7 @@ export default function EventLog({
         (err: unknown) => setLocateHint(`定位失败：${err instanceof Error ? err.message : String(err)}`),
       )
     } else {
-      setLocateHint('这条事件没有可定位的 cid 或地址')
+      setLocateHint('这条事件没有可定位的来源路径或地址')
     }
   }
 
@@ -191,15 +191,15 @@ export default function EventLog({
           onChange={(e) => setQuery(e.target.value)}
         />
         <select
-          data-testid="log-filter-cid"
+          data-testid="log-filter-path"
           style={{ width: 92 }}
-          value={cidFilter}
-          onChange={(e) => setCidFilter(e.target.value)}
+          value={pathFilter}
+          onChange={(e) => setPathFilter(e.target.value)}
         >
-          <option value="">全部 cid</option>
-          {cidOptions.map((cid) => (
-            <option key={cid} value={String(cid)}>
-              cid {cid}
+          <option value="">全部路径</option>
+          {pathOptions.map((path) => (
+            <option key={path} value={path}>
+              {path}
             </option>
           ))}
         </select>
@@ -257,7 +257,7 @@ export default function EventLog({
                   {primary.label}
                 </button>
               ) : null}
-              {entry.link?.cid !== null && entry.link?.cid !== undefined ? (
+              {entry.link?.path ? (
                 <button
                   type="button"
                   className="link small"

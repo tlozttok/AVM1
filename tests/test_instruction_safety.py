@@ -21,7 +21,7 @@ from avm.types import AssistantMessage, LinkNode, MetaDict, MetaList, ToolMessag
 def _core():
     core = Core()
     conv = core.start("sys", "user")
-    core.set_active(conv.cid)
+    core.set_active(conv.uid)
     return core, conv
 
 
@@ -156,12 +156,11 @@ class TestMemoryInputSafety:
         with pytest.raises(VMMemoryError):
             core.mem.set("$MEM." + ".".join(["a"] * 70), "v")
 
-    def test_non_str_tool_content_is_rejected(self):
-        """memory_read $conv.N 返回活对象：值域校验把它挡住，不让它进历史。"""
+    def test_legacy_conversation_root_is_not_addressable(self):
         core, conv = _core()
-        _call(core, conv, "memory_read", {"ref": f"$conv.{conv.cid}"})
+        _call(core, conv, "memory_read", {"ref": f"$conv.{conv.uid}"})
         content = _responses(conv)[0][0]
-        assert content.startswith("Error:")  # 值域是世界状态问题，不是非法参数
+        assert content.startswith("Illegal:") and "无法识别的引用前缀" in content
 
 
 # ----------------------------------------------------------------------
@@ -382,25 +381,25 @@ class TestSubClosedBeforeReturn:
                          "arguments": _json.dumps({"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                                    "para_ref": "$MEM.para"})},
         }])
-        core.set_active(parent.cid)
+        core.set_active(parent.uid)
         core._process_return_calls([{"cmd_type": "create_sub", "call_id": "call_sub",
                                      "args": {"system_ref": "$MEM.prog", "user_ref": "$MEM.u",
                                               "para_ref": "$MEM.para"}}], parent)
-        sub = [c for c in core._conv_by_cid.values() if c.is_sub][0]
+        sub = [c for c in core._live_by_uid.values() if c.is_sub][0]
         return core, parent, other, sub
 
     def test_closing_waiting_sub_answers_parent(self):
         core, parent, other, sub = self._parent_with_sub()
         assert parent.user_batch.tool_responses == []  # 父在等亚对话返回
 
-        core.set_active(other.cid)
+        core.set_active(other.uid)
         core._process_return_calls(
-            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"uid": sub.uid}}], other
+            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"target": sub.path}}], other
         )
         resp = parent.user_batch.tool_responses
         assert len(resp) == 1 and resp[0].tool_call_id == "call_sub"
         assert resp[0].content.startswith("Error:") and "被关闭" in resp[0].content
-        assert parent.cid in core.ready_ids(), "父应当被唤醒"
+        assert parent.uid in core.ready_ids(), "父应当被唤醒"
         assert sub.metadata.get("returned") is True
 
         # 模拟父下一轮推理：批次写进历史，再追加一条无工具调用的 assistant
@@ -414,9 +413,9 @@ class TestSubClosedBeforeReturn:
         """亚对话已经正常返回过：关闭它不再补第二条响应。"""
         core, parent, other, sub = self._parent_with_sub()
         sub.metadata["returned"] = True  # 模拟已写回
-        core.set_active(other.cid)
+        core.set_active(other.uid)
         core._process_return_calls(
-            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"uid": sub.uid}}], other
+            [{"cmd_type": "close_conversation", "call_id": "c2", "args": {"target": sub.path}}], other
         )
         assert parent.user_batch.tool_responses == []
 
@@ -431,13 +430,12 @@ def _seed_create_nodes(core, *, prog_type="settingup", prog_content="内容", mo
 
 
 class TestCreateBoundarySafety:
-    def test_missing_conversation_cid_is_error_not_crash(self):
-        """$conv.<不存在的数字 cid> 曾抛 KeyError 逃逸并终止进程。"""
+    def test_legacy_conversation_system_ref_is_error_not_crash(self):
         core, conv = _core()
         _seed_create_nodes(core)
         _call(core, conv, "create_cmd", {"system_ref": "$conv.999", "para_ref": "$MEM.para"})
         content = _responses(conv)[-1][0]
-        assert content.startswith("Error:") and "不存在" in content
+        assert content.startswith("Illegal:") and "无法识别的引用前缀" in content
 
     def test_sub_user_ref_must_be_str_node(self):
         core, conv = _core()
@@ -447,17 +445,16 @@ class TestCreateBoundarySafety:
               {"system_ref": "$MEM.prog", "user_ref": "$MEM.d", "para_ref": "$MEM.para"})
         content = _responses(conv)[-1][0]
         assert content.startswith("Error:") and "不是字符串节点" in content
-        assert core.get_conversation(1) is None
+        assert len(core.conversations) == 1
 
-    def test_sub_user_ref_conversation_object_is_rejected(self):
-        """$conv.<cid> 的值是 Conversation 对象，不能进 user 消息（否则下一安全点内核恐慌）。"""
+    def test_legacy_conversation_user_ref_is_rejected(self):
         core, conv = _core()
         _seed_create_nodes(core)
         _call(core, conv, "create_sub",
-              {"system_ref": "$MEM.prog", "user_ref": f"$conv.{conv.cid}", "para_ref": "$MEM.para"})
+              {"system_ref": "$MEM.prog", "user_ref": f"$conv.{conv.uid}", "para_ref": "$MEM.para"})
         content = _responses(conv)[-1][0]
-        assert content.startswith("Error:") and "不是字符串节点" in content
-        assert core.get_conversation(1) is None
+        assert content.startswith("Illegal:") and "无法识别的引用前缀" in content
+        assert len(core.conversations) == 1
         Core._check_pairing(conv)  # 不抛
 
     def test_program_without_content_rejected(self):
@@ -467,7 +464,7 @@ class TestCreateBoundarySafety:
         _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
         content = _responses(conv)[-1][0]
         assert content.startswith("Error:") and "缺 content" in content
-        assert core.get_conversation(1) is None
+        assert len(core.conversations) == 1
 
     def test_settingup_para_without_model_is_illegal(self):
         core, conv = _core()
@@ -476,55 +473,53 @@ class TestCreateBoundarySafety:
         _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
         content = _responses(conv)[-1][0]
         assert content.startswith("Illegal:") and "缺少 model" in content
-        assert core.get_conversation(1) is None
+        assert len(core.conversations) == 1
 
 
 class TestConversationsDisplay:
-    def test_list_groups_by_state_and_shows_finished_separately(self):
+    def test_list_groups_by_state_and_hides_closed_from_live_list(self):
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
-        child = int(_responses(conv)[-1][0].split("cid=")[1])
-        uid = core.get_conversation(child).uid
+        path = _responses(conv)[-1][0].split(": ", 1)[1]
         out = core.unwrap("$MEM.conversations")
         assert "按状态分组" in out and "dormant:" in out
-        assert "finished:" not in out and uid in out
-        _call(core, conv, "close_conversation", {"uid": uid})
+        assert "finished:" not in out and path in out
+        _call(core, conv, "close_conversation", {"target": path})
         out = core.unwrap("$MEM.conversations")
-        assert "finished:" not in out and f"cid={child} " not in out
+        assert "finished:" not in out and path not in out
 
 
 class TestSendAndCloseMessages:
     def _children(self, core, conv, count):
-        sids = []
+        paths = []
         for _i in range(count):
             _call(core, conv, "create_cmd", {"system_ref": "$MEM.prog", "para_ref": "$MEM.para"})
-            sids.append(int(_responses(conv)[-1][0].split("cid=")[1]))
-        return sids
+            paths.append(_responses(conv)[-1][0].split(": ", 1)[1])
+        return paths
 
-    def test_single_ack_has_cid(self):
+    def test_single_ack_has_path(self):
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         (child,) = self._children(core, conv, 1)
-        _call(core, conv, "send_instruction", {"cid": child, "content": "hi"})
+        _call(core, conv, "send_instruction", {"target": child, "content": "hi"})
         content = _responses(conv)[-1][0]
-        assert content.startswith("已投递到 ") and f"（cid={child}）" in content
+        assert content == f"已投递到 {child}"
 
-    def test_multicast_ack_lists_cids(self):
+    def test_multicast_ack_lists_paths(self):
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         a, b = self._children(core, conv, 2)
-        _call(core, conv, "send_instruction", {"cid": [a, b], "content": "hi"})
+        _call(core, conv, "send_instruction", {"target": [a, b], "content": "hi"})
         content = _responses(conv)[-1][0]
-        assert content.startswith("已投递到 cid=[") and str(a) in content and str(b) in content
+        assert content == f"已投递到 {[a, b]}"
 
     def test_close_ready_reports_dropped_batch(self):
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         (child,) = self._children(core, conv, 1)
-        uid = core.get_conversation(child).uid
-        _call(core, conv, "send_instruction", {"cid": child, "content": "hi"})
-        _call(core, conv, "close_conversation", {"uid": uid})
+        _call(core, conv, "send_instruction", {"target": child, "content": "hi"})
+        _call(core, conv, "close_conversation", {"target": child})
         content = _responses(conv)[-1][0]
         assert "已关闭（finished）" in content and "待执行批次已丢弃" in content
 
@@ -532,41 +527,18 @@ class TestSendAndCloseMessages:
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         (child,) = self._children(core, conv, 1)
-        uid = core.get_conversation(child).uid
-        _call(core, conv, "close_conversation", {"uid": uid})
+        _call(core, conv, "close_conversation", {"target": child})
         content = _responses(conv)[-1][0]
         assert "已关闭（finished）" in content and "丢弃" not in content
-
-    @pytest.mark.parametrize("mode, read, journal, show_path", [
-        ("user", True, True, False), ("kernel", False, True, False),
-        ("kernel", True, False, False), ("kernel", True, True, True),
-    ])
-    def test_closed_uid_only_suggests_accessible_history(self, tmp_path, mode, read, journal, show_path):
-        core, conv = _core()
-        if journal:
-            core.attach_journal(str(tmp_path / "journal.jsonl"))
-        _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
-        (child,) = self._children(core, conv, 1)
-        uid = core.get_conversation(child).uid
-        _call(core, conv, "close_conversation", {"uid": uid})
-        conv.caps = Capability(
-            mode=mode, roots={"MEM": ()} if mode == "kernel" else {},
-            tools=["close_conversation", "memory_read"] if read else ["close_conversation"],
-        )
-        _call(core, conv, "close_conversation", {"uid": uid})
-        reply = _responses(conv)[-1][0]
-        assert "已结束" in reply and uid in reply
-        assert ("$MEM.history" in reply) == show_path
 
     def test_closed_target_wording_consistent(self):
         core, conv = _core()
         _seed_create_nodes(core, prog_type="python", prog_content="pass", model="plm.simple")
         (child,) = self._children(core, conv, 1)
-        uid = core.get_conversation(child).uid
-        _call(core, conv, "close_conversation", {"uid": uid})
-        _call(core, conv, "close_conversation", {"uid": uid})
-        assert "已结束" in _responses(conv)[-1][0] and uid in _responses(conv)[-1][0]
-        _call(core, conv, "send_instruction", {"cid": child, "content": "hi"})
+        _call(core, conv, "close_conversation", {"target": child})
+        _call(core, conv, "close_conversation", {"target": child})
+        assert _responses(conv)[-1][0].startswith("Error:") and child in _responses(conv)[-1][0]
+        _call(core, conv, "send_instruction", {"target": child, "content": "hi"})
         content = _responses(conv)[-1][0]
         assert content.startswith("Error:") and "不存在" in content
 
@@ -591,45 +563,45 @@ class TestPanelConversationHidden:
 
     def test_panel_uses_reserved_cid(self):
         core, _conv, panel = self._core_with_panel()
-        from avm.core import PANEL_CID
-        assert panel.cid == PANEL_CID
-        assert core.get_conversation(PANEL_CID) is panel, "宿主侧仍可直接拿到它"
+        from avm.core import PANEL_UID
+        assert panel.uid == PANEL_UID
+        assert core.get_conversation(PANEL_UID) is panel, "宿主侧仍可直接拿到它"
 
     def test_hidden_from_conversations_and_scheduler(self):
         core, _conv, panel = self._core_with_panel()
         convs = core.unwrap("$MEM.conversations")
         sched = core.unwrap("$MEM.scheduler")
-        assert f"cid={panel.cid} " not in convs
-        assert "-1" not in sched, "调度队列里的面板 cid 也要过滤"
+        assert f"path={panel.path}" not in convs
+        assert panel.path not in sched, "调度视图也不出现隐藏面板"
 
     def test_panel_carries_host_markers(self):
         """保留对话创建时写宿主标记；隐藏判定只读 attrs。"""
         core, conv, panel = self._core_with_panel()
         assert panel.attrs == {"host": "console", "hidden": "1"}
-        assert not core.is_hidden_cid(conv.cid)
+        assert not core.is_hidden_uid(conv.uid)
 
         panel.attrs = {}
-        assert not core.is_hidden_cid(panel.cid), "隐藏只由 attrs 决定，cid 不参与"
+        assert not core.is_hidden_uid(panel.uid), "隐藏只由 attrs 决定"
 
     def test_hidden_attr_can_hide_an_ordinary_conversation(self):
         """判定读的是对话自己的 attrs，不是 cid 特判。"""
         core, conv, _panel = self._core_with_panel()
         conv.attrs = {"host": "console", "hidden": "1"}
-        assert core.is_hidden_cid(conv.cid)
-        assert f"cid={conv.cid} " not in core.unwrap("$MEM.conversations")
+        assert core.is_hidden_uid(conv.uid)
+        assert f"path={conv.path}" not in core.unwrap("$MEM.conversations")
         with pytest.raises(VMMemoryError):
-            core.unwrap(f"$conv.{conv.cid}")
+            core.unwrap(f"$conv.{conv.uid}")
 
     def test_not_addressable_by_instructions(self):
         core, conv, panel = self._core_with_panel()
-        _call(core, conv, "send_instruction", {"cid": panel.cid, "content": "hi"})
+        _call(core, conv, "send_instruction", {"target": panel.path, "content": "hi"})
         assert "不存在" in _responses(conv)[-1][0]
-        _call(core, conv, "close_conversation", {"uid": panel.uid})
+        _call(core, conv, "close_conversation", {"target": panel.path})
         assert "不存在" in _responses(conv)[-1][0]
         with pytest.raises(VMMemoryError):
-            core.unwrap(f"$conv.{panel.cid}")
+            core.unwrap(f"$conv.{panel.uid}")
         with pytest.raises(VMMemoryError):
-            core.unwrap(f"$batch.{panel.cid}")
+            core.unwrap(f"$batch.{panel.uid}")
 
     def test_monitor_device_is_gone(self):
         core, _conv, panel = self._core_with_panel()
@@ -884,12 +856,12 @@ class TestSingleResponsePerCall:
         core.mem["model_params"] = MetaDict(data={"provider": "default", "model": "m"}, ctrl={"type": "para"})
         core.mem["prog"] = MetaDict(data={"content": "x"}, ctrl={"type": "settingup"})
         core.mem["u"] = "任务"
-        core.remove_ready(parent.cid)
-        core.set_active(parent.cid)
+        core.remove_ready(parent.uid)
+        core.set_active(parent.uid)
         _call(core, parent, "create_sub",
               {"system_ref": "$MEM.prog", "user_ref": "$MEM.u", "para_ref": "$MEM.model_params"})
-        sub = [c for c in core._conv_by_cid.values() if c.is_sub][0]
-        sub_cid = sub.cid
+        sub = [c for c in core._live_by_uid.values() if c.is_sub][0]
+        sub_cid = sub.uid
 
         class _Done:
             def exec(self, conversation, para):
@@ -899,7 +871,7 @@ class TestSingleResponsePerCall:
         core.set_active(sub_cid)
         core.advance_conversation()
 
-        assert sub_cid not in core._conv_by_cid, "亚对话完成后应当被删除"
+        assert sub_cid not in core._live_by_uid, "亚对话完成后应当被删除"
         assert sub_cid not in core.dormant_ids()
         assert [r.tool_call_id for r in parent.user_batch.tool_responses] == ["c1"]
         assert parent.user_batch.tool_responses[0].content == "子结果"
@@ -1054,7 +1026,7 @@ class TestImageStartupValidation:
 class TestInvariants:
     def test_scheduling_mutex(self):
         core, conv = _core()
-        core.restore_schedule(core.active_conversation_id(), [conv.cid, conv.cid], core.dormant_ids())
+        core.restore_schedule(core.active_conversation_id(), [conv.uid, conv.uid], core.dormant_ids())
         with pytest.raises(KernelPanic):
             core.check_invariants()
 

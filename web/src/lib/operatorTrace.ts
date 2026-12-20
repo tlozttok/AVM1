@@ -1,7 +1,7 @@
 import type { LogEntry } from './frames'
 
 /**
- * 面板对话（cid -1）收到的工具调用与返回值。
+ * 面板对话（操作员）收到的工具调用与返回值。
  *
  * 数据源是 `/api/events` 的操作员通道帧：`tool_call` 是面板对话发出的调用（带工具名与参数），
  * `tool_result` 是它收到的返回值，两者按 `call_id` 配对。通道缓冲区会随 SSE 连接重放，

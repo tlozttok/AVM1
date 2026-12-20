@@ -15,12 +15,12 @@ import type { LogEntry, LogKind } from './frames'
 
 export interface LogLink {
   callId: string | null
-  cid: number | null
+  path: string | null
   ref: string | null
   tool: string | null
 }
 
-const EMPTY_LINK: LogLink = { callId: null, cid: null, ref: null, tool: null }
+const EMPTY_LINK: LogLink = { callId: null, path: null, ref: null, tool: null }
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {}
@@ -33,14 +33,6 @@ function text(value: unknown): string | null {
   return null
 }
 
-function number(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value
-  if (typeof value === 'string' && value.trim() !== '') {
-    const n = Number(value)
-    if (Number.isFinite(n)) return n
-  }
-  return null
-}
 
 /** 从一条日志条目的原始 data 里提取四个关联键；字段缺失一律回落成 null，不抛错。 */
 export function extractLink(kind: LogKind, data: unknown): LogLink {
@@ -51,15 +43,15 @@ export function extractLink(kind: LogKind, data: unknown): LogLink {
     case 'tool_result':
       return { ...EMPTY_LINK, callId: text(d.call_id) }
     case 'event': {
-      // before 的 cid 在 source.initiator_cid；after 的 source 是 {"kind": "memory"} 等，
-      // cid 落到 payload.actor_cid（avm/events.py:build_event、_actor_cid）。
+      // 事件源/目标对外是空间路径或内存引用；不再有对话编号。
       const source = record(d.source)
-      const payload = record(d.payload)
-      const target = text(d.target)
+      const target = record(d.target)
+      const targetRef = text(target.ref) ?? text(d.target)
+      const targetPath = text(target.path)
       return {
         ...EMPTY_LINK,
-        cid: number(source.initiator_cid) ?? number(payload.actor_cid),
-        ref: target !== null && target.startsWith('$') ? target : null,
+        path: text(source.path) ?? targetPath,
+        ref: targetRef !== null && targetRef.startsWith('$') ? targetRef : null,
         // 事件类型就是指令名：给「按工具名过滤」用，不参与 call_id 配对。
         tool: text(d.event_type),
       }
@@ -69,7 +61,7 @@ export function extractLink(kind: LogKind, data: unknown): LogLink {
   }
 }
 
-/** 一条事件行能带走哪些值：地址、参数 JSON、cid，按界面上的重要性排序。 */
+/** 一条事件行能带走哪些值：地址、参数 JSON、路径，按界面上的重要性排序。 */
 export interface CopyTarget {
   label: string
   testId: string
@@ -93,8 +85,8 @@ export function copyTargets(entry: LogEntry): CopyTarget[] {
       // 循环引用等不可序列化的载荷：这条不给复制出口，其余出口照常可用
     }
   }
-  if (entry.link?.cid !== null && entry.link?.cid !== undefined) {
-    out.push({ label: '复制 cid', testId: 'copy-cid', value: String(entry.link.cid) })
+  if (entry.link?.path) {
+    out.push({ label: '复制路径', testId: 'copy-path', value: entry.link.path })
   }
   return out
 }

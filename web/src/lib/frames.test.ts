@@ -50,13 +50,13 @@ describe('reduceFrame', () => {
 
   it('schedule 帧只更新 schedule，不进日志', () => {
     const schedule = {
-      active_cid: 1,
+      active_uid: 'u1-1',
       ready: [],
-      dormant: [0],
+      dormant: ['u1-2'],
       finished: [],
       instruction_budget: 50,
       activation_instructions: 0,
-      panel_cid: 1,
+      panel_uid: 'panel',
     }
     const state = reduceFrame(initialFrameState, { type: 'schedule', data: schedule })
     expect(state.entries).toHaveLength(0)
