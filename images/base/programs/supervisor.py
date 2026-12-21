@@ -24,6 +24,17 @@ _OS_NAMES = (
 )
 
 
+def _is_os(path):
+    raw = yield from memory_read("$MEM.conversations." + path + ".meta")
+    try:
+        attrs = json.loads(str(raw))
+    except Exception:
+        attrs = {}
+    if attrs.get("os_role") == "init":
+        return True
+    return attrs.get("guest_role") in ("resume", "idle", "shutdown")
+
+
 def _conversations():
     listing = yield from memory_read("$MEM.conversations")
     rows = []
@@ -43,7 +54,7 @@ def shutdown():
     rows = yield from _conversations()
     waiting = []
     for path, name, state in rows:
-        if name in _OS_NAMES or path == "~member":
+        if name in _OS_NAMES and (yield from _is_os(path)):
             continue
         if state in ("active", "ready"):
             waiting.append(path)

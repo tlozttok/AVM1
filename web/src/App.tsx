@@ -178,11 +178,11 @@ export default function App() {
   }, [showToast])
 
   const selectConversation = useCallback((key: string) => {
-    const conv = conversations.find(
+    const conv = guestConversations.find(
       (item) => item.uid === key || item.path === key || item.identity === key,
     )
     if (conv) setSelection({ kind: 'conversation', uid: conv.uid })
-  }, [conversations])
+  }, [guestConversations])
 
   const selectNode = useCallback((ref: string, node: MemoryNode) => {
     setSelection({ kind: 'node', ref, node })

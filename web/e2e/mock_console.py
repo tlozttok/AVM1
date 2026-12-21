@@ -162,6 +162,9 @@ def build(port: int, host: str, tick: float) -> None:
         "parent": "memory_write.request", "role": "process", "name": "audit",
         "handler_ref": "$MEM.handlers.guard",
     })
+    core.events.listen_event(init, {
+        "action": "final", "op": "memory_read", "handler_ref": "$MEM.handlers.guard",
+    })
 
     shell = core.start("你是 shell 服务对话，按脚本回声。", "", "$MEM.model_params")
     shell.name = "shell"

@@ -82,6 +82,14 @@ describe('formatEntry', () => {
     expect(formatEntry('tool_result', { call_id: 'op-1', content: 'OK' })).toBe('工具响应 op-1 OK')
     expect(formatEntry('event', { event_type: 'memory_write', phase: 'after', target: '$MEM.note' }))
       .toBe('事件 memory_write after → $MEM.note')
+    expect(formatEntry('event', {
+      event_type: 'memory_write', phase: 'request',
+      target: { kind: 'memory', ref: '$MEM.note' },
+    })).toBe('事件 memory_write request → $MEM.note')
+    expect(formatEntry('event', {
+      event_type: 'send_instruction', phase: 'request',
+      target: { kind: 'conversation', path: 'calc' },
+    })).toBe('事件 send_instruction request → calc')
     expect(formatEntry('user_message', { content: '继续' })).toBe('外部消息 继续')
     expect(formatEntry('action_error', { reason: '动作缺少字符串字段 tool' }))
       .toBe('动作错误 动作缺少字符串字段 tool')

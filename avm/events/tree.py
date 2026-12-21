@@ -481,7 +481,7 @@ class TreeConfig:
         else:
             parent_access = {"kind": "all"}
             ancestors = []
-        name = spec.get("name")
+        name = spec.get("name", current.get("name") if current is not None else None)
         if name is not None and (not isinstance(name, str) or "." in name):
             raise IllegalOperationError("name 必须是不含点的字符串或空")
         if name == "":
@@ -518,20 +518,44 @@ class TreeConfig:
             for ancestor in ancestors:
                 if not audience_subset(access, ancestor.get("access")):
                     raise IllegalOperationError("子节点可见人群不能超过祖先节点")
-        handler = self._check_handler_role(role, spec.get("handler_ref", current.get("handler_ref") if current else None),
-                                           conv, space, current=current)
+        preserve_handler = (
+            current is not None
+            and role == current.get("role")
+            and "handler_ref" not in spec
+            and current.get("handler_code") is not None
+        )
+        if preserve_handler:
+            handler = {
+                "handler_ref": current.get("handler_ref"),
+                "handler_code": current.get("handler_code"),
+                "imports": list(current.get("imports") or []),
+            }
+        else:
+            handler_ref = spec.get("handler_ref") if "handler_ref" in spec else (
+                current.get("handler_ref") if current is not None else None
+            )
+            handler = self._check_handler_role(role, handler_ref, conv, space, current=current)
         if role == "observe":
-            raw_notify = spec.get("notify_to")
-            if raw_notify is None:
-                raw_notify = conv.path
-            if not isinstance(raw_notify, str) or not raw_notify:
-                raise IllegalOperationError("notify_to 必须是空间路径")
-            target = self.core.get_conversation_by_path(raw_notify)
-            if target is None:
-                raise IllegalOperationError(f"notify_to 目标不存在：{raw_notify}")
-            if not self._is_kernel(conv) and target.uid != conv.uid:
-                raise IllegalOperationError("用户态观察节点只能通知自己")
-            notify_to = target.uid
+            preserve_notify = (
+                current is not None
+                and current.get("role") == "observe"
+                and "notify_to" not in spec
+                and current.get("notify_uid") is not None
+            )
+            if preserve_notify:
+                notify_to = current.get("notify_uid")
+            else:
+                raw_notify = spec.get("notify_to")
+                if raw_notify is None:
+                    raw_notify = conv.path
+                if not isinstance(raw_notify, str) or not raw_notify:
+                    raise IllegalOperationError("notify_to 必须是空间路径")
+                target = self.core.get_conversation_by_path(raw_notify)
+                if target is None:
+                    raise IllegalOperationError(f"notify_to 目标不存在：{raw_notify}")
+                if not self._is_kernel(conv) and target.uid != conv.uid:
+                    raise IllegalOperationError("用户态观察节点只能通知自己")
+                notify_to = target.uid
         else:
             if spec.get("notify_to") is not None:
                 raise IllegalOperationError("只有 observe 节点支持 notify_to")
@@ -609,7 +633,7 @@ class TreeConfig:
             p = self._parent_node(parent)
             if p is not None and role not in (p.get("allow_roles") or []):
                 raise IllegalOperationError(f"父节点不允许角色 {role!r}")
-        data = self._validate_common(conv, parent, role, fields, current=node, space=None)
+        data = self._validate_common(conv, parent, role, fields, current=node, space=conv.space())
         node.update(data)
         node["role"] = role
         return copy.deepcopy(node)

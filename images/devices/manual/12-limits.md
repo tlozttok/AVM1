@@ -20,25 +20,27 @@
 | 负下标 | 读/写/删都不支持（`-1` 只表示追加位置） | 读长度后读 `N-1` |
 | str 的 meta | str 只有 ctrl | 描述写在父容器上 |
 | 键名带点 | 点号是路径分隔符 | 用单段名，或把点写进值里 |
-| 运行期创建链接 | 没有指令创建 LinkNode | 用普通路径/根；链接只由镜像/挂载/宿主创建 |
-| 节点级 ACL/密码/访问回调 | Core 不做所有权判定，也没有节点权限 | 用 Guard 监听器在事件层做策略 |
+| 运行期创建链接 | 没有指令创建 LinkNode | 用普通路径/根；链接只由镜像 `mem`/挂载/宿主调试原语创建 |
+| 节点级 ACL/密码/访问回调 | Core 不做节点级内存访问权限判定 | 用事件树节点、最终处理器与 `scope`/`access` 在事件层做策略，并自行保护策略数据 |
 | 自动回收 | 没有 GC、没有引用计数 | 软件自己删节点/关对话 |
-| `$MEM.monitor` | 监测器是宿主设施，不是设备 | 读 `$MEM.conversations` / `$MEM.scheduler` / `$MEM.listeners` |
+| `$MEM.monitor` | 监测器是宿主设施，不是设备 | 读 `$MEM.conversations` / `$MEM.scheduler` / `$MEM.spaces`；事件用 `listen_event action=query` |
 | 读 `$MEM` 根拿统计 | 根读只给键与描述 | 读 `$MEM.memory` 拿节点统计 |
 
 ## 事件
 
 | 不存在 | 说明 | 替代 |
 |---|---|---|
-| 事件历史/重放 | 事件瞬时、不落盘 | 读 `.last_turn.events` 看最近一次已提交回合 |
-| 事件总线/跨代际事件 | 没有持久事件、没有订阅队列 | 监听器 + notify；需要留痕就写 `$MEM` |
-| 定时/条件触发（ECA 的 C） | 条件只按事件类型/阶段/目标/来源过滤 | 由事件触发，或对话轮询 |
-| 中断优先级/屏蔽位 | 中断表只有去重与派发 | 不要依赖；按当前顺序设计 |
-| 设备异步自发 after | v1 只有 `emit_device_event` 的 memory_write before 与操作后的 after | 设备在操作后返回 payload；不要让设备异步发事件 |
-| `owned_by_owner` / `source.cid` | 已移除 | 用 `cid_owner`/`self_lifecycle`、mode/groups |
-| 用户态自定义条件 | 只有 `inbox` / `self.lifecycle` | 让内核态 Guard/代理监听，再 notify 用户态 |
-| `$MEM.events` | 没有事件设备 | 同上 |
-| 事件处理器调用工具 | 处理器没有工具，不能创建对话 | 返回 `notify` 唤醒一个有工具的对话 |
+| 事件历史/重放 | 事件瞬时、不落盘；行为日志也不持久化 | 读 `.last_turn.events` 看最近一次已提交回合；用 `listen_event action=query` 查结构和行为日志 |
+| 事件总线/跨代际事件 | 没有持久事件、没有订阅队列 | 事件树 `observe` 节点 + 唯一最终处理器；需要留痕就写 `$MEM` |
+| 定时/条件触发（ECA 的 C） | 节点只按事件操作、阶段、`scope`（目标/来源）匹配，且只在事件发生时求值 | 由事件触发，或对话轮询；没有定时器 |
+| 中断优先级/屏蔽位 | 中断表只有同类型去重与安全点派发 | 不要依赖；按当前顺序设计 |
+| 设备自发异步事件 | 设备写不产生独立设备事件钩子 | 设备动作同步返回；需要结果就由调用指令的事件树观察 |
+| 旧事件接口与配置 | 旧动作、节点条件字段、优先级/分级、评分与采用端口都不存在 | 用 `listen_event action=query/apply/final`；节点角色 `bus`/`process`/`observe` + `scope` 与最终处理器 |
+| 普通对话直接挂结果根 | 默认事件范围只给自己请求入口与入站投递请求 | 由内核态 OS 开放公共/窗口分支或挂 `observe` 并把 `notify_to` 指向等待方 |
+| 用户态处理器执行工具或改状态 | 处理器在受限命名空间执行，只能读视图并返回契约对象 | `observe` 返回 `notify` 唤醒一个有工具的对话 |
+| 按全局遍历查整棵事件树 | `query` 无引用只给获准根与最终处理器摘要；带引用只展开直接子级 | 逐层读 `ref`；不要假设能看到全部节点 |
+| 行为日志持久化 | 每实例最近 50 条只在运行期，重启为空 | 重要审计自己写 `$MEM` |
+| 独立的事件列表/历史设备 | 没有这些设备 | `listen_event action=query`（含 `log`）；无完整事件历史设备 |
 
 ## 调度与并发
 
@@ -46,8 +48,8 @@
 |---|---|---|
 | 并发/并行推理 | 同一时刻只有一个活跃对话 | 用亚对话/多轮推进；不要假设别的对话同时在跑 |
 | 并行工具调用 | 一轮里的工具调用按顺序执行 | 分开调用，或写程序 |
-| 抢占式优先级 | 只有预算中断、事件 notify、外部中断 | 用 `priority` 控制监听器顺序，不控制对话 |
-| 按名字查 cid | 工具没有名字→cid 转换 | 读 `$MEM.conversations` 自己匹配 |
+| 抢占式优先级 | 只有预算中断、事件通知、外部中断（`operator`/`resume`/`idle`/`shutdown`） | 不要依赖优先级；用中断类型与调度规则设计 |
+| 按显示名寻址 | 显示名不唯一、不参与寻址 | 读 `$MEM.conversations` / `$MEM.spaces` 匹配路径，再用规范空间路径操作 |
 | 对话检查点（Python） | 单对话检查点只支持 LLM | Python 状态写 `$MEM`；重启靠日志/快照 |
 | 自动上下文压缩 | 没有自动总结/裁剪 | 读 `.context`/`.messages`，由软件决定裁剪/总结/关闭 |
 | 自动重试 `Error:` | 内核不重试工具错误 | 自己判断后换办法 |
@@ -56,16 +58,16 @@
 
 | 不存在 | 说明 | 替代 |
 |---|---|---|
-| `workspace` / `caps.workspace` | 内核不分配工作目录 | `memory_make` 建目录 + `set_conversation_roots` 授根 |
-| `ctrl.caps` | 能力必须是 `value.caps` 数据 | 改节点数据 |
-| 跨模式亚对话 | 亚对话不能跨 kernel/user | 用 `create_cmd` 由同模式父创建 |
-| 用户态 `MEM` 根 | 用户态没有 `$MEM` | 由内核态授根 |
+| `workspace` / `value.caps.workspace` | 内核不分配工作目录 | `memory_make` 建目录 + `$MEM.control` 的 `set_conversation_roots` 授根 |
+| `ctrl.caps` | 能力必须是 `value.caps` 数据 | 改节点 `value.caps` 数据或 `value.caps` 下的子节点 |
+| 跨模式亚对话 | 亚对话不能跨 kernel/user | 用同模式父创建 |
+| 用户态 `MEM` 根 | 用户态没有 `$MEM` | 由内核态用 `$MEM.control` 的 `set_conversation_roots` 授根（目标参数是 `path`） |
 | 提权 | 工具集/导入/组/根只能收窄 | 由有权限的父创建 |
 | 运行期改 `mode`/`tools`/`imports` | 只读 | 新建对话 |
 | 宿主独占 PLM | `plm.operator` 不能由对话创建 | 由控制台绑定 |
 | `boot` guest 角色 | 只有 `resume`/`idle`/`shutdown` | 用 `resume` 或 init |
 | `$MEM.sys.power.request` / `clean` | base 没有这些约定 | 关机走 `shutdown` 中断 + `power.state` |
-| 系统发展日志设施 | 作者前言要求监听器挂载留痕，但内核/base 没有定义日志设备或格式 | 自己写到约定节点（如 `$MEM.sys.log`），并告知维护者；当前没有统一实现 |
+| 系统发展日志设施 | 作者前言要求事件树节点/最终处理器配置留痕，但内核/base 没有定义日志设备或格式 | 自己写到约定节点（如 `$MEM.sys.log`），并告知维护者；当前没有统一实现 |
 | base 的统一 shell | base 不预置命令入口 | 用 `plm.command` 程序或 builder；命令分发由作者建 |
 | 设备内部状态持久化 | 快照只存设备来源表，不存实例状态 | 设备自己把状态写 `$MEM` |
 | 未提交回合的副作用保证 | 未提交 = 可能发生但日志没有 | 把重要副作用放在提交回合内；不要依赖回滚 |

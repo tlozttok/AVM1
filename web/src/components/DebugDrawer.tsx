@@ -28,7 +28,7 @@ const TAB_LABEL: Record<DrawerTab, string> = {
   raw: '原始动作（面板对话）',
   operator: '面板对话',
   events: '事件流',
-  listeners: '监听器编辑',
+  listeners: '事件树',
   io: 'IO 调试输入',
   tray: '值暂存区',
   conversation: '对话原始详情',
@@ -74,7 +74,7 @@ interface Props {
 
 /**
  * 底部调试抽屉：原始动作（保留「直接以面板对话执行指令」的通道）、事件流、
- * 监听器编辑、IO 调试输入、值暂存区、对话原始详情、系统信息。
+ * 事件树/最终处理器、IO 调试输入、值暂存区、对话原始详情、系统信息。
  * 默认收起，主界面不放调试能力。
  */
 export default function DebugDrawer({
@@ -126,7 +126,7 @@ export default function DebugDrawer({
       <div className="drawer-bar" data-testid="debug-toggle" onClick={onToggle}>
         <span className="drawer-label">调试抽屉</span>
         <span className="drawer-desc">
-          原始动作（以面板对话直接执行） · 事件流 · 监听器编辑 · IO 调试输入 · 值暂存区 ·
+          原始动作（以面板对话直接执行） · 事件流 · 事件树 · IO 调试输入 · 值暂存区 ·
           对话原始详情 · 系统信息
         </span>
         <span className="drawer-toggle">{open ? '收起' : '展开'}</span>
@@ -189,6 +189,7 @@ export default function DebugDrawer({
                   onCopy={onCopy}
                   onSelectCid={onSelectCid}
                   onSelectRef={onSelectRef}
+                  selectablePaths={conversations.map((conv) => conv.path)}
                 />
               </div>
             ) : null}
@@ -245,7 +246,7 @@ function SystemInfo({ state }: { state: State | null }) {
         <dt>API 暂停</dt>
         <dd>{state.paused ? `${state.pause_category ?? '未知分类'} · ${state.pause_reason ?? ''}` : '无'}</dd>
         <dt>面板对话</dt>
-        <dd>{state.panel.uid} · {state.panel.active ? '持有执行权' : '休眠'} · {state.panel.messages} 条消息</dd>
+        <dd>面板对话（操作员） · {state.panel.active ? '持有执行权' : '休眠'} · {state.panel.messages} 条消息</dd>
         <dt>中断向量</dt>
         <dd className="mono">{JSON.stringify(state.interrupts.vectors)}</dd>
         <dt>待派发中断</dt>

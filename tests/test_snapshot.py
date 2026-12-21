@@ -510,3 +510,35 @@ class TestResumeFirstRun:
         assert restored.lmu.index == 1
         assert restored.active_conversation_id() is None
         assert restored.get_conversation(active).messages[-1].content == "done"
+
+
+class TestClosedParentAndInterrupts:
+    def test_child_of_closed_parent_survives_roundtrip(self, tmp_path):
+        image = write_image(tmp_path)
+        core = load_core(image)
+        parent = core.start("sys", "parent")
+        child = Conversation(messages=[SystemMessage(content="child")], uid="u-child",
+                             is_sub=False, parent=parent, is_root=False)
+        core.register(child)
+        child.para_ref = core.para_ref
+        core._close_conversation(parent.uid)
+        assert child.parent is None
+        snap = str(tmp_path / "snap.json")
+        core.snapshot_to(snap)
+        restored = load_core(image)
+        restored.restore_from(snap)
+        got = restored.get_conversation(child.uid)
+        assert got is not None and got.parent is None
+        restored.check_invariants()
+
+    def test_last_dispatch_restored(self, tmp_path):
+        image = write_image(tmp_path)
+        core = load_core(image)
+        core.interrupts.last_dispatch = [{"type": "operator", "action": "switch", "target": "panel"}]
+        snap = str(tmp_path / "snap.json")
+        core.snapshot_to(snap)
+        restored = load_core(image)
+        restored.restore_from(snap)
+        assert restored.interrupts.last_dispatch == [
+            {"type": "operator", "action": "switch", "target": "panel"}
+        ]

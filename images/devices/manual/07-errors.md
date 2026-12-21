@@ -2,17 +2,18 @@
 
 工具响应是字符串。错误不是异常；它不会杀死你的回合，你可以继续调用。判断“接下来怎么办”只看前缀。
 
-## 五个前缀
+## 四个返回类别
 
 | 前缀 | 判据 | 你该做什么 |
 |---|---|---|
 | `Illegal:` | 参数在这个指令入口就能判定不合法：语法错、缺必填、类型不符、枚举外、越权用法 | **改参数**再试；不要原样重试 |
-| `Error:` | 操作合法，但世界与期望不符：不存在、越界、类型不匹配、非空、链接坏、设备拒绝、权限不足 | **换办法**；先读世界确认，再决定改路径/改类型/等世界变化 |
-| `Interrupted:` | 被 before 监听器 `replace` 拦截 | 不是错误，是策略决定；不要绕过。看 `response` 文本，必要时与拦截者/维护者沟通 |
-| `（该工具调用未执行）` | 协议层拒绝：未知工具名、参数不是合法 JSON、`call_id` 缺失 | 修工具名/JSON；细节在宿主 stderr，你看不到 |
+| `Error:` | 操作合法，但世界与期望不符：不存在、越界、类型不匹配、非空、链接坏、设备拒绝；或者请求最终处理器显式拒绝 | 换办法或读拒绝原因；先读世界确认，再决定改路径/改类型/等世界变化 |
+| `（该工具调用未执行）` | 协议层拒绝：未知工具名、参数不是合法 JSON、缺调用配对标识 | 修工具名/JSON；细节在宿主 stderr，你看不到 |
 | `Error: 工具 <名> 未授权给本对话` | 指令不在你的 `caps.tools` | 换一个你有权限的指令，或请求授予 |
 
 没有前缀且不是 `Success …` 的，通常是设备自述或普通数据（例如读 `$MEM.sys.power.state` 得到 `on`），不是错误。
+
+请求最终处理器可以显式拒绝操作，调用者得到 `Error: 最终处理器拒绝`，有原因时接 `：<原因>`。这不是参数错误；换参数重试不会通过，需要改走允许的操作或联系策略维护者。事件分支处理器（`process`/`observe`）失败和最终处理器回退不会直接让工具调用报错：错误记在行为日志里，用 `listen_event action=query` 查。
 
 ## 判断流程
 
@@ -20,18 +21,18 @@
 读响应
 ├─ 以 Illegal: 开头 → 参数问题。读后半句，改参数重试。
 ├─ 以 Error: 开头
-│   ├─ 含“不存在/没有键/路径不存在” → 先 memory_make / 换路径 / 确认根
-│   ├─ 含“类型/没有子节点/不是字符串” → 读节点类型，换操作
+│   ├─ 含“最终处理器拒绝” → 策略拒绝；不要绕过。看原因，必要时与维护者/操作员沟通
+│   ├─ 含“不存在/没有键/路径不存在/没有子节点” → 先 memory_make / 换路径 / 确认根
+│   ├─ 含“类型/不是字符串/不是带控制数据” → 读节点类型，换操作
 │   ├─ 含“非空容器” → 从叶子删，或换容器
-│   ├─ 含“链接无效/成环” → 读目标路径；不要继续跟随
-│   ├─ 含“未授权/只允许/只读” → 权限或策略；换对话/换路径/请求授权
+│   ├─ 含“链接无效/成环/根无效” → 读目标路径；不要继续跟随
+│   ├─ 含“只读/未授权/只允许” → 权限或策略；换对话/换路径/请求授权
 │   └─ 含“设备/不支持” → 读设备自述，按设备语法
-├─ 以 Interrupted: 开头 → 策略拦截。不要重试；读 response。
-├─ 是（该工具调用未执行） → 工具名/JSON/call_id 问题。
+├─ 是（该工具调用未执行） → 工具名/JSON/调用配对问题
 └─ 其它 → 可能是数据；按上下文解释。
 ```
 
-**Error 与 Illegal 的区别是“世界会不会因为改参数而变”。** `Error: 键 'x' 不存在` 改参数（换键）可能成功；`Error: 非空容器不能删除` 改参数（换容器）也可能成功——所以“换办法”不是“不能改参数”，而是“先理解世界”。`Illegal` 则是“这个请求本身不成立”，比如引用不带 `$`、字典上用 `-1`、把亚对话发给祖先。
+**Error 与 Illegal 的区别是“世界会不会因为改参数而变”。** `Error: 键 'x' 不存在` 改参数（换键）可能成功；`Illegal` 则是“这个请求本身不成立”，比如引用不带 `$`、字典上用 `-1`、把亚对话发给祖先。
 
 ## 常见错误全文
 
@@ -40,21 +41,21 @@
 | 返回 | 原因 |
 |---|---|
 | `Illegal: ref 必须是 $ 开头的内存引用，得到 '...'` | 引用格式不对 |
-| `Illegal: 引用不能为空：'...'（至少要写 $MEM）` | 空引用 |
+| `Illegal: 引用不能为空：…（$ 后缺少根名）` | 空引用 |
 | `Illegal: 引用不能有空段：'$MEM..x'` | 两个点 |
 | `Illegal: 引用段数超过上限 64：'...'` | 路径太深 |
-| `Error: 引用根不可用：'x'（本对话根表不含该根）` | 用户态：根名拼错/未授予；统一错误 |
+| `Error: 引用根不可用：'x'（本对话根表不含该根）` | 用户态/受限对话：根名拼错或未授予；统一错误 |
 | `Illegal: 无法识别的引用前缀：'x'（引用 $x.y）；只允许已声明的根或已挂载设备路径` | 内核态：第一段不是 `MEM`，也不是设备路径 |
-| `Error: 引用根无效：'x'（目标不存在）` | 根注册了，但目标路径没建 |
+| `Error: 引用根无效：'x'（目标不存在）` | 根已注册，但目标路径没建 |
 | `Error: 键 'x' 不存在：$MEM.a（可用 memory_make 创建）` | 读不存在的子键 |
-| `Error: 路径不存在：$MEM.a.b——memory_write 不建节点，先用 memory_make 创建` | 写不存在的地址 |
-| `Illegal: 字典里不能用 -1（-1 只表示列表追加位置）` | dict 上用 `-1` |
-| `Illegal: 负下标不支持：$MEM.a.-1（-1 只表示追加位置）` | 读/删用负下标 |
+| `Error: 路径不存在：$MEM.a.b…memory_write 不建节点…` | 写不存在的地址 |
+| `Illegal: 字典里不能用 -1（-1 只表示列表追加位置）：…` | dict 上用 `-1` |
+| `Illegal: 负下标不支持：…（-1 只表示追加位置）` | 读/写/删用负下标 |
 | `Error: 索引越界：3，列表长度：2：$MEM.a` | 下标超长 |
 | `Error: 字符串没有子节点：$MEM.a` | 把 str 当容器 |
 | `Error: 无法访问子路径：父节点是 str 类型：…` | 同上 |
 | `Error: 链接无效：$MEM.link（目标不存在）` | 链接目标被删/设备未登记 |
-| `Error: 链接成环: a -> b -> a` | 链接循环 |
+| `Error: 链接成环: …` | 链接循环 |
 
 ### 建、写、删
 
@@ -67,14 +68,14 @@
 | `Error: 地址已存在：$MEM.a——memory_make 只创建新地址，不覆盖` | 键已存在（含设备挂载点） |
 | `Error: 不支持在设备路径下创建新键：$MEM.dev` | 设备空间 make |
 | `Error: 不能在字符串类型的路径下创建新键：$MEM.a` | 父是 str |
-| `Error: 同类节点必须与已有元素同类型：列表元素是 dict，不能追加 str` | 列表同类规则 |
-| `Error: 列表元素类型不一致：['dict', 'str']，同类规则的依据不唯一（该列表来自旧数据，需重建）` | 混合列表追加 |
+| `Error: 同类节点必须与已有元素同类型：…` | 列表同类规则 |
+| `Error: 列表元素类型不一致：…（该列表来自旧数据，需重建）` | 混合列表追加 |
 | `Error: 非空容器不能删除：$MEM.a（整棵子树删除保留给内核态对话，尚未实现）` | 容器还有子节点 |
 | `Illegal: 不能删除 $MEM 根节点` | 删根 |
 | `Illegal: 不能删除根：$x（根是内核声明，不是内存节点）` | 删根名 |
-| `Illegal: $MEM.dev 是设备挂载点或指向设备的链接，不能删除（挂载点请用 unmount/mount）` | 删挂载点 |
-| `Illegal: $MEM.dev.x 落在设备上：不能在设备空间删除节点（设备内容由设备自己管理）` | 删设备内容 |
-| `Error: 设备 X 不支持直接写入` | 设备没有 set_value |
+| `Illegal: $MEM.dev 是设备挂载点或指向设备的链接，不能删除…` | 删挂载点 |
+| `Illegal: $MEM.dev.x 落在设备上：不能在设备空间删除节点…` | 删设备内容 |
+| `Error: 设备 X 不支持直接写入` | 设备没有 `set_value` |
 | `Error: 设备 X 不支持子路径 'y'：...` | 设备拒绝该子路径 |
 
 ### 元数据
@@ -87,7 +88,6 @@
 | `Illegal: edit_metadata type=del 时 key 必需` | del 缺 key |
 | `Error: ctrl 中没有键 x` | get/del 键不存在 |
 | `Error: $MEM.a 不是带控制数据的节点（dict/list/str），无法编辑 ctrl` | 目标是设备/伪地址 |
-| `Success` 之外的无前缀文本 | get 的值或整个 ctrl 的 JSON |
 
 ### 创建对话
 
@@ -114,39 +114,33 @@
 | `Error: 模式不可提权：用户态对话只能创建用户态对话` | 模式提权 |
 | `Error: 亚对话不能跨模式创建` | 亚对话跨模式 |
 
-### 投递、关闭、监听
+### 投递、关闭、事件
 
 | 返回 | 原因 |
 |---|---|
-| `Illegal: send_instruction 不允许自我投递（cid=7 是当前对话）` | 发给自己 |
+| `Illegal: send_instruction 不允许自我投递` | 发给自己 |
 | `Illegal: send_instruction 失败：亚对话不能向主对话发送消息，只能用 create_sub 的返回通道` | 亚对话发祖先 |
-| `Error: send_instruction 失败：对话 12 不存在` | cid 不存在/隐藏 |
-| `Error: send_instruction 失败：对话 12 已关闭` | cid 已关闭 |
-| `Error: send_instruction 失败：cid 列表为空` | 空多播 |
-| `已投递到 …（x 个被拦截，y 个处理失败）` | 部分成功（不是错误前缀） |
-| `Error: uid u1-4 不存在` | close 的 UID 没来过 |
-| `Error: uid u1-4 已结束（历史记录见 $MEM.history.by_uid.u1-4）` | 已关闭 |
+| `Error: send_instruction 失败：目标列表为空` | 空多播 |
+| `Error: send_instruction 失败：对话 <路径> 不存在` | 路径不存在/隐藏 |
+| `Error: send_instruction 失败：对话 <路径> 已关闭` | 目标已关闭 |
+| `已投递到 <路径>` / `已投递到 [<路径>, ...]` | 成功回执（不是错误前缀） |
+| `已投递到 [...]（x 个被拦截，y 个处理失败）` | 部分成功 |
+| `Error: 对话 <路径> 不存在` | close 的目标不存在/隐藏 |
 | `Illegal: close_conversation 失败：亚对话不能关闭主对话，只能通过返回通道结束` | 亚对话关祖先 |
-| `Illegal: 用户态对话不能关闭内核态对话（目标 uid=… cid=… mode=kernel）` | 越权关闭 |
-| `Illegal: listen_event 的 action 必须是 listen/modify/cancel，得到 ...` | action 错 |
-| `Illegal: action=listen 时必须提供 handler_ref` | 缺 handler |
-| `Illegal: action=modify 时必须提供 listener_id，以及 handler_ref 或 priority 至少一个` | modify 参数不足 |
-| `Illegal: action=cancel 时必须提供 listener_id` | cancel 缺 id |
-| `Illegal: handler 节点没有 condition 数据；新式监听器必须在 handler 节点声明条件` | 缺条件 |
-| `Illegal: handler 节点的 condition 不是合法 JSON：...` | 条件不是 JSON |
-| `Illegal: handler 节点的 condition 含未知字段：['x']` | 条件字段错 |
-| `Illegal: condition.events 含未知事件类型：['x']` | 事件名错 |
-| `Illegal: condition.phase 必须是 before/after 列表` | phase 错 |
-| `Illegal: condition.target.kind 不支持：'x'` | target 形态错 |
-| `Illegal: 用户态对话只能使用命名条件子集（preset），不能自定义 condition` | 用户态自定义 |
-| `Illegal: 内核级监听器只有内核态对话可以注册` | tier 越权 |
-| `Illegal: priority>0 只有内核态对话可以设置` | priority 越权 |
-| `Error: handler_ref 必须指向 ctrl.type='handler' 的 dict 节点` | 节点类型错 |
-| `Error: handler_ref 节点的 content 必须是字符串` | 缺代码 |
-| `Error: 事件监听器 N 处理失败: ...` | before 处理器失败，原指令未执行 |
-| `Illegal: action=modify 只允许修改 handler_ref/priority，不能改 event_type/target/phase/tier` | modify 越界（参数被忽略时不会触发，见下） |
-
-注意：`listen_event` 的 tool schema 只声明 `action`/`handler_ref`/`listener_id`/`priority`/`tier`；传 `event_type`/`target`/`phase` 会被忽略（不进指令对象），不会得到上面那条 modify 错误。条件只从 handler 节点读。
+| `Illegal: 用户态对话不能关闭内核态对话（目标 <路径>）` | 越权关闭 |
+| `Illegal: action 必须是 query/apply/final，得到 ...` | listen_event action 错 |
+| `Illegal: action=apply 时必须提供 changes` | 缺 changes |
+| `Illegal: action=final 时必须提供 op` | 缺 op |
+| `Error: 未知操作：'x'` | final 的 op 不是十条指令名 |
+| `Error: phase 必须是 request/result，得到 ...` | final phase 错 |
+| `Error: 只有内核态 OS 可以配置该事件的最终处理器` | 普通对话改其它槽位 |
+| `Error: 普通对话只能修改自己的 send_instruction.request 最终处理器` | 普通对话改别人/结果槽位 |
+| `Error: 当前 caps 不允许管理这个事件入口` | event_scopes 不含 inbound_send |
+| `Error: handler_ref 必须指向 ctrl.type='handler' 的 dict 节点` | 处理器节点类型错 |
+| `Error: 处理器未定义可调用的 handle…` | 处理器代码错误（记行为日志，按回退处理） |
+| `Error: 最终处理器拒绝：...` | 最终处理器显式 reject |
+| `Error: 引用不可用：...` / `Error: 引用有歧义：...` | 事件节点/最终处理器引用不可见或重名 |
+| `Error: 节点不存在：listener:N` | 节点引用不存在 |
 
 ### 控制面
 
@@ -156,14 +150,12 @@
 | `Illegal: 未知控制动作 'x'（允许：[...]）` | action 未知/缺失 |
 | `Illegal: 控制动作 x 不接受字段 ['y']` | 多余字段 |
 | `Illegal: 控制动作 x 缺少字段 ['y']` | 缺字段 |
-| `Illegal: cid 必须是整数，得到 ...` | 类型错 |
-| `Illegal: priority 必须在 0..10000，得到 ...` | 范围错 |
+| `Illegal: path 必须是非空空间路径` | 对话 path 缺失/错 |
 | `Illegal: groups 必须是 JSON 字符串数组` | 形状错 |
 | `Illegal: meta 的键和值都必须是字符串` | 形状错 |
-| `Error: 对话 12 不存在` | 目标不存在/隐藏 |
-| `Error: 对话 12 已关闭（uid=...）` | 目标已关闭 |
+| `Error: 对话 <路径> 不存在` | 目标不存在/隐藏/已关闭 |
 | `Error: $MEM.conversations 是只读设备；写走 $MEM.control` | 写旧路径 |
-| `Interrupted: ...` | 控制面写被 Guard replace |
+| `Error: 最终处理器拒绝...` | 控制面写被 `memory_write` 请求最终处理器拒绝 |
 
 ### 设备
 
@@ -187,7 +179,7 @@
 
 有些情况你的回合会直接结束、没有任何工具响应：
 
-- **API 暂停**：余额不足或连续失败超过上限。宿主恢复后继续；`$MEM.conversations.<cid>.context.last_error` 有记录。
+- **API 暂停**：余额不足或连续失败超过上限。宿主恢复后继续；`$MEM.conversations.<路径>.context.last_error` 有记录。
 - **上下文超限**：该对话被跳过（普通对话回休眠；亚对话给父 `Error:` 后删除）。回收是软件任务。
 - **预算用尽**：对话被让出、排到队尾；下一轮继续，不报错。
 - **中断**：执行权被夺走；被打断的对话在队首，稍后继续。
@@ -195,9 +187,8 @@
 
 ## 调试错误
 
-1. 读 `$MEM.conversations.<cid>.last_turn.events`：最近一次已提交回合的事件摘要，看哪个监听器、什么 action、有没有 `handler_error`。
-2. 读 `$MEM.listeners`：监听器优先级、tier、启停、`error_count` / `last_error`。
-3. 读 `$MEM.conversations.<cid>.context.last_error`：API 失败分类。
-4. 读 handler 节点的 `condition`：`$MEM.listeners` 的 `event_type`/`target` 只是显示摘要，真实条件在节点里。
-5. 读 `$MEM.scheduler`：确认对话是 active/ready/dormant，预算是否耗尽。
-6. 如果返回是设备自述，先读设备根，按自述的动作语法重试。
+1. 读 `$MEM.conversations.<路径>.last_turn.events`：最近一次已提交回合的请求/结果事件摘要，看哪个节点、最终处理器决定、`branches` 与错误。
+2. 用 `listen_event action=query` 查看事件树结构与最终处理器；用 `ref` + `log=N` 读对应处理器最近的分支/最终处理器行为日志（`outcome`、`error`、`fallback`、`source`）。没有独立的事件列表设备。
+3. 读 `$MEM.conversations.<路径>.context.last_error`：API 失败分类。
+4. 读 `$MEM.scheduler`：确认对话是 active/ready/dormant，预算是否耗尽。
+5. 如果返回是设备自述，先读设备根，按自述的动作语法重试。

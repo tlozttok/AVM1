@@ -18,7 +18,7 @@ python -m avm.console images/base/base.json
 | `$MEM.sys.manual` | 作者前言（`manual.md` 原文，构建时写入） |
 | `$MEM.manual` | 技术手册设备：索引、`<章节>`、`find."<词>"`；内容在 `images/devices/manual/` |
 | `$MEM.sys.para.*` | 模型档位：`python`、`builder`、`assistant`、`maintainer` |
-| `$MEM.sys.handlers.avmrepo_policy` | init 冷启动安装的 `memory_read` 最终处理器：目标是 `$MEM.AVMRepo` 子树时，只放行名为 `maintainer` 的对话 |
+| `$MEM.sys.handlers.avmrepo_policy` | init 冷启动安装的 `memory_read` 最终处理器：目标是 `$MEM.AVMRepo` 子树时，只放行路径为 `maintainer` 的对话 |
 | `$MEM.sys.programs.*` | `init`、`resume`、`supervisor`、`builder`、`assistant`（空提示词占位）、`maintainer` |
 | `$MEM.sys.handbook` | 分区/自举约定（简短的当前状态说明） |
 | `$MEM.device_loader` / `AVMRepo` / `pkgrepo` / `inputs` / `outputs` / `manual` | 设备装载入口、只读仓库、OS 包仓库、标准 IO、技术手册 |
@@ -34,7 +34,7 @@ base 里预置；无对话启动由 init 拉起 maintainer，恢复由 resume �
 
 - **init**（`$MEM.sys.programs.init`）：冷启动 / reboot 跑 `init()`：查看并设置
   `power.state=on`，拉起缺失的 maintainer，安装 `memory_read` 最终处理器
-  `$MEM.sys.handlers.avmrepo_policy`。AVMRepo 只对 `maintainer` 开放；要放行别的名字，
+  `$MEM.sys.handlers.avmrepo_policy`。AVMRepo 只对路径 `maintainer` 开放；要放行别的路径，
   改处理器内容后重新执行 `listen_event action=final op=memory_read handler_ref=...`。
 - **resume**（`$MEM.sys.programs.resume`）：只在 resume 模式由宿主 `resume` 中断唤醒；
   入口 `yield from resume(<last_exit>)`。它查看并设置 `power.state=on`，补齐缺失的
@@ -52,7 +52,11 @@ base 里预置；无对话启动由 init 拉起 maintainer，恢复由 resume �
 对话的指令。init 在无对话启动时自动创建它；作者也可以手动：
 
 ```python
-yield from create_cmd("$MEM.sys.programs.maintainer", "$MEM.sys.para.maintainer")
+yield from create_cmd(
+    system_ref="$MEM.sys.programs.maintainer",
+    para_ref="$MEM.sys.para.maintainer",
+    member_name="maintainer",
+)
 ```
 
 `$MEM.sys.programs.assistant` 是空提示词占位，待作者重写；同样用 `create_cmd`

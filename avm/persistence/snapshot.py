@@ -21,8 +21,10 @@ seq 之后的日志。快照缺失或损坏时没有可恢复的对话状态：�
 宿主特权操作不在承诺内；Python 对话的跨轮状态必须落在 `$MEM`。
 """
 
+import copy
 import json
 import os
+import sys
 import time
 
 from .journal import apply_scheduler, scheduler_to_snapshot
@@ -161,6 +163,13 @@ def restore(core, doc: dict) -> None:
     _restore_security_and_pointer(core, doc)
     core.journal_generation = _generation_of(doc)
     apply_scheduler(core, doc.get("scheduler"), source="重启快照")
+    interrupts = doc.get("interrupts") or {}
+    if not isinstance(interrupts, dict):
+        raise SnapshotError("快照 interrupts 段必须是对象")
+    last_dispatch = interrupts.get("last_dispatch") or []
+    if not isinstance(last_dispatch, list):
+        raise SnapshotError("快照 interrupts.last_dispatch 必须是数组")
+    core.interrupts.last_dispatch = copy.deepcopy(last_dispatch)
     # 宿主侧保留对话（面板，负 cid）不写进快照：有子对话以它为父时，在调度状态
     # 恢复完之后补建它并把子对话挂回去；没有这种子对话就不建（与冷启动一致）。
     _reattach_host_children(core, host_children)
@@ -348,9 +357,17 @@ def _rebuild_conversations(core, doc: dict) -> list:
             continue
         parent = core.get_conversation(parent_uid)
         if parent is None:
-            raise SnapshotError(
-                f"对话 {brief['uid']} 的父对话 {parent_uid} 不在快照里"
+            if conv.is_sub:
+                raise SnapshotError(
+                    f"亚对话 {brief['uid']} 的父对话 {parent_uid} 不在快照里"
+                )
+            # 独立子对话的创建者可以已经关闭；父引用只是历史展示，不构成恢复依赖。
+            print(
+                f"[AVM] 快照对话 {brief['uid']} 的父对话 {parent_uid} 已不在快照，"
+                "按无父对话恢复",
+                file=sys.stderr,
             )
+            continue
         conv.parent = parent
     return host_children
 

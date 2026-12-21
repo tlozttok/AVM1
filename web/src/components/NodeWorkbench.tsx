@@ -78,7 +78,7 @@ function formatResult(content: string | null): ResultNote {
  * 节点工作台：三个正交维度分区呈现。
  *
  * ① 节点类型（str/dict/list/link）：编辑操作（memory_write / memory_make / memory_delete）；
- * ② 数据类型 ctrl.type：快捷修改、结构校验、类型动作（程序启动、handler 监听）、ctrl 原样编辑；
+ * ② 数据类型 ctrl.type：快捷修改、结构校验、类型动作（程序启动、事件处理器）、ctrl 原样编辑；
  * ③ 设备：只有设备节点出现，行为来自 GET /api/devices 与 POST /api/device-action。
  *
  * 一条动作就是一条指令，不打包宏。

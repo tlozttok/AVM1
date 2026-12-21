@@ -36,7 +36,7 @@
 | `para` | 模型调用参数 | `model`（LLM 模型名或 PLM 注册名） |
 | `settingup` | LLM 程序（提示词） | `content`（字符串） |
 | `python` | Python 程序（PLM） | `content`（字符串） |
-| `handler` | 事件处理器 | `content`（代码）、`condition`（JSON 字符串） |
+| `handler` | 事件处理器（`process`/`observe`/最终处理器） | `content`（代码，定义 `handle(view)`） |
 
 `edit_metadata` 只编辑取值，不做语义校验：你可以把 `type` 设成任意字符串，直到某个消费者（`create_cmd`、`listen_event`）才拒绝。`ctrl` 不是可寻址子树，不能 `memory_read $MEM.x.ctrl`；用 `edit_metadata type=get` 读。
 
@@ -66,7 +66,7 @@ $work.lib.greeting        用户态：根名 work 被授予时才存在
 - 内核态保留 `MEM` 根、固定的 `whoami` 根与已挂载设备路径简写；前缀既不在根表也不是已挂载设备：`Illegal: 无法识别的引用前缀：'x'（引用 $x…）；只允许已声明的根或已挂载设备路径`。
 - 根名存在但目标路径缺失：`Error: 引用根无效：'x'（目标不存在）`。
 - 键名不能含点号（点号是分隔符）；带点的键建得出来也读不回来，`memory_make` 直接拒绝。
-- 根名是保留命名空间：`MEM` / `conv` / `batch` / `caps` / `whoami` 不能被新根占用。
+- 根名是保留命名空间：`MEM` / `caps` / `whoami` 等保留名不能被新根占用。
 - 设备子路径用命名子键，不用数字下标（数字下标只用于列表式设备的内容读取，非负）。设备没有 `-1` 语义。
 
 ## 根与能力
@@ -80,12 +80,12 @@ $work.lib.greeting        用户态：根名 work 被授予时才存在
 对话读自己的基础信息（字段取决于创建时的 `whoami_fields`）：
 
 ```text
-$whoami                → JSON：cid / uid / identity / name / mode / groups / roots / tools / imports
-$whoami.cid            → 自己的 cid
-$whoami.roots          → {"lib": {"core": false}, ...}
+$whoami                → JSON：identity / name / mode / groups / roots / tools / imports / event_scopes
+$whoami.identity       → 自己的规范空间路径
+$whoami.roots          → {"lib": {"core": false}, "caps": {"core": true}, ...}
 ```
 
-旧 `$caps` 根仍然保留。它读自己时使用同一字段集合；字段集合中的 `uid` 不在旧 `$caps` 摘要中。
+摘要中没有内部标识字段。`roots` 只给根名与是否 Core 保留根，不给真实目标路径；`imports` 为 `{"base": [...], "granted": [...]}`。用户态对话还保留只读 `$caps` 根绑定到自己；`$caps` 与 `$whoami` 使用同一字段集合与过滤。
 
 ## 链接与挂载
 
@@ -124,7 +124,7 @@ memory_read {ref: "$MEM.sys.para.python.model"}
 - 读容器只给键与描述；要读子节点就继续往下读。
 - 读设备根给设备自述；读设备子路径可能触发动作（例如 `$MEM.inputs.next` 会阻塞等一行输入）。
 - 读 `$MEM.memory` 是内存树摘要（顶层键与节点统计），不是全树。
-- 读一个不是字符串的值（例如 `$conv.3` 返回对话对象）会得到 `Error: … 的值是 Conversation，不能作为工具响应`。
+- 读一个不是字符串的值会得到 `Error: … 的值是 <类型>，不能作为工具响应`。
 
 ## 建（memory_make）
 
@@ -196,7 +196,7 @@ memory_delete {ref: "$MEM.home.notes.1"}
 - 根名本身、设备挂载点、指向设备的链接、设备空间路径、非空容器 → `Illegal` 或 `Error`。
 - 中间段跟随链接；最终段不跟随（删的是链接节点）。
 - **整棵子树删除不存在。** 要清空目录只能从叶子往上逐个删；或者换一个新建的容器。
-- 删除不会级联清监听器：监听器跟随注册者，不跟随目标；目标删除后监听器悬空，路径重建后可能重新生效。
+- 删除内存节点不会移除针对该路径配置的事件节点：事件节点的 `scope` 按引用字符串匹配，目标删除后节点保留；路径重建后同一 `scope` 可能重新匹配。事件节点由 `listen_event` 管理。
 
 ## 改 ctrl（edit_metadata）
 
@@ -225,7 +225,7 @@ edit_metadata {ref: "$MEM.sys.programs.foo", type: "del", key: "type"}
 
 | 返回 | 原因 | 处理 |
 |---|---|---|
-| `Error: 引用根不可用：'x'（本对话根表不含该根）` | 根名拼错或未授予 | 读 `$whoami.roots`；向有权限的对话申请授予 |
+| `Error: 引用根不可用：'x'（本对话根表不含该根）` | 根名拼错或未授予 | 读 `$whoami.roots` 或 `$MEM.caps.<路径>.roots`；向有权限的对话申请授予 |
 | `Error: 引用根无效：'x'（目标不存在）` | 根注册了但目标路径没建 | 先建目标，或修根注册表 |
 | `Error: 键 'x' 不存在：$MEM.a（可用 memory_make 创建）` | 读不存在的子键 | 先 `memory_make` |
 | `Error: 路径不存在：…memory_write 不建节点` | 写不存在的末段/中间段 | 先 `memory_make` |

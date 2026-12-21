@@ -1,6 +1,6 @@
 # 生命周期与持久化
 
-AVM 的持久化不是“把整个进程存下来”。内核只承诺：**已提交回合对 `$MEM` 的变更，以及各对话的消息历史、身份与待发批次，重启后一致。** 运行态按数据重建；设备内部状态、未提交回合的副作用、宿主特权操作不在承诺内。
+AVM 的持久化不是“把整个进程存下来”。内核只承诺：**已提交回合对 `$MEM` 的变更，以及各对话的消息历史、身份（规范空间路径、caps、attrs 等）与待发批次，重启后一致。** 运行态按数据重建；设备内部状态、未提交回合的副作用、宿主特权操作不在承诺内。
 
 ## 宿主的生命周期三段
 
@@ -13,21 +13,21 @@ core.run()                          # 4. 调度循环
 
 - 镜像装载顺序：mem → plms/模型目录 → para → devices → security → init/guest。
 - `load_image` 要求核心没有对话；宿主通常用 `boot(image, mode=...)` 一次走完。
-- `start_core` 缺省拉一次上游 `/models`，失败只警告；缺省不装 API 失败策略（走内核内置分类）。
+- `start_core` 缺省拉一次上游 `/models`，失败只警告；缺省走内核内置 API 失败分类。
 - 正常退出写 `persist_to`；声明 `snapshot_to` 时在安全点写快照。
 
 ## 启动模式
 
-| 模式 | 世界来源 | 对话/监听器/调度 | 日志 |
+| 模式 | 世界来源 | 对话/事件配置/调度 | 日志 |
 |---|---|---|---|
 | `auto`（默认） | 快照可读则 `resume`，否则 `reset` | 同等价模式 | 同等价模式 |
 | `resume` | 最近快照 + 日志尾部重放 | 从快照恢复，不跑 init | 续当前代际 |
-| `reboot` | 最近快照的世界段 + 日志尾部世界类效果 | 全部丢弃，init 重跑；`next_cid` 来自快照 | 归档当前代际，开新代际 |
+| `reboot` | 最近快照的世界段 + 日志尾部世界类效果 | 全部丢弃，init 重跑；下一个内部标识序号来自快照 | 归档当前代际，开新代际 |
 | `reset` | 原始镜像 | init 重跑 | 归档当前日志与快照，开新代际 |
 
 - `resume` / `reboot` **需要可读快照**；没有快照直接拒绝并提示 `reset`。日志不能单独重建对话。
 - `auto` 没有“镜像 + 日志重放”的冷启动路径。
-- `reboot` 只重放世界类效果：`memory_set` / `memory_make` / `memory_delete` / `memory_attach` / `memory_detach` / `edit_metadata` / `device_mount` / `device_unmount` / `module_register` / `root_registry`。消息、批次、调度、对话创建/关闭、根授予、投递、监听器效果一律跳过。
+- `reboot` 只重放世界类效果：`memory_set` / `memory_make` / `memory_delete` / `memory_attach` / `memory_detach` / `edit_metadata` / `device_mount` / `device_unmount` / `module_register` / `root_registry`。消息、批次、调度、对话创建/关闭、根授予、投递、事件配置效果一律跳过。
 - `reset` 把当前日志与快照改名归档（`<base>.<generation><ext>`），开新代际；首次启动没有旧输入时留在当前代际。
 - `reboot` 总是进入新代际，即使没有旧日志。
 
@@ -35,46 +35,48 @@ core.run()                          # 4. 调度循环
 
 - 一轮 = 一次推理 + 该轮产生的全部指令。执行完回到安全点、提交后才记一条记录。
 - API 失败的重试/跳过回合与未捕获异常不提交；该回合视为未发生。
-- 记录形状显式版本化：`{"v": 5, "generation", "seq", "cid", "uid", "at", "changes": [...]}`。**当前是 v5**，不是 v3；旧版本/旧形状不读取也不迁移，启动报错并提示 `reset`。
+- 记录形状显式版本化，**当前为 v6**：`{"v": 6, "generation", "seq", "at", "changes": [...]}`（另有内部对话标识字段，只用于宿主持久化，不出现在模型可见视图）。旧版本/旧形状不读取也不迁移，启动报错并提示 `reset`。
 - `changes` 按执行顺序：
-  - `message`：本轮真正追加进历史的消息（按实际追加记，不按效果推导；before 可改写 payload）。
-  - `effect`：语义效果（内存写/建/删、edit_metadata、对话创建/关闭/删除、投递、监听器变化、设备装卸、根授予、模块注册）。
-  - `batch`：待发批次变化（可能落在别的 cid 上）。
-  - `scheduler`：调度增量（活跃/就绪/休眠/预算/下一个 cid）。
-- 日志是 JSONL，每行 flush+fsync；半行/坏行之后按未提交处理。
+  - `message`：本轮真正追加进历史的消息（工具响应、投递进来的用户内容、assistant 消息），按实际追加记。
+  - `effect`：语义效果（内存写/建/删、edit_metadata、对话创建/关闭/删除、根授予、投递、事件配置变化、设备装卸、模块注册、根注册表）。
+  - `batch`：待发批次变化（可能落在别的对话上）。
+  - `scheduler`：调度增量（活跃/就绪/休眠/预算计数）。
+- 日志是 JSONL，每行 flush；缺省每条 fsync，镜像 `meta.journal_sync="batch"` 时按 `journal_sync_turns` 批同步。
 - 代际：每条记录带 `generation`；新代际从 `seq=0` 开始。`resume` 续代际；`reboot`/`reset` 归档旧日志开新代际。
 - 重放按 seq 连续应用，不连续直接报错；同一段重放两次第二次是空操作。
 - `snapshot_every=N`：每 N 个已提交回合写一次快照；崩溃后最多重放 N 个回合。写失败只警告，日志仍是依据。
 
 ## 快照（snapshot）
 
-- `format="avm.snapshot"`、`version=5`（显式版本化；旧版本拒绝恢复并提示 `reset`）、`generation` 正整数。
-- 内容：调度、内存、安全配置、对话（含 cid/parent_cid/待发批次）、监听器、设备来源表、模块注册描述、`seq`、`generation`。
-- **快照不保存宿主操作员对话 cid=-1 本身**；但以它为父的子对话会在恢复时挂回重建出的面板对话。
+- `format="avm.snapshot"`、**`version=7`**（显式版本化；旧版本拒绝恢复并提示 `reset`）、`generation` 正整数。
+- 内容：调度、内存、安全配置（根注册表）、`para_ref`、对话（含归属空间路径/成员名/待发批次）、`event_config`（事件配置版本 2：事件树节点与最终处理器）、设备表 `device_specs`、模块注册描述 `module_specs`、`seq`、`generation`、中断最近派发记录等。
+- **快照不保存隐藏的宿主操作员对话本身**；以它为父的子对话会在恢复时挂回重建出的面板对话。隐藏标记在对话 `attrs`。
 - 快照是日志的缓存，不是唯一依据：正常恢复 = 快照 + 日志尾部重放；没有快照就没有可恢复的对话态。
-- 恢复设备时用来源表的 `sha256` 重算设备文件；不一致/缺失 → `SnapshotError`，明确失败，不静默跳过。`approved_sha256` 只是历史审批事实，不参与本次核对。
+- 恢复设备时用来源表的 `sha256` 重算设备文件；不一致/缺失 → `SnapshotError`，明确失败，不静默跳过。审批哈希只是历史事实，不参与本次核对。
 - 恢复模块时重新加载宿主文件/模块；文件缺失按恢复失败处理。
-- 恢复顺序：清空调度/对话/监听器 → 换内存树 → 按设备来源表重建设备并重物化挂载点 → 按 cid 重建对话与父子引用 → 恢复监听器 → 安全配置/para/下一个 cid → 安全点自检。
+- 恢复顺序：清空调度/对话/事件配置 → 换内存树 → 按设备来源表重建设备并重物化挂载点 → 重建模块 → 重建对话与归属路径/父子引用 → 恢复事件配置（不运行处理器、不重放通知）→ 安全配置/para/内部标识序号/中断记录 → 安全点自检。
+- 事件配置版本为 **2**；事件树节点、处理器代码/导入快照、最终处理器槽位随 `event_config` 与日志 `event_config_replace` 持久化。行为日志只在运行期，恢复后为空。
 
 ## 什么能活过重启
 
 **硬承诺**：
 
 - 已提交回合对 `$MEM` 的变更（数据与程序）。
-- 各对话的消息历史、身份（cid / name / para / caps / attrs）、待发批次。
+- 各对话的消息历史、身份（规范空间路径、对应位置、para、caps、attrs）、待发批次。
 
 **软承诺（重建结果，不是逐字段契约）**：
 
-- 监听器、调度队列、设备表按日志/快照重建。
+- 事件树与最终处理器配置、调度队列、设备表按日志/快照重建。
 - LLM 对话沿用消息历史；Python 对话重放 system 消息（setup），命名空间变量不恢复。
 - 设备实例重新构造；设备内部状态不序列化。
 - 运行期注册的模块描述恢复，文件/模块重新加载。
+- 处理器行为日志不持久化；通知不重放。
 
 **不承诺**：
 
 - 设备内部状态与设备副作用。
 - 未提交回合的副作用（可能已经发生，日志里没有）。
-- 宿主特权操作（控制台屏蔽、直接改监听器、外部输入中未读部分）。
+- 宿主特权操作（控制台屏蔽、直接改配置、外部输入中未读部分）。
 - 调度队列逐字段一致、事件历史、监测帧、临时缓存。
 - 生成器挂起状态：一次工具调用中途崩溃/恢复，当前程序丢失。
 
@@ -90,7 +92,7 @@ core.run()                          # 4. 调度循环
 - 冷启动在 init 之后按固定顺序 `resume` → `idle` → `shutdown` 创建内核态对话，写 `attrs["guest_role"]`，注册同名中断向量。
 - `resume` 冷启动休眠，只在 resume 模式由宿主 `resume` 中断唤醒；payload 带 `last_exit`。
 - 声明了任意 guest 角色 → 启用严格调度。
-- resume 恢复时按 `attrs` 找回对话；声明的角色在快照里找不到、或同一角色多个对话 → 拒绝启动，不允许补建（新 cid 会让日志错位），只能 `reboot`/`reset`。
+- resume 恢复时按 `attrs` 找回对话；声明的角色在快照里找不到、或同一角色多个对话 → 拒绝启动，不允许补建，只能 `reboot`/`reset`。
 - 快照里有、镜像不再声明的角色：告警，对话按普通对话保留，不注册向量。
 
 **严格调度下的空闲**：
@@ -131,11 +133,10 @@ core.run()                          # 4. 调度循环
 
 ## 调试用单对话检查点
 
-- `Core.save_conversation(cid, path)` / `restore_conversation(path)`：保存/恢复单个 LLM 对话；检查点含 caps/attrs；恢复后 cid 重新分配。
+- `Core.save_conversation(路径, 保存路径)` / `restore_conversation(path)`：保存/恢复单个 LLM 对话；检查点含 caps/attrs；恢复后重新登记，模型可见坐标仍由归属位置决定。
 - `--checkpoint-in` 只用于冷启动（`reset`；`auto` 无快照时等价 reset）；`resume`/`reboot` 同时给会报错。
-- 恢复后分配新 cid（与重启快照不同）。
 - 终端输入 `/save` 在输入前保存当前活跃对话，对话感知不到。
-- v1 不支持 Python 对话检查点。
+- 检查点 v1 不支持 Python 对话。
 
 ## 恢复报告
 
@@ -143,8 +144,8 @@ core.run()                          # 4. 调度循环
 
 ```text
 mode / source(cold|snapshot) / world_source(image|snapshot|snapshot+journal)
-snapshot_seq / replayed / world_effects / generation / next_cid
-guest_programs(角色→cid) / interrupt_vectors / last_exit(normal|forced|unknown)
+snapshot_seq / replayed / world_effects / generation / 内部标识序号计数
+guest_programs(角色→内部标识) / interrupt_vectors / last_exit(normal|forced|unknown)
 restored(数量，仅展示) / warnings
 ```
 
@@ -154,10 +155,10 @@ restored(数量，仅展示) / warnings
 
 - 余额不足/连续失败超限 → `core.paused=True`，`run()` 在安全点返回，不抛异常、不写快照、不关闭对话。
 - 宿主负责恢复：`clear_api_pause()` 清暂停并重置该对话的失败计数，再进 `run()`。
-- console 宿主恢复时先看 -1 面板有没有待处理行为，有就让面板跑一轮再回原对话。
+- console 宿主恢复时先看隐藏的操作员对话有没有待处理行为，有就让面板跑一轮再回原对话。
 - 暂停期间请求关机会先清暂停、唤醒主线程，让 shutdown 中断能在安全点派发；force-stop 仍按秒数放行。
 - 上下文超限不暂停整个系统：只跳过该对话（普通对话回休眠；亚对话给父 `Error:` 后删除）。
 
 ## 一句话
 
-**日志是权威，快照是缓存；已提交回合的 `$MEM`、历史、身份、批次能活过重启；其余都按数据重建。** 需要跨重启的东西写进 `$MEM`，不要藏在 Python 变量、设备内部状态或事件里。
+**日志（v6）是权威，快照（v7）是缓存；事件配置版本 2；已提交回合的 `$MEM`、历史、身份与批次能活过重启；其余都按数据重建。** 需要跨重启的东西写进 `$MEM`，不要藏在 Python 变量、设备内部状态或事件里。

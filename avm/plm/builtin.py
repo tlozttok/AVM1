@@ -670,14 +670,18 @@ def _tool_create_sub(system_ref, user_ref, para_ref, space_path=None, member_nam
     return (yield ("create_sub", arguments))
 
 
+_EVENT_ARG_UNSET = object()
+
+
 def _tool_listen_event(action, ref=None, log=None, changes=None, op=None,
-                       phase=None, target=None, handler_ref=None, params=None):
+                       phase=None, target=None, handler_ref=_EVENT_ARG_UNSET, params=None):
     arguments = {"action": action}
     for key, value in (("ref", ref), ("log", log), ("changes", changes), ("op", op),
-                       ("phase", phase), ("target", target), ("handler_ref", handler_ref),
-                       ("params", params)):
+                       ("phase", phase), ("target", target), ("params", params)):
         if value is not None:
             arguments[key] = value
+    if handler_ref is not _EVENT_ARG_UNSET:
+        arguments["handler_ref"] = handler_ref
     return (yield ("listen_event", arguments))
 
 

@@ -468,6 +468,7 @@ def _start_python_init(core: Core, system_ref, para_ref, user: str, name: str, n
     conv.append_user_message(user)
     conv.is_root = True
     conv.name = name
+    conv.attrs["os_role"] = "init"
     core.wake(conv.uid)  # 首次入队（摘掉残留 + 排到就绪末尾）
 
 
@@ -477,6 +478,7 @@ def _start_llm_init(core: Core, system: str, user: str, para_ref, name: str, nod
     if node is not None:
         conv.caps = _check_init_caps(core, node)
     conv.name = name
+    conv.attrs["os_role"] = "init"
 
 
 def _check_init_caps(core: Core, node):

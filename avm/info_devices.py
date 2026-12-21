@@ -421,7 +421,7 @@ class RootsDevice(MemoryDevice):
         _raise_read_only("$MEM.roots")
 
     def authorize_listener(self, event_type, remainder, owner_uid):
-        return _caller_is_kernel(self._core, owner_cid)
+        return _caller_is_kernel(self._core, owner_uid)
 
 
 def _control_int(data, key):
@@ -564,8 +564,8 @@ class ControlDevice(MemoryDevice):
             payload["name"] = data.get("name")
         return payload
 
-    def authorize_listener(self, event_type, remainder, owner_cid):
-        return _caller_is_kernel(self._core, owner_cid)
+    def authorize_listener(self, event_type, remainder, owner_uid):
+        return _caller_is_kernel(self._core, owner_uid)
 
     # ------------------------------------------------------------------
     # 动作
@@ -785,8 +785,8 @@ class WhoamiDevice(MemoryDevice):
             return json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list)) else str(value)
         raise VMMemoryError("对话自述只支持单个字段")
 
-    def authorize_listener(self, event_type, remainder, owner_cid):
-        return _caller_is_kernel(self._core, owner_cid)
+    def authorize_listener(self, event_type, remainder, owner_uid):
+        return _caller_is_kernel(self._core, owner_uid)
 
 
 class HistoryDevice(MemoryDevice):

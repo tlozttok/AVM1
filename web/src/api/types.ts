@@ -244,9 +244,26 @@ export interface FinalizerSummary {
   imports: string[]
 }
 
+export interface EventNodeSummary {
+  ref: string
+  root: string
+  path: string | null
+  parent?: string | null
+  name: string | null
+  role: string
+  enabled: boolean
+  order?: number
+  handler_ref?: string | null
+  params?: Record<string, unknown>
+  imports?: string[]
+  scope?: Record<string, unknown> | null
+  [key: string]: unknown
+}
+
 export interface ListenersResponse {
   roots: EventRootSummary[]
   finalizers: FinalizerSummary[]
+  nodes?: EventNodeSummary[]
   editable_fields: string[]
 }
 

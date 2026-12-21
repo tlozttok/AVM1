@@ -767,6 +767,7 @@ def _effect_conversation_close(core, effect) -> None:
     core.drop_executor(uid)
     core.remove_conversation(uid)
     core._closed_uids.add(uid)
+    core._detach_children(uid)
 
 
 def _effect_conversation_delete(core, effect) -> None:
@@ -783,6 +784,7 @@ def _effect_conversation_delete(core, effect) -> None:
         core.remove_finished(target_uid)
         core.drop_executor(target_uid)
         core._closed_uids.discard(target_uid)
+        core._detach_children(target_uid)
 
     _delete(uid)
 

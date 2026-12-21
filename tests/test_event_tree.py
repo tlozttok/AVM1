@@ -328,3 +328,81 @@ def test_close_clears_owner_nodes_slots_and_logs():
     remaining = [key for key, _ in core.events.finalizers.items() if key[2] == u.uid]
     assert remaining == []
     assert core.events.logs.query(fref, 5) == []
+
+
+def test_update_user_node_uses_caller_space_and_preserves_identity():
+    core, root = _core()
+    core.mem["work"] = MetaDict(data={}, ctrl={"type": "dict"})
+    core.mem.make("$MEM.work", "h", "dict")
+    core.mem.make("$MEM.work.h", "content", "str")
+    core.mem.set("$MEM.work.h.content", "def handle(view):\n    return {}\n")
+    core.unwrap("$MEM.work.h", for_llm=False).set_ctrl({"type": "handler"})
+    user = _user(core, "worker", roots={"work": ("work",)}, event_scopes={"own_requests"})
+    node = _add(core, user, "memory_write.request", "mine", "process", "$work.h")
+    content = _listen(core, user, {
+        "action": "apply",
+        "changes": [{"op": "update", "ref": node, "fields": {"enabled": False}}],
+    })
+    assert content == "事件树已更新", content
+    view = _query(core, user, ref=node)
+    assert view["node"]["name"] == "mine"
+    assert view["node"]["enabled"] is False
+    assert view["node"]["handler_ref"] == "$work.h"
+
+
+def test_observe_update_preserves_other_notify_target():
+    core, root = _core()
+    a = _user(core, "a")
+    b = _user(core, "b")
+    _h(core, "obs", "def handle(view):\n    return {}\n")
+    node = _add(core, root, "memory_write.result", "obs", "observe", "$MEM.handlers.obs",
+                notify_to=b.path)
+    content = _listen(core, root, {
+        "action": "apply",
+        "changes": [{"op": "update", "ref": node, "fields": {"enabled": False}}],
+    })
+    assert content == "事件树已更新", content
+    view = _query(core, root, ref=node)
+    assert view["node"]["name"] == "obs"
+    assert view["node"]["notify"] == b.path
+
+
+def test_failed_apply_keeps_removed_node_log():
+    core, root = _core()
+    _h(core, "h", "def handle(view):\n    return {}\n")
+    node = _add(core, root, "memory_write.request", "p", "process", "$MEM.handlers.h")
+    _write(core, root, "x")
+    assert len(_query(core, root, ref=node, log=5)["log"]) == 1
+    content = _listen(core, root, {
+        "action": "apply",
+        "changes": [
+            {"op": "remove", "ref": node},
+            {"op": "add", "parent": "memory_write.request", "role": "process",
+             "name": "bad", "handler_ref": "$MEM.handlers.missing"},
+        ],
+    })
+    assert content.startswith(("Error:", "Illegal:")), content
+    view = _query(core, root, ref=node, log=5)
+    assert view["node"]["name"] == "p"
+    assert len(view["log"]) == 1
+
+
+def test_final_omitted_handler_updates_params_and_explicit_null_clears():
+    core, root = _core()
+    _h(core, "final", "def handle(view):\n    return {}\n")
+    _set_final(core, root, op="memory_write", handler_ref="$MEM.handlers.final",
+               params={"tag": "old"})
+    q = _query(core, root)
+    ref = q["finalizers"][0]["ref"]
+    content = _listen(core, root, {
+        "action": "final", "op": "memory_write", "params": {"tag": "new"},
+    })
+    assert content == "最终处理器已更新", content
+    q = _query(core, root, ref=ref)
+    assert q["finalizer"]["handler_ref"] == "$MEM.handlers.final"
+    assert q["finalizer"]["params"] == {"tag": "new"}
+    content = _listen(core, root, {
+        "action": "final", "op": "memory_write", "handler_ref": None,
+    })
+    assert content == "最终处理器已清除", content
+    assert _query(core, root)["finalizers"] == []

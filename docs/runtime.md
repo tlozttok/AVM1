@@ -508,14 +508,14 @@ PLM 代码运行在受限环境：安全 builtins 白名单 + AST 检查（双�
 | --- | --- | --- |
 | `query` | `ref`?, `log`? | 只读查看获准入口/最终处理器摘要、指定引用及其直接子结构或行为日志；不产生事件、不运行处理器 |
 | `apply` | `changes` | 原子增改/移除节点：`{op:"add"/"update"/"remove", ...}`；批失败不留下半棵树 |
-| `final` | `op`, `phase`?, `target`?, `handler_ref`?, `params`? | 设置或清空最终处理器槽位（`handler_ref:null` 清除）；`phase` 缺省 `request`；`target` 仅 `send_instruction` 需要且是收件路径，省略为自己；普通对话只可改自己的 `send_instruction.request` |
+| `final` | `op`, `phase`?, `target`?, `handler_ref`?, `params`? | 设置或清空最终处理器槽位：省略 `handler_ref` 时只更新已有槽位的 `params`，`handler_ref:null` 清除；`phase` 缺省 `request`；`target` 仅 `send_instruction` 需要且是收件路径，省略为自己；普通对话只可改自己的 `send_instruction.request` |
 
-`apply`、`final` 都是 `listen_event` 操作请求，经当时的最终处理器策略通过后才修改配置，并写一条完整 `event_config_replace` 效果；配置在提交后只影响后续事件（包括本 `listen_event` 自己的结果事件仍用开始时的配置）。失败或拒绝不产生配置改动。`handler_ref` 需指向带 `ctrl.type="handler"` 的代码节点，创建处理器快照；改内存里的代码不会自动生效，需重新设置/登记。
+`apply`、`final` 都是 `listen_event` 操作请求，经当时的最终处理器策略通过后才修改配置，并写一条完整 `event_config_replace` 效果；配置在提交后只影响后续事件（包括本 `listen_event` 自己的结果事件仍用开始时的配置）。失败或拒绝不产生配置改动，`apply` 批内失败也不清除被移除节点的行为日志。`handler_ref` 需指向带 `ctrl.type="handler"` 的代码节点，创建处理器快照；改内存里的代码不会自动生效，需重新设置/登记。`update` 未提供的字段保留原值（包括节点名、处理器快照与 observe 的通知目标）。
 
 ### 持久化与观测
 
 - 事件配置版本为 2，保存节点（含处理器代码/导入快照）、访问结构、`next_listener_id` 与最终处理器表；与对话一样随快照（`event_config`）和日志（完整 `event_config_replace` 效果）持久化。恢复只替换配置，不运行处理器、不重放通知。旧监听器配置、旧 `listeners` 快照段、旧事件配置版本与旧日志记录版本都拒绝恢复，不迁移。
-- `$MEM.listeners` 与旧控制动作、旧 `bind`/`policy`/评分器均不存在；观测用 `listen_event action=query` 和控制台只读 `/api/listeners`。`last_turn.events` 记录请求/结果轨迹（`event_id`、`event_type`、`phase`、`action`、`source/target`、`facts/values/flags`、`final`、`branches`；结果记录含 `notifications`），`source`/`target` 不含内部 uid。
+- `$MEM.listeners` 与旧控制动作、旧 `bind`/`policy`/评分器均不存在；观测用 `listen_event action=query` 和控制台只读 `/api/listeners`（返回根、最终处理器与展平节点摘要，节点摘要不含处理器代码）。`last_turn.events` 记录请求/结果轨迹（`event_id`、`event_type`、`phase`、`action`、`source/target`、`facts/values/flags`、`final`、`branches`；结果记录含 `notifications`），`source`/`target` 不含内部 uid。
 - 事件瞬时；行为日志只在运行期。设备自改事件与设备 `after_event` 钩子尚未接入事件层。
 
 ### 内核信息与控制设备
@@ -614,9 +614,9 @@ PLM 代码运行在受限环境：安全 builtins 白名单 + AST 检查（双�
 
 ### 重启快照（snapshot，缓存）
 
-`avm/persistence/snapshot.py`；`format="avm.snapshot"`、`version=7`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、`event_config`、设备表），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 `uid` / `parent_uid` / `space_path` / `member_name` / 待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
+`avm/persistence/snapshot.py`；`format="avm.snapshot"`、`version=7`（显式版本化，旧版本拒绝恢复并提示 `reset`），`generation` 必须存在且为正整数。形状与内核转储同源（调度、内存、安全段、对话、`event_config`、设备表、中断 `last_dispatch`），差别：不截断、带 `seq`（已提交的日志位置）与 `generation`（日志代际）、带 `device_specs`（设备来源表）、对话额外带 `uid` / `parent_uid` / `space_path` / `member_name` / 待发批次。它是加速重启的缓存；没有快照就没有可恢复的对话态。
 
-`Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）；写盘使用紧凑 JSON（无缩进），快照格式版本为 7。`Core.restore_from(path)` 顺序：清空调度/对话/事件配置 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 uid 重建对话与父子引用、按 `space_path`/`member_name` 恢复路径 → 恢复事件配置 → 安全配置/para_ref/下一个 uid → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
+`Core.snapshot_to(path)` 只在安全点调用（宿主正常退出路径，以及定时快照触发）；写盘使用紧凑 JSON（无缩进），快照格式版本为 7。`Core.restore_from(path)` 顺序：清空调度/对话/事件配置 → 换内存树 → 按来源表重建设备并重新物化挂载点 → 按 uid 重建对话与父子引用、按 `space_path`/`member_name` 恢复路径（独立子对话的创建者可以已关闭，此时父引用恢复为空）→ 恢复事件配置 → 安全配置/para_ref/下一个 uid/中断 `last_dispatch` → 跑安全点自检。对话身份与历史按硬承诺保留；设备内部状态不序列化，按 spec 重建实例。
 
 **设备哈希校验**：恢复文件型设备时用来源表记录的 `sha256` 重新核对设备文件，不一致拒绝恢复（`SnapshotError`，含设备名、路径与期望/实际哈希）；来源表缺少 `sha256` 的快照直接拒绝恢复并提示重新审批装载。快照里的 `approved_sha256` 只是历史审批事实，不参与本次核对。设备文件缺失同样明确失败。
 

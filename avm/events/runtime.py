@@ -640,14 +640,30 @@ class EventSystem:
             if not kernel:
                 raise IllegalOperationError("只有内核态 OS 可以配置该事件的最终处理器")
         key = slot_key(phase, op, target_uid)
+        handler_present = "handler_ref" in args
         handler_ref = args.get("handler_ref")
         old = self.finalizers.slots.get(key)
-        if handler_ref is None:
+        if handler_present and handler_ref is None:
             if old is not None:
                 self.finalizers.clear_slot(key)
                 self.logs.clear(f"final:{old['slot_id']}")
                 return "最终处理器已清除", True
             return "最终处理器原本为 original", False
+        if not handler_present:
+            if old is None:
+                raise IllegalOperationError("设置最终处理器需要 handler_ref")
+            params = args.get("params", old.get("params") or {})
+            if params is None:
+                params = old.get("params") or {}
+            if not isinstance(params, dict):
+                raise IllegalOperationError("params 必须是对象")
+            snap = {
+                "handler_ref": old.get("handler_ref"),
+                "handler_code": old.get("handler_code"),
+                "imports": list(old.get("imports") or []),
+            }
+            self.finalizers.set_slot(key, snap, params)
+            return "最终处理器已更新", True
         if not isinstance(handler_ref, str) or not handler_ref:
             raise IllegalOperationError("handler_ref 必须是非空字符串或 null")
         params = args.get("params")
@@ -666,6 +682,7 @@ class EventSystem:
         if not isinstance(changes, list):
             raise IllegalOperationError("apply 需要 changes 数组")
         before = self.serialize_config()
+        removed_ids = []
         for change in changes:
             if not isinstance(change, dict):
                 raise IllegalOperationError("change 必须是对象")
@@ -682,9 +699,10 @@ class EventSystem:
                     fields = {k: v for k, v in change.items() if k not in ("op", "ref")}
                 self.tree.update(conv, ref, fields)
             elif kind == "remove":
-                removed = self.tree.remove(conv, change.get("ref"))
-                self.logs.clear_many(f"listener:{n}" for n in removed)
+                removed_ids.extend(self.tree.remove(conv, change.get("ref")))
             else:
                 raise IllegalOperationError(f"未知 apply 操作：{kind!r}")
+        if removed_ids:
+            self.logs.clear_many(f"listener:{n}" for n in removed_ids)
         after = self.serialize_config()
         return ("事件树已更新", after != before)

@@ -78,7 +78,7 @@ export function typeSummary(type: string | null): string | null {
     case 'settingup':
       return 'ctrl.type="settingup"：已注册的提示词程序（系统提示词）；启动时由 para 的 model 指定 LLM。'
     case 'handler':
-      return 'ctrl.type="handler"：事件监听处理器。content 是处理器代码，condition 数据叶子声明监听条件；事件触发时按 priority 降序执行，首个 allow / replace 短路。'
+      return 'ctrl.type="handler"：事件处理器。content 是处理器代码；挂到事件树或最终处理器槽位由 listen_event 的 apply / final 管理。'
     case 'para':
       return 'ctrl.type="para"：LLM / PLM 的参数文件；str 子字段直接作为 API 参数（model 决定程序命名空间）。'
     default:
@@ -123,7 +123,6 @@ export function structureChecks(node: MemoryNode, type: string | null): Structur
   if (isHandlerType(type)) {
     return [
       { label: 'content 存在且为 str（处理器代码）', ok: childString(node, 'content') !== null },
-      { label: 'condition 存在（监听条件）', ok: childNode(node, 'condition') !== undefined },
     ]
   }
   if (isParaType(type)) {

@@ -1557,6 +1557,12 @@ class Core:
         """将等待中的对话唤醒为活跃对话（亚对话完成唤醒父：同一调用链，延续预算不重置）。"""
         self.scheduler.resume(cid)
 
+    def _detach_children(self, parent_uid: str) -> None:
+        """父对话离开运行期表时解除存活子对话的 parent 引用，避免快照留下悬空 parent。"""
+        for child in self._live_by_uid.values():
+            if child.parent is not None and child.parent.uid == parent_uid:
+                child.parent = None
+
     def _forget_guest_binding(self, cid: str) -> None:
         """个体结束后撤销它的角色绑定。
 
@@ -1599,6 +1605,7 @@ class Core:
         self.events.cancel_all_for_owner(uid)
         self._forget_guest_binding(uid)
         self.drop_executor(uid)  # 释放 PLM 状态（命名空间等）
+        self._detach_children(uid)
         self._live_by_uid.pop(uid, None)
         self._journal_batch.pop(uid, None)
 
@@ -1624,6 +1631,7 @@ class Core:
         self.events.cancel_all_for_owner(uid)
         self._forget_guest_binding(uid)
         self.drop_executor(uid)
+        self._detach_children(uid)
         self._journal_batch.pop(uid, None)
 
     def _answer_parent_on_sub_close(self, sub: Conversation,

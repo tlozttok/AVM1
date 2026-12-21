@@ -36,6 +36,8 @@ interface Props {
   /** 复制出口：写进面板暂存区，并尽量写进浏览器剪贴板。 */
   onCopy: (value: string) => void
   onSelectCid: (uid: string, source: string) => void
+  /** 可从事件流定位的对话路径（不含隐藏面板）；省略表示不限制。 */
+  selectablePaths?: string[]
   /** 解析地址后切内存 / 设备视图；解析失败以 Promise 拒绝，行内给提示。 */
   onSelectRef: (ref: string, source: string) => Promise<void>
 }
@@ -48,6 +50,7 @@ export default function EventLog({
   onCopy,
   onSelectCid,
   onSelectRef,
+  selectablePaths,
 }: Props) {
   const [hidden, setHidden] = useState<Set<LogKind>>(new Set())
   const [follow, setFollow] = useState(true)
@@ -73,13 +76,19 @@ export default function EventLog({
     return map
   }, [frames.entries])
 
+  const selectable = useMemo(
+    () => (selectablePaths === undefined ? null : new Set(selectablePaths)),
+    [selectablePaths],
+  )
+
   const pathOptions = useMemo(() => {
     const set = new Set<string>()
     for (const entry of frames.entries) {
-      if (entry.link?.path) set.add(entry.link.path)
+      const path = entry.link?.path
+      if (path && (selectable === null || selectable.has(path))) set.add(path)
     }
     return [...set].sort()
-  }, [frames.entries])
+  }, [frames.entries, selectable])
 
   const toolOptions = useMemo(() => {
     const set = new Set<string>()
@@ -138,9 +147,12 @@ export default function EventLog({
 
   const locate = (entry: LogEntry) => {
     const source = `事件 #${entry.seq ?? '—'} · ${entry.text}`
-    // 同时带来源路径与地址时优先看「谁发的」；「看地址」在展开区里给出第二条路径。
-    if (entry.link?.path) {
-      onSelectCid(entry.link.path, source)
+    // 同时带来源路径与地址时优先看「谁发的」；隐藏面板的来源路径不可定位，退回地址。
+    const path = entry.link?.path
+    const pathSelectable = path !== null && path !== undefined
+      && (selectable === null || selectable.has(path))
+    if (path && pathSelectable) {
+      onSelectCid(path, source)
       setLocateHint(null)
     } else if (entry.link?.ref) {
       void onSelectRef(entry.link.ref, source).then(
@@ -148,7 +160,7 @@ export default function EventLog({
         (err: unknown) => setLocateHint(`定位失败：${err instanceof Error ? err.message : String(err)}`),
       )
     } else {
-      setLocateHint('这条事件没有可定位的来源路径或地址')
+      setLocateHint('这条事件没有可定位的来源对话或地址')
     }
   }
 
@@ -257,7 +269,8 @@ export default function EventLog({
                   {primary.label}
                 </button>
               ) : null}
-              {entry.link?.path ? (
+              {(entry.link?.path && (selectable === null || selectable.has(entry.link.path)))
+                || entry.link?.ref ? (
                 <button
                   type="button"
                   className="link small"

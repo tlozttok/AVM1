@@ -505,9 +505,26 @@ class ConsoleView:
     def listeners(self) -> dict:
         # 事件树只读投影；编辑通过 listen_event 工具动作完成。
         data = self.core.events.query(self.panel)
+        nodes = []
+        for root in data.get("roots", []):
+            root_ref = root.get("ref")
+            if not isinstance(root_ref, str):
+                continue
+            pending = list(self.core.events.query(self.panel, root_ref).get("children") or [])
+            while pending:
+                child = pending.pop(0)
+                if not isinstance(child, dict):
+                    continue
+                item = dict(child)
+                item["root"] = root_ref
+                nodes.append(item)
+                child_ref = child.get("ref")
+                if isinstance(child_ref, str):
+                    pending[0:0] = list(self.core.events.query(self.panel, child_ref).get("children") or [])
         return {
             "roots": data.get("roots", []),
             "finalizers": data.get("finalizers", []),
+            "nodes": nodes,
             "editable_fields": [],
         }
 
@@ -1106,11 +1123,6 @@ class Console:
     def unmask_device(self, mount: str) -> dict:
         return self.masks.unmask_device(mount)
 
-    # -- 监听器管线 ----------------------------------------------------
-
-    def patch_listener(self, listener_id: int, fields: dict) -> dict:
-        raise ValueError("事件树节点编辑请通过 listen_event action=apply；控制台只提供只读查询")
-
 
 # ----------------------------------------------------------------------
 # HTTP
@@ -1130,7 +1142,7 @@ _INDEX_HTML = """<!doctype html>
 <li><code>GET /api/memory?ref=$MEM.a.b</code></li>
 <li><code>GET /api/memory/diff?from=0&amp;to=1</code></li>
 <li><code>POST /api/memory/snapshot</code></li>
-<li><code>GET /api/listeners</code> · <code>PATCH /api/listeners/&lt;id&gt;</code></li>
+<li><code>GET /api/listeners</code>（只读事件树与最终处理器）</li>
 <li><code>GET /api/devices</code> · <code>POST /api/device-action</code></li>
 <li><code>GET /api/events</code> · <code>GET /api/io/stream?after=&lt;seq&gt;</code>（SSE）</li>
 <li><code>POST /api/interrupt</code> · <code>POST /api/resume</code> · <code>POST /api/action</code></li>
@@ -1378,26 +1390,6 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
         except Exception as e:
             self._error(500, f"{type(e).__name__}: {e}")
 
-    def do_PATCH(self):
-        path = urlparse(self.path).path
-        console = self.console
-        if self._guard(path):
-            return
-        try:
-            if path.startswith("/api/listeners/"):
-                listener_id = int(path.rsplit("/", 1)[1])
-                self._send_json(200, console.patch_listener(listener_id, self._body()))
-            else:
-                self._error(404, f"没有这个端点：{path}")
-        except KeyError as e:
-            self._error(404, str(e.args[0] if e.args else e))
-        except VMMemoryError as e:
-            self._error(400, f"{type(e).__name__}: {e}")
-        except ValueError as e:
-            self._error(400, str(e))
-        except Exception as e:
-            self._error(500, f"{type(e).__name__}: {e}")
-
     def do_DELETE(self):
         path = urlparse(self.path).path
         query = self._query()
@@ -1478,11 +1470,20 @@ class _ConsoleHandler(BaseHTTPRequestHandler):
             return
 
 
+class _ConsoleHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # 浏览器关页/断线后的 BrokenPipe 是正常客户端行为，不打印服务端堆栈。
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def serve(console: Console, host: str = "127.0.0.1", port: int = 8700) -> ThreadingHTTPServer:
     """起 HTTP 服务（后台线程），返回服务器实例。只绑定回环地址。"""
     handler = type("_BoundConsoleHandler", (_ConsoleHandler,), {"console": console})
-    server = ThreadingHTTPServer((host, port), handler)
-    server.daemon_threads = True
+    server = _ConsoleHTTPServer((host, port), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 

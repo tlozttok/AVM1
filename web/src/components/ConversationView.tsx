@@ -30,8 +30,8 @@ export default function ConversationView({ uid, token, messageCount }: Props) {
     }
   }, [uid, token, messageCount])
 
-  if (error) return <div className="pane-body hint error">对话 {uid} 读取失败：{error}</div>
-  if (!detail) return <div className="pane-body muted">读取对话 {uid}…</div>
+  if (error) return <div className="pane-body hint error">对话读取失败：{error}</div>
+  if (!detail) return <div className="pane-body muted">读取对话…</div>
 
   return (
     <div className="pane-body" data-testid="conversation-detail">

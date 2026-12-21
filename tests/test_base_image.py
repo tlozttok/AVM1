@@ -211,7 +211,7 @@ def test_path_close_and_uid_retirement(tmp_path):
 
 
 def test_avmrepo_only_maintainer_can_read():
-    """init 登记的监听器：AVMRepo 只对名为 maintainer 的对话开放。"""
+    """init 安装的最终处理器：AVMRepo 只对路径 maintainer 的对话开放。"""
     core = load_core(BASE_IMAGE)
     boot_cold(core)
     init = next(c for c in core._live_by_uid.values() if c.name == "init")
@@ -220,6 +220,12 @@ def test_avmrepo_only_maintainer_can_read():
     assert "AVMRepo" in str(maint.user_batch.tool_responses[-1])
     MemoryReadInstruction("r-init", init.uid, {"ref": "$MEM.AVMRepo"}).execute(core, init)
     assert "只允许 maintainer" in str(init.user_batch.tool_responses[-1])
+    # 显示名相同但路径不同的对话不能借名字绕过：策略认路径 maintainer。
+    clone = core.start("sys", "clone")
+    clone.name = "maintainer"
+    MemoryReadInstruction("r-clone", clone.uid, {"ref": "$MEM.AVMRepo"}).execute(core, clone)
+    assert "只允许 maintainer" in str(clone.user_batch.tool_responses[-1])
+    assert maint.path == "maintainer"
 
 
 def test_panel_write_is_journaled_and_replayable(tmp_path):

@@ -108,7 +108,7 @@ cd web && npm run e2e               # 浏览器端到端（脚本化 MockLMU）
 - 设备文件按相对镜像目录引用（`../devices/*.py`）；运行期装载走 `$MEM.device_loader` 的申请/批准/挂载三步。
 - 不要把凭据、宿主路径、外部依赖写进镜像或 `$MEM`；供应方配置在宿主 `llm_providers.json`，不进镜像。
 - 改 base 的 mem/设备/程序后，同步 `images/base/README.md`、`$MEM.sys.handbook` 与相关测试。
-- 版本：日志 v5、快照 v5、指令 10 条。升级格式时显式拒绝旧版本并提示 `reset`；不要写静默迁移。
+- 版本：日志 v6、快照 v7、事件配置 v2、指令 10 条。升级格式时显式拒绝旧版本并提示 `reset`；不要写静默迁移。
 
 ## 镜像 JSON 结构
 

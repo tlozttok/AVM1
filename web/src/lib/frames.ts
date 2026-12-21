@@ -96,7 +96,14 @@ export function formatEntry(kind: LogKind, data: unknown): string {
     case 'tool_result':
       return `工具响应 ${str(d.call_id)} ${truncate(str(d.content), 300)}`
     case 'event': {
-      const bits = [str(d.event_type), str(d.phase), d.target ? `→ ${str(d.target)}` : '']
+      const target = d.target
+      let targetText = ''
+      if (typeof target === 'string') targetText = target
+      else if (target && typeof target === 'object') {
+        const obj = target as Record<string, unknown>
+        targetText = str(obj.ref || obj.path || obj.name || obj.kind || '')
+      }
+      const bits = [str(d.event_type), str(d.phase), targetText ? `→ ${targetText}` : '']
       return `事件 ${bits.filter(Boolean).join(' ')}`
     }
     case 'user_message':

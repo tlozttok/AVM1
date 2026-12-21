@@ -69,9 +69,10 @@ class MemoryDevice:
         pass
 
     def authorize_listener(self, event_type: str, remainder: list, owner_uid: str) -> bool:
-        """Core 注册监听时询问：是否允许该对话监听此设备内路径。
+        """旧监听注册钩子：是否允许该对话监听此设备内路径。
 
-        默认拒绝。实现方不得在授权检查中调用 resolve_path / 触发设备副作用。
+        事件系统已改用事件树访问控制，此钩子只保留设备接口兼容；默认拒绝。
+        实现方不得在授权检查中调用 resolve_path / 触发设备副作用。
         """
         return False
 
@@ -236,12 +237,10 @@ class LinkDevice(MemoryDevice):
         except Exception:
             return False
         if follow[0] == "memory":
-            # 链接到内存树的监听授权交给软件层 Guard：Core 不再做节点所有权判定，
-            # 设备也不替 Core 猜策略；普通对话与内核态一视同仁。
             return True
         _, mount, dev_remainder = follow
         device = self._core.mem.devices[mount]
-        return device.authorize_listener(event_type, dev_remainder, owner_cid)
+        return device.authorize_listener(event_type, dev_remainder, owner_uid)
 
     def after_event(self, event_type: str, remainder: list, result: dict) -> Optional[dict]:
         # 链接自身不发布事实事件；真实执行组件由 Core 跟随链接后询问。

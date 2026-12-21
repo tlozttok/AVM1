@@ -111,14 +111,14 @@ MAINTAINER_PROMPT = (
     "可以在$MEM.sys.impl_info里存放用户的非指令信息，以供以后参考"
 )
 
-# init 冷启动登记：AVMRepo 的 memory_read 最终策略只放行名为 maintainer 的对话。
+# init 冷启动登记：AVMRepo 的 memory_read 最终策略只放行路径为 maintainer 的对话。
 AVMREPO_POLICY = (
     "def handle(view):\n"
     "    target = view.get('target') or {}\n"
     "    source = view.get('source') or {}\n"
     "    ref = target.get('ref') if isinstance(target, dict) else ''\n"
     "    if isinstance(ref, str) and (ref == '$MEM.AVMRepo' or ref.startswith('$MEM.AVMRepo.')):\n"
-    "        if source.get('name') != 'maintainer':\n"
+    "        if source.get('path') != 'maintainer':\n"
     "            return {'decision': 'reject', 'reason': 'AVMRepo 只允许 maintainer 访问'}\n"
     "    return {'decision': 'allow'}\n"
 )

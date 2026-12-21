@@ -4,11 +4,12 @@ import type { JsonSchemaProp, ToolDef } from '../api/types'
  * schema → 表单的纯映射。
  *
  * 输入是指令表里每条指令的 `tool_def.parameters`（`_build_tools()` 的原样导出），
- * 因此这里不硬编码任何一条指令的参数名。`anyOf` / `oneOf`（例如 `send_instruction.uid`
- * 的「整数或整数列表」）交给 JSON 文本域，由用户写成 `2` 或 `[0,1]`。
+ * 因此这里不硬编码任何一条指令的参数名。`anyOf` / `oneOf` 识别可空类型和
+ * 「字符串或字符串数组」：前者仍是文本框，后者既接受普通路径也接受 JSON 数组；
+ * 其余联合类型交给 JSON 文本域。
  */
 
-export type FieldKind = 'text' | 'number' | 'checkbox' | 'json' | 'select'
+export type FieldKind = 'text' | 'text_or_json' | 'number' | 'checkbox' | 'json' | 'select'
 
 export interface FormField {
   name: string
@@ -24,6 +25,18 @@ export type FieldValue = string | boolean
 export function kindOf(prop: JsonSchemaProp | undefined): FieldKind {
   if (!prop) return 'json'
   if (Array.isArray(prop.enum) && prop.enum.length > 0) return 'select'
+  const union = Array.isArray(prop.anyOf) ? prop.anyOf : (Array.isArray(prop.oneOf) ? prop.oneOf : null)
+  if (union && union.length > 0) {
+    const nonNull = union.filter((item) => item.type !== 'null')
+    if (nonNull.length === 0) return 'json'
+    const kinds = nonNull.map((item) => kindOf(item))
+    if (kinds.every((kind) => kind === kinds[0])) return kinds[0]
+    if (kinds.includes('text') && kinds.includes('json')
+        && nonNull.every((item) => item.type === 'string' || item.type === 'array')) {
+      return 'text_or_json'
+    }
+    return 'json'
+  }
   switch (prop.type) {
     case 'string':
       return 'text'
@@ -44,15 +57,23 @@ export function fieldsForTool(tool: ToolDef | undefined): FormField[] {
   const parameters = tool?.function.parameters
   const properties = parameters?.properties ?? {}
   const required = new Set(parameters?.required ?? [])
-  return Object.entries(properties).map(([name, prop]) => ({
-    name,
-    kind: kindOf(prop),
-    required: required.has(name),
-    description: prop?.description ?? '',
-    options: prop?.enum,
-    placeholder:
-      prop?.anyOf || prop?.oneOf ? '整数或 JSON 数组，例如 2 或 [0,1]' : '',
-  }))
+  return Object.entries(properties).map(([name, prop]) => {
+    const kind = kindOf(prop)
+    let placeholder = ''
+    if (kind === 'text_or_json') {
+      placeholder = '路径，或 JSON 数组，例如 calc 或 ["a","b"]'
+    } else if (kind === 'json' && (prop?.anyOf || prop?.oneOf)) {
+      placeholder = 'JSON 值，例如 2 或 [0,1]'
+    }
+    return {
+      name,
+      kind,
+      required: required.has(name),
+      description: prop?.description ?? '',
+      options: prop?.enum,
+      placeholder,
+    }
+  })
 }
 
 /** 初始值：枚举选第一项，布尔不勾，其余空。 */
@@ -110,6 +131,23 @@ export function buildArguments(
         args[field.name] = JSON.parse(text)
       } catch (err) {
         errors.push(`${field.name} 不是合法 JSON：${(err as Error).message}`)
+      }
+      continue
+    }
+    if (field.kind === 'text_or_json') {
+      if (text.startsWith('[')) {
+        try {
+          const value = JSON.parse(text)
+          if (!Array.isArray(value)) {
+            errors.push(`${field.name} 需要路径或 JSON 数组`)
+            continue
+          }
+          args[field.name] = value
+        } catch (err) {
+          errors.push(`${field.name} 不是合法 JSON：${(err as Error).message}`)
+        }
+      } else {
+        args[field.name] = text
       }
       continue
     }

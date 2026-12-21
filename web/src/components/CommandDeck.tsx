@@ -130,11 +130,15 @@ export default function CommandDeck({
   const send = async () => {
     const content = text.trim()
     if (content === '' || busy || !status.canOperate) return
+    if (!conv?.path) {
+      setError('对话缺少路径，无法发送')
+      return
+    }
     setBusy(true)
     setError(null)
     setNote(null)
     try {
-      const receipt = await submit(sendInstruction(conv?.path ?? uid, content))
+      const receipt = await submit(sendInstruction(conv.path, content))
       setText('')
       setSentId(receipt.id)
       if (receipt.warning) setNote(receipt.warning)
@@ -148,8 +152,8 @@ export default function CommandDeck({
   }
 
   const close = async () => {
-    if (!conv?.uid) {
-      setError('对话没有 UID，无法关闭')
+    if (!conv?.path) {
+      setError('对话缺少路径，无法关闭')
       return
     }
     setBusy(true)
@@ -171,18 +175,18 @@ export default function CommandDeck({
   return (
     <section className="workbench-view command-deck" data-testid="command-deck">
       <header className="workbench-head">
-        <span className="workbench-title mono">{conv?.name ?? conv?.identity ?? conv?.path ?? uid}</span>
-        <span className="chip mono">{conv?.path ?? uid}</span>
+        <span className="workbench-title mono">{conv?.name ?? conv?.identity ?? conv?.path ?? '对话'}</span>
+        <span className="chip mono">{conv?.path ?? '—'}</span>
         <span className="chip">{conv?.is_python ? 'python' : 'LLM'}</span>
         <span className={`chip status-${conv?.status ?? 'unknown'}`}>
           {STATUS_LABEL[conv?.status ?? 'unknown']}
         </span>
         <span className="workbench-spacer" />
-        <span className="workbench-note">操作员以面板对话身份向 <code>{conv?.path ?? uid}</code> 发 <code>send_instruction</code></span>
+        <span className="workbench-note">操作员以面板对话身份向 <code>{conv?.path ?? '—'}</code> 发 <code>send_instruction</code></span>
         {confirmClose ? (
           <span className="workbench-confirm">
             <span>
-              关闭 {conv?.name ?? conv?.identity ?? conv?.path ?? uid}（uid {conv?.uid ?? '—'}）？
+              关闭 {conv?.path ?? conv?.name ?? conv?.identity ?? '这个对话'}？
               关闭后不可再调度。
             </span>
             <button
@@ -190,7 +194,7 @@ export default function CommandDeck({
               className="danger"
               data-testid="command-close-confirm"
               onClick={() => void close()}
-              disabled={busy || !conv?.uid}
+              disabled={busy || !conv?.path}
             >
               确认关闭
             </button>
@@ -200,7 +204,7 @@ export default function CommandDeck({
           <button
             type="button"
             data-testid="command-close"
-            disabled={busy || !status.canOperate || finished || !conv?.uid}
+            disabled={busy || !status.canOperate || finished || !conv?.path}
             onClick={() => setConfirmClose(true)}
           >
             关闭对话

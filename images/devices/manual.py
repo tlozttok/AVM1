@@ -303,6 +303,6 @@ class ManualDevice(MemoryDevice):
     def __setitem__(self, key, value) -> None:
         raise MemoryTypeError("manual 是只读设备，不允许写入")
 
-    def authorize_listener(self, event_type, remainder, owner_cid) -> bool:
-        # 手册没有设备内部动作，监听它没有副作用；不额外授权（由 Guard 统一裁决）。
+    def authorize_listener(self, event_type, remainder, owner_uid) -> bool:
+        # 旧监听注册钩子；手册没有设备内部动作，不产生副作用。
         return True

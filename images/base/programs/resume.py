@@ -8,15 +8,25 @@ resume 模式由宿主用 `resume` 中断唤醒（入口 `yield from resume(<las
 """
 
 
+def _has_maintainer():
+    listing = yield from memory_read("$MEM.conversations")
+    for line in str(listing).splitlines():
+        match = re.search(r"path=(\S+)\s+name=(\S*)", line)
+        if match is not None and match.group(1) == "maintainer":
+            return True
+    return False
+
+
 def resume(last_exit="unknown"):
     prior = yield from memory_read("$MEM.sys.power.state")
     yield from memory_write("$MEM.sys.power.state", "on")
 
-    listing = yield from memory_read("$MEM.conversations")
     repaired = ""
-    if "maintainer" not in str(listing):
+    if not (yield from _has_maintainer()):
         response = yield from create_cmd(
-            "$MEM.sys.programs.maintainer", "$MEM.sys.para.maintainer"
+            system_ref="$MEM.sys.programs.maintainer",
+            para_ref="$MEM.sys.para.maintainer",
+            member_name="maintainer",
         )
         repaired = "；maintainer=" + str(response)
 

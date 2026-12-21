@@ -60,8 +60,10 @@ describe('nodeModel', () => {
     expect(structureChecks(program, 'python').every((check) => check.ok)).toBe(true)
     const broken = dict({ content: str('code') }, { type: 'python' })
     expect(structureChecks(broken, 'python').filter((check) => !check.ok)).toHaveLength(1)
-    const handler = dict({ content: str('code'), condition: dict({}) }, { type: 'handler' })
-    expect(structureChecks(handler, 'handler').every((check) => check.ok)).toBe(true)
+    const handler = dict({ content: str('code') }, { type: 'handler' })
+    expect(structureChecks(handler, 'handler')).toEqual([
+      { label: 'content 存在且为 str（处理器代码）', ok: true },
+    ])
     const para = dict({ model: str('plm.command') }, { type: 'para' })
     expect(structureChecks(para, 'para')).toEqual([{ label: 'model 存在且为 str（命名空间）', ok: true }])
   })

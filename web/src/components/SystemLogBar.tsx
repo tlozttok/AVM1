@@ -26,8 +26,15 @@ function beep(): void {
   }
 }
 
+const ALL_SOURCES = '__all__'
+const SYSTEM_SOURCE = '__system__'
+
+function sourceKey(source: IOEntry['source']): string {
+  return source === null || source === undefined || source === '' ? SYSTEM_SOURCE : String(source)
+}
+
 function sourceLabel(source: IOEntry['source']): string {
-  return source === null || source === undefined ? '系统' : String(source)
+  return source === null || source === undefined || source === '' ? '系统' : String(source)
 }
 
 /**
@@ -36,7 +43,7 @@ function sourceLabel(source: IOEntry['source']): string {
  */
 export default function SystemLogBar({ entries, connected, onClear }: Props) {
   const [open, setOpen] = useState(false)
-  const [filter, setFilter] = useState('')
+  const [filter, setFilter] = useState(ALL_SOURCES)
   const [follow, setFollow] = useState(true)
   const [bell, setBell] = useState(false)
   const [notifyOnly, setNotifyOnly] = useState(false)
@@ -45,14 +52,14 @@ export default function SystemLogBar({ entries, connected, onClear }: Props) {
 
   const sources = useMemo(() => {
     const set = new Set<string>()
-    for (const entry of entries) set.add(String(entry.source ?? ''))
+    for (const entry of entries) set.add(sourceKey(entry.source))
     return [...set].sort()
   }, [entries])
 
   const shown = useMemo(
     () =>
       entries.filter((entry) => {
-        if (filter !== '' && String(entry.source ?? '') !== filter) return false
+        if (filter !== ALL_SOURCES && sourceKey(entry.source) !== filter) return false
         if (notifyOnly && entry.kind !== 'notify') return false
         return true
       }),
@@ -111,10 +118,10 @@ export default function SystemLogBar({ entries, connected, onClear }: Props) {
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
             >
-              <option value="">全部来源</option>
+              <option value={ALL_SOURCES}>全部来源</option>
               {sources.map((source) => (
                 <option key={source} value={source}>
-                  {source === '' ? '系统' : source}
+                  {source === SYSTEM_SOURCE ? '系统' : source}
                 </option>
               ))}
             </select>

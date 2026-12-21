@@ -8,13 +8,25 @@
 """
 
 
+def _has_maintainer():
+    listing = yield from memory_read("$MEM.conversations")
+    for line in str(listing).splitlines():
+        match = re.search(r"path=(\S+)\s+name=(\S*)", line)
+        if match is not None and match.group(1) == "maintainer":
+            return True
+    return False
+
+
 def init():
     prior = yield from memory_read("$MEM.sys.power.state")
     yield from memory_write("$MEM.sys.power.state", "on")
 
-    listing = yield from memory_read("$MEM.conversations")
-    if "maintainer" not in str(listing):
-        yield from create_cmd("$MEM.sys.programs.maintainer", "$MEM.sys.para.maintainer")
+    if not (yield from _has_maintainer()):
+        yield from create_cmd(
+            system_ref="$MEM.sys.programs.maintainer",
+            para_ref="$MEM.sys.para.maintainer",
+            member_name="maintainer",
+        )
 
     yield from listen_event(action="final", op="memory_read", handler_ref="$MEM.sys.handlers.avmrepo_policy")
     yield from memory_write(

@@ -50,13 +50,18 @@ const multicastTool: ToolDef = {
 }
 
 describe('kindOf', () => {
-  it('按 schema 选控件；anyOf 交给 JSON 文本域', () => {
+  it('按 schema 选控件；联合类型保留字符串与数组输入', () => {
     expect(kindOf({ type: 'string' })).toBe('text')
     expect(kindOf({ type: 'integer' })).toBe('number')
     expect(kindOf({ type: 'boolean' })).toBe('checkbox')
     expect(kindOf({ type: 'object' })).toBe('json')
     expect(kindOf({ type: 'string', enum: ['a'] })).toBe('select')
-    expect(kindOf({ anyOf: [{ type: 'integer' }] })).toBe('json')
+    expect(kindOf({ anyOf: [{ type: 'integer' }] })).toBe('number')
+    expect(kindOf({ anyOf: [{ type: 'string' }, { type: 'null' }] })).toBe('text')
+    expect(kindOf({ anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }))
+      .toBe('text_or_json')
+    expect(kindOf({ anyOf: [{ type: 'integer' }, { type: 'array', items: { type: 'integer' } }] }))
+      .toBe('json')
     expect(kindOf(undefined)).toBe('json')
   })
 })
@@ -123,5 +128,31 @@ describe('buildArguments', () => {
     const fields = fieldsForTool(multicastTool)
     expect(buildArguments(fields, { count: '[0,2]', content: '你好' }).args)
       .toEqual({ count: [0, 2], content: '你好' })
+  })
+
+  it('路径或字符串数组：普通路径直接提交，数组走 JSON', () => {
+    const tool: ToolDef = {
+      type: 'function',
+      function: {
+        name: 'send_instruction',
+        parameters: {
+          type: 'object',
+          properties: {
+            target: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+            handler_ref: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+          },
+          required: ['target'],
+        },
+      },
+    }
+    const fields = fieldsForTool(tool)
+    expect(fields.find((field) => field.name === 'target')?.kind).toBe('text_or_json')
+    expect(fields.find((field) => field.name === 'handler_ref')?.kind).toBe('text')
+    expect(buildArguments(fields, { target: '~member', handler_ref: '$MEM.handlers.h' }).args)
+      .toEqual({ target: '~member', handler_ref: '$MEM.handlers.h' })
+    expect(buildArguments(fields, { target: '["a","b"]', handler_ref: '' }).args)
+      .toEqual({ target: ['a', 'b'] })
+    expect(buildArguments(fields, { target: '["a"', handler_ref: '' }).errors[0])
+      .toContain('不是合法 JSON')
   })
 })

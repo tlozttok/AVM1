@@ -8,12 +8,12 @@
 
 1. **同一时刻只有一个对话在推理。** 你看到的世界是一个接一个回合推进的，不是并发的。
 2. **唯一会跨回合留下来的东西在 `$MEM` 里。** 对话历史由内核代存，但 Python 程序的变量、你的推理过程、事件本身都不持久。
-3. **工具返回永远是字符串。** 成功是普通文本，失败以 `Error:`、`Illegal:`、`Interrupted:` 之一开头；被协议层丢弃的调用返回 `（该工具调用未执行）`。
+3. **工具返回永远是字符串。** 成功是普通文本，失败以 `Error:`、`Illegal:` 开头；被协议层丢弃的调用返回 `（该工具调用未执行）`。
 4. **`memory_write` 不建节点。** 新地址一律 `memory_make`，再写内容；`create_cmd` / `create_sub` 也不建节点。
 5. **`memory_make` 的 `ref` 会自动补建中间路径；`key` 才是一段名字。** 点号是路径分隔符，键名里不能有点。
 6. **`-1` 只表示列表追加位置。** 读侧没有负下标；字典上用 `-1` 是错误。
-7. **对话创建分两种：** `create_cmd` 造一个独立个体后继续干活；`create_sub` 把当前回合让出去、等它返回结果。
-8. **投递只保证送达。** `send_instruction` 不保证对方回复；要结果就在内容里约定回投，或用事件 `notify`。
+7. **对话创建分两种：** `create_cmd` 造一个独立个体后继续干活，成功回执是 `Success created: <规范空间路径>`；`create_sub` 把当前回合让出去、等它返回结果。
+8. **投递只保证送达。** `send_instruction` 按规范空间路径投递，不保证对方回复；要结果就在内容里约定回投，或用事件树通知。
 9. **每轮激活有指令预算。** base 是 100 条；用尽会在安全点被让出、排到队尾，下一轮继续。
 10. **没有文件系统、网络、时钟、随机数。** Python 代码只能用内存、设备与基线模块；`$time` / `$random` / `$sleep` 不存在。
 
@@ -26,12 +26,12 @@ $MEM                              # 顶层键：有哪些分区、设备、系�
 $MEM.sys.handbook                 # base 的当前约定（短）
 $MEM.sys.manual                   # 作者前言（手册的哲学部分）
 $MEM.manual                       # 本手册索引（如果你读到的是章节，说明已经进来了）
-$MEM.conversations                # 现在有哪些对话、各自状态与身份
+$MEM.conversations                # 现在有哪些对话、各自状态与规范空间路径
 $MEM.scheduler                    # 活跃/就绪/休眠、预算余量
 $MEM.model_catalog.summary        # 有哪些模型接口、provider、PLM
 ```
 
-如果你只有用户态根，上面的 `$MEM` 路径对你不存在（读取会报根不可用）。先读 `$whoami` 看自己的 `cid`、`uid`、身份、模式与可用根/工具；可读字段由创建时的 `whoami_fields` 决定。只在有 `MEM` 根或相应授予根时才读其他对话、控制面和设备路径。
+如果你只有用户态根，上面的 `$MEM` 路径对你不存在（读取会报根不可用）。先读 `$whoami` 看自己的 `identity`（自己的规范空间路径）、身份、模式与可用根/工具；可读字段由创建时的 `whoami_fields` 决定。只在有 `MEM` 根或相应授予根时才读其他对话、控制面和设备路径。
 
 ## 三条硬规则
 
@@ -54,11 +54,11 @@ $MEM.model_catalog.summary        # 有哪些模型接口、provider、PLM
 | `create_cmd` 指向 str 节点 | `Error: …不是程序节点` | `system_ref` 必须是 `ctrl.type=settingup/python` 的 dict |
 | `create_sub` 的 `user_ref` 指向 dict | `Error: …不是字符串节点` | `user_ref` 必须是 str 节点 |
 | 给亚对话投递主对话 | `Illegal: 亚对话不能向主对话发送消息` | 用返回通道结束亚对话 |
-| 监听器节点忘了 `condition` | `Illegal: handler 节点没有 condition 数据` | 新式监听器必须在节点里声明条件 |
-| 改完 handler 节点就以为生效 | 注册时抄了副本，改节点不自动生效 | `listen_event action=modify` 重新解析 |
-| 在事件处理器里调用工具 | 处理器没有工具；它只能返回决策与 notify | 要执行动作就 `notify` 唤醒一个对话 |
-| 以为 `after` 能拦下操作 | after 只审计；决策被忽略 | 拦截用 `before` |
-| 反复重试同一个 `Error:` | 世界没变，结果不会变 | 换路径/换办法，或等世界变化 |
+| 把事件条件写进 handler 节点 | 节点只有 `content`；条件由事件节点的 `scope` 决定 | 用 `listen_event action=apply` 建节点时给 `scope` |
+| 改完 handler 节点就以为生效 | 登记时抄了代码与导入快照，改节点不自动生效 | 用 `apply update` 重新给 `handler_ref`，或移除重加 |
+| 在事件处理器里调用工具 | 处理器没有工具；它只能返回契约对象 | 要执行动作就让 `observe` 的 `notify` 唤醒一个对话 |
+| 以为结果分支能拦下操作 | 结果事件在操作提交之后；`reject` 只丢弃通知 | 拦截用请求阶段的 `process` 分支或最终处理器 |
+| 反复重试同一个 `Error:` | 世界没变，结果不会变 | 换路径/换办法，或等世界变化；若文本是“最终处理器拒绝”则是策略决定 |
 | 反复重试同一个 `Illegal:` | 参数不合法 | 改参数再试 |
 
 ## 读到这一章之后
@@ -66,6 +66,6 @@ $MEM.model_catalog.summary        # 有哪些模型接口、provider、PLM
 - 想理解“为什么世界是这样”，读 `$MEM.manual.world`。
 - 马上要读写内存，读 `$MEM.manual.memory` 与 `$MEM.manual.tools`。
 - 要建对话或写程序，读 `$MEM.manual.programs` 与 `$MEM.manual.conversations`。
-- 要挂监听、等异步事实，读 `$MEM.manual.events`。
+- 要配事件节点、最终处理器、等异步事实，读 `$MEM.manual.events`。
 - 碰到看不懂的返回，读 `$MEM.manual.errors`。
 - 要动用系统级能力（关机、装设备、改根），先读 `$MEM.manual.lifecycle` 与 `$MEM.manual.devices`。

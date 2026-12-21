@@ -191,6 +191,8 @@ test('handler 节点：区域二类型动作为查看事件树', async ({ page }
 
   await expect(page.getByTestId('node-ctrl-type')).toContainText('ctrl.type=handler')
   await expect(page.getByTestId('node-region-type')).toBeVisible()
+  await expect(page.getByTestId('node-checks')).toContainText('content')
+  await expect(page.getByTestId('node-checks')).not.toContainText('condition')
   await page.getByTestId('node-view-listeners').click()
   await expect(page.getByTestId('debug-drawer-body')).toBeVisible()
   await expect(page.getByTestId('listener-editor')).toBeVisible()
@@ -269,11 +271,15 @@ test('调试抽屉：原始动作与面板对话工具返回值、事件流、�
 
   await page.getByTestId('drawer-tab-events').click()
   await expect(page.getByTestId('event-log')).toBeVisible()
+  await expect(page.getByTestId('event-log')).toContainText('事件 memory_read request → $MEM.note.v')
 
   await page.getByTestId('drawer-tab-listeners').click()
   const editor = page.getByTestId('listener-editor')
   await expect(editor).toContainText('只读')
   await expect(editor.getByTestId('listener-row').first()).toBeVisible()
+  await expect(editor.getByTestId('listener-node-row')).toContainText('audit')
+  await expect(editor.getByTestId('finalizer-row')).toContainText('memory_read')
+  await expect(editor.getByTestId('finalizer-ref')).toContainText('final:')
 
   await page.getByTestId('drawer-tab-system').click()
   await expect(page.getByTestId('drawer-pane-system')).toContainText('生命周期')

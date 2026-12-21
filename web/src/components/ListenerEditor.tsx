@@ -4,7 +4,7 @@ import type { ListenersResponse } from '../api/types'
 
 /**
  * 调试抽屉里的只读事件树面板：`GET /api/listeners`。
- * 节点/策略编辑只通过对话里的 listen_event 动作完成；面板不再发送旧监听器 PATCH。
+ * 事件节点和最终处理器只通过对话里的 listen_event 动作管理；面板只读展示。
  */
 export default function ListenerEditor() {
   const [data, setData] = useState<ListenersResponse | null>(null)
@@ -24,7 +24,7 @@ export default function ListenerEditor() {
   return (
     <section className="pane listener-editor" data-testid="listener-editor">
       <div className="pane-title">
-        事件树（只读）
+        事件树与最终处理器（只读）
         <span className="muted small">
           {data ? `${data.roots.length} 个事件根 · ${data.finalizers.length} 个最终处理器` : '读取中'}
         </span>
@@ -46,12 +46,51 @@ export default function ListenerEditor() {
             </div>
           </div>
         ))}
-        {data?.finalizers?.length ? (
-          <div className="muted small">最终处理器：{data.finalizers.map((item) => `${item.op}.${item.phase}${item.target ? `@${item.target}` : ''} → ${item.handler_ref ?? 'original'}`).join('；')}</div>
+        {data?.nodes?.length ? (
+          <div className="listener-section" data-testid="listener-nodes">
+            {data.nodes.map((node) => (
+              <div className="listener-row" key={node.ref} data-testid="listener-node-row">
+                <div className="listener-summary">
+                  <span className="mono">{node.ref}</span>
+                  <span>{node.role}</span>
+                  <span>{node.name ?? '（未命名）'}</span>
+                  <span>{node.enabled ? '启用' : '停用'}</span>
+                  {node.handler_ref ? <span className="mono">{node.handler_ref}</span> : null}
+                </div>
+                <div className="muted small">
+                  {node.root}{node.path ? ` · ${node.path}` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
         ) : null}
+        {data?.finalizers?.map((item) => (
+          <div className="listener-row" key={item.ref} data-testid="finalizer-row">
+            <div className="listener-summary">
+              <span className="mono">{item.op}.{item.phase}{item.target ? `@${item.target}` : ''}</span>
+              <span>{item.handler_ref ?? 'original'}</span>
+              <span className="mono" data-testid="finalizer-ref">{item.ref}</span>
+              <button
+                type="button"
+                className="link small"
+                data-testid="finalizer-copy-ref"
+                onClick={() => void navigator.clipboard?.writeText(
+                  JSON.stringify({ tool: 'listen_event', arguments: { action: 'query', ref: item.ref, log: 10 } }),
+                )}
+              >
+                复制查询 JSON
+              </button>
+            </div>
+            <div className="muted small">
+              {item.target ? `收件人 ${item.target} · ` : ''}
+              {item.handler_ref ? `参数 ${JSON.stringify(item.params)}` : '默认 original'}
+            </div>
+          </div>
+        ))}
         {data ? (
           <div className="muted small">
             最终处理器通过对话内的 listen_event（query / apply / final）管理；此面板只读。
+            复制完整查询 JSON 后，可在「原始动作」页切到原始 JSON 粘贴查看行为日志。
           </div>
         ) : null}
       </div>
