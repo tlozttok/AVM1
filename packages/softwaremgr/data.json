@@ -1,0 +1,112 @@
+{
+  "kind": "dict",
+  "value": {
+    "program": {
+      "kind": "dict",
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": "# AVM guest software manager. Runs inside plm.command; no host imports.\nREG = \"$MEM.home.softwaremgr.registry\"\nPROGRAMS = \"$MEM.home.softwaremgr.programs\"\nINSTALLED = \"$MEM.home.installed\"\nPARA = \"$MEM.home.softwaremgr.para\"\nALLOWED_TOOLS = {\"memory_read\", \"memory_write\", \"memory_make\", \"memory_delete\", \"edit_metadata\"}\n\ndef _json(obj):\n    return json.dumps(obj, ensure_ascii=False, sort_keys=True)\n\ndef _error(text):\n    return isinstance(text, str) and text.startswith((\"Error:\", \"Illegal:\", \"错误:\"))\n\ndef _check(text, what):\n    if _error(text):\n        raise ValueError(what + \": \" + str(text))\n    return text\n\ndef _name(value):\n    if not isinstance(value, str) or not re.fullmatch(\"[a-z][a-z0-9_]{0,47}\", value):\n        raise ValueError(\"name must match [a-z][a-z0-9_]{0,47}\")\n    if value == \"softwaremgr\":\n        raise ValueError(\"softwaremgr requires trusted bootstrap, not guest install\")\n    return value\n\ndef _read_json(ref):\n    text = yield from memory_read(ref)\n    return json.loads(_check(text, \"read \" + ref))\n\ndef _registry():\n    reg = yield from _read_json(REG)\n    if not isinstance(reg, dict):\n        raise ValueError(\"invalid software registry\")\n    return reg\n\ndef _node(kind, value, ctrl=None):\n    out = {\"kind\": kind, \"value\": value}\n    if ctrl is not None:\n        out[\"ctrl\"] = ctrl\n    return out\n\ndef _str(value):\n    return _node(\"str\", value)\n\ndef _strings(values):\n    return _node(\"list\", [_str(x) for x in values])\n\ndef _plain(node, kind, label):\n    if not isinstance(node, dict) or node.get(\"kind\") != kind or \"value\" not in node:\n        raise ValueError(label + \": expected explicit \" + kind + \" node\")\n    return node[\"value\"]\n\ndef _validate(node, depth=0):\n    # Reject unsafe types/aliases before any mutation; validate bounded homogeneous lists.\n    if depth > 12 or not isinstance(node, dict):\n        raise ValueError(\"invalid node or maximum tree depth exceeded\")\n    if set(node) - {\"kind\", \"value\", \"meta\", \"ctrl\"}:\n        raise ValueError(\"unsupported node fields\")\n    kind = node.get(\"kind\")\n    if kind not in {\"dict\", \"list\", \"str\"} or \"value\" not in node:\n        raise ValueError(\"only explicit dict/list/str nodes; device/link forbidden\")\n    val = node[\"value\"]\n    ctrl = node.get(\"ctrl\", {})\n    if not isinstance(ctrl, dict) or not all(isinstance(k, str) and isinstance(v, str) and k for k, v in ctrl.items()):\n        raise ValueError(\"ctrl must be string map\")\n    if len(ctrl) > 16 or any(len(k) > 80 or len(v) > 4096 for k, v in ctrl.items()):\n        raise ValueError(\"ctrl too large\")\n    if \"meta\" in node and (kind == \"str\" or not isinstance(node[\"meta\"], str) or len(node[\"meta\"]) > 4096):\n        raise ValueError(\"meta must be a bounded string on containers\")\n    count = 1\n    if kind == \"str\":\n        if not isinstance(val, str) or len(val) > 120000:\n            raise ValueError(\"invalid or oversized string\")\n    elif kind == \"dict\":\n        if not isinstance(val, dict):\n            raise ValueError(\"dict node value must be object\")\n        for k, v in val.items():\n            if not isinstance(k, str) or not re.fullmatch(\"[A-Za-z0-9_-]{1,64}\", k) or k == \"-1\":\n                raise ValueError(\"unsafe dict key: \" + str(k))\n            count += _validate(v, depth+1)\n    else:\n        if not isinstance(val, list):\n            raise ValueError(\"list node value must be array\")\n        kinds = set()\n        for v in val:\n            count += _validate(v, depth+1)\n            kinds.add(v[\"kind\"])\n        if len(kinds) > 1:\n            raise ValueError(\"AVM lists require homogeneous node types\")\n    if count > 300:\n        raise ValueError(\"package exceeds 300 nodes\")\n    return count\n\ndef _entry(manifest, data):\n    entry = manifest.get(\"avm_entry\")\n    if entry != \"program\" or manifest.get(\"avm_runtime\") != \"command\":\n        raise ValueError(\"only avm_entry=program and avm_runtime=command supported\")\n    prog = data.get(\"value\", {}).get(entry)\n    value = _plain(prog, \"dict\", \"program\")\n    if prog.get(\"ctrl\", {}).get(\"type\") != \"python\":\n        raise ValueError(\"command entry must be a python program node\")\n    content = _plain(value.get(\"content\"), \"str\", \"program.content\")\n    if not content or len(content) > 120000:\n        raise ValueError(\"program source empty/oversized\")\n    caps = _plain(value.get(\"caps\"), \"dict\", \"program.caps\")\n    if _plain(caps.get(\"mode\"), \"str\", \"caps.mode\") != \"user\":\n        raise ValueError(\"kernel apps forbidden\")\n    if _plain(caps.get(\"roots\"), \"list\", \"caps.roots\"):\n        raise ValueError(\"predeclared external roots forbidden\")\n    groups = [_plain(x, \"str\", \"groups item\") for x in _plain(caps.get(\"groups\"), \"list\", \"caps.groups\")]\n    if groups != [\"application\"]:\n        raise ValueError(\"caps.groups must be ['application']\")\n    tools = [_plain(x, \"str\", \"tools item\") for x in _plain(caps.get(\"tools\"), \"list\", \"caps.tools\")]\n    if not tools or len(set(tools)) != len(tools) or set(tools) - ALLOWED_TOOLS:\n        raise ValueError(\"unsafe app tools\")\n    if \"imports\" in caps and _plain(caps[\"imports\"], \"list\", \"caps.imports\"):\n        raise ValueError(\"extra imports forbidden\")\n    if set(caps) - {\"mode\", \"groups\", \"roots\", \"tools\", \"imports\", \"whoami_fields\", \"event_scopes\"}:\n        raise ValueError(\"unknown caps fields\")\n    # Copy only explicitly allowed values to kernel-protected execution node.\n    # App may edit its own $app.program but never this trusted copy.\n    return _node(\"dict\", {\n        \"content\": _str(content),\n        \"caps\": _node(\"dict\", {\n            \"mode\": _str(\"user\"), \"roots\": _strings([]),\n            \"groups\": _strings([\"application\"]), \"tools\": _strings(tools),\n            \"imports\": _strings([]), \"event_scopes\": _strings([]),\n        }),\n    }, {\"type\":\"python\"})\n\ndef _make(parent, key, node, made, index=None):\n    kind = node[\"kind\"]\n    response = yield from memory_make(parent, key, kind)\n    _check(response, \"make \" + parent + \".\" + key)\n    ref = parent + \".\" + (str(index) if key == \"-1\" else key)\n    made.append(ref)\n    if kind == \"str\":\n        _check((yield from memory_write(ref, node[\"value\"])), \"write \" + ref)\n    else:\n        if \"meta\" in node:\n            _check((yield from memory_write(ref, node[\"meta\"])), \"meta \" + ref)\n        if kind == \"dict\":\n            for child_key, child in node[\"value\"].items():\n                yield from _make(ref, child_key, child, made)\n        else:\n            for i, child in enumerate(node[\"value\"]):\n                yield from _make(ref, \"-1\", child, made, i)\n    for k, v in node.get(\"ctrl\", {}).items():\n        _check((yield from edit_metadata(ref=ref, type=\"set\", key=k, value=v)), \"ctrl \" + ref)\n\ndef _rollback(made):\n    failed = []\n    for ref in reversed(made):\n        result = yield from memory_delete(ref)\n        if _error(result):\n            failed.append({\"ref\":ref, \"error\":result})\n    return failed\n\ndef _absent(ref):\n    raw = yield from memory_read(ref)\n    # A non-Error read means occupied. Refusal (not missing) also means conflict.\n    return isinstance(raw, str) and raw.startswith(\"Error:\") and (\"不存在\" in raw or \"未找到\" in raw)\n\ndef _parse_files(text):\n    files = {}\n    for line in text.strip().splitlines():\n        parts = line.split()\n        if len(parts) != 3 or not parts[1].isdigit() or not re.fullmatch(\"[0-9a-f]{64}\", parts[2]):\n            raise ValueError(\"invalid repository file list\")\n        if parts[0] not in (\"manifest.json\", \"data.json\"):\n            raise ValueError(\"guest installer accepts declarative manifest/data only; installer/device refused\")\n        if parts[0] in files:\n            raise ValueError(\"duplicate file\")\n        files[parts[0]] = {\"bytes\":int(parts[1]), \"sha256\":parts[2]}\n    if set(files) != {\"manifest.json\", \"data.json\"}:\n        raise ValueError(\"manifest/data required\")\n    if sum(v[\"bytes\"] for v in files.values()) > 180000:\n        raise ValueError(\"package too large\")\n    return files\n\ndef _install(name):\n    reg = yield from _registry()\n    _check((yield from memory_write(\"$MEM.pkgrepo\", \"packages/\" + name)), \"select package\")\n    first = _check((yield from memory_read(\"$MEM.pkgrepo.files\")), \"read file list\")\n    files = _parse_files(first)\n    manifest = yield from _read_json(\"$MEM.pkgrepo.manifest\")\n    data = yield from _read_json(\"$MEM.pkgrepo.data\")\n    last = _check((yield from memory_read(\"$MEM.pkgrepo.files\")), \"confirm file list\")\n    if last != first:\n        raise ValueError(\"repository selection changed\")\n    if not isinstance(manifest, dict) or manifest.get(\"format\") != \"avm.os-package\" or manifest.get(\"version\") != 1 or manifest.get(\"name\") != name:\n        raise ValueError(\"manifest name/format/version mismatch\")\n    if any(k in manifest for k in (\"device\", \"devices\", \"kernel_bootstrap\")):\n        raise ValueError(\"host devices/kernel bootstrap forbidden\")\n    ver = manifest.get(\"package_version\")\n    if not isinstance(ver, str) or not re.fullmatch(\"[A-Za-z0-9_-]{1,64}\", ver):\n        raise ValueError(\"invalid package_version\")\n    desc = manifest.get(\"description\", \"\")\n    if not isinstance(desc, str) or len(desc) > 4096:\n        raise ValueError(\"invalid description\")\n    if name in reg:\n        old = reg[name]\n        if old.get(\"files\") == files and old.get(\"version\") == ver:\n            return {\"ok\":True, \"action\":\"install\", \"name\":name, \"status\":\"already_installed\", \"version\":ver}\n        raise ValueError(\"version/content conflict; no overwrite or upgrade\")\n    count = _validate(data)\n    if data[\"kind\"] != \"dict\":\n        raise ValueError(\"package root must be a dict\")\n    launch = _entry(manifest, data)\n    dest = INSTALLED + \".\" + name\n    p = PROGRAMS + \".\" + name\n    if not (yield from _absent(dest)) or not (yield from _absent(p)):\n        raise ValueError(\"occupied install path; inspect partial/orphan installation\")\n    made = []\n    try:\n        yield from _make(INSTALLED, name, data, made)\n        yield from _make(PROGRAMS, name, launch, made)\n        # Only publish registry entry after all imports succeed.\n        entry = {\"version\":ver,\"description\":desc,\"files\":files,\"runtime\":\"command\",\n                 \"installed_at\":dest,\"program_ref\":p,\"path\":\"apps.\"+name}\n        reg[name] = entry\n        _check((yield from memory_write(REG, _json(reg))), \"publish registry\")\n    except Exception as exc:\n        reg.pop(name, None)\n        failures = yield from _rollback(made)\n        return {\"ok\":False,\"action\":\"install\",\"name\":name,\"error\":str(exc),\n                \"rollback_failures\":failures}\n    return {\"ok\":True,\"action\":\"install\",\"name\":name,\"status\":\"installed\",\"version\":ver,\n            \"nodes\":count,\"installed_at\":dest,\"path\":\"apps.\"+name}\n\ndef _summary(path):\n    response = yield from memory_read(\"$MEM.conversations.\"+path)\n    if _error(response):\n        if \"对话路径不存在\" in response:\n            return None\n        raise ValueError(\"cannot query conversation: \"+response)\n    info = json.loads(response)\n    if not isinstance(info, dict) or info.get(\"path\") != path:\n        raise ValueError(\"unexpected conversation summary\")\n    return info\n\ndef _owned(name, rec, info):\n    if info is None:\n        return False\n    roots = json.loads(info.get(\"roots\",\"{}\"))\n    return (info.get(\"mode\") == \"user\" and info.get(\"meta\",{}).get(\"softwaremgr_name\") == name\n        and info.get(\"meta\",{}).get(\"softwaremgr_data_sha256\") == rec[\"files\"][\"data.json\"][\"sha256\"]\n        and roots.get(\"app\",{}).get(\"target\") == rec[\"installed_at\"] and not roots.get(\"app\",{}).get(\"core\")\n        and set(roots) <= {\"app\",\"caps\",\"whoami\"})\n\ndef _control(data):\n    return _check((yield from memory_write(\"$MEM.control\",_json(data))), \"control\")\n\ndef _deliver(path, content):\n    if not isinstance(content,str) or not content or len(content) > 20000:\n        raise ValueError(\"input must be nonempty string <= 20000 characters\")\n    _check((yield from send_instruction(target=path, content=content)), \"send\")\n    return {\"ok\":True,\"action\":\"send\",\"path\":path,\"delivery\":\"submitted; result is asynchronous\"}\n\ndef _app_action(action, name, rec, spec):\n    path = rec[\"path\"]\n    info = yield from _summary(path)\n    own = _owned(name,rec,info) if info is not None else False\n    if action == \"status\":\n        return {\"ok\":True,\"action\":action,\"name\":name,\"path\":path,\n                \"state\":(\"stopped\" if info is None else info.get(\"state\",\"unknown\") if own else \"foreign_collision\")}\n    if action == \"launch\":\n        if info is not None:\n            if not own:\n                raise ValueError(\"conversation name collision\")\n            if \"input\" in spec:\n                if info.get(\"state\") != \"dormant\":\n                    raise ValueError(\"application busy; wait until dormant\")\n                yield from _deliver(path,spec[\"input\"])\n            return {\"ok\":True,\"action\":action,\"name\":name,\"path\":path,\"status\":\"already_running\"}\n        if \"input\" in spec and (not isinstance(spec[\"input\"],str) or not spec[\"input\"] or len(spec[\"input\"]) > 20000):\n            raise ValueError(\"input must be nonempty string <= 20000 characters\")\n        # Create is dormant. Mark and bind before any user instruction.\n        result = _check((yield from create_cmd(system_ref=rec[\"program_ref\"],para_ref=PARA,space_path=\"apps\",member_name=name)), \"create\")\n        if result != \"Success created: \" + path:\n            # Do not close arbitrary parseable return path. Operator must inspect.\n            raise ValueError(\"unexpected create path; inspect manually: \"+str(result))\n        try:\n            yield from _control({\"action\":\"set_conversation_roots\",\"path\":path,\"roots\":{\"app\":rec[\"installed_at\"]}})\n            yield from _control({\"action\":\"set_conversation_meta\",\"path\":path,\"meta\":{\n                \"softwaremgr_name\":name,\"softwaremgr_data_sha256\":rec[\"files\"][\"data.json\"][\"sha256\"]}})\n            check = yield from _summary(path)\n            if not _owned(name,rec,check):\n                raise ValueError(\"capability assignment did not verify\")\n        except Exception as exc:\n            closed = yield from close_conversation(target=path)\n            return {\"ok\":False,\"action\":action,\"error\":str(exc),\"cleanup\":closed}\n        if \"input\" in spec:\n            yield from _deliver(path,spec[\"input\"])\n        return {\"ok\":True,\"action\":action,\"name\":name,\"path\":path,\"status\":\"started\",\n                \"delivery\":\"submitted; result is asynchronous\" if \"input\" in spec else None}\n    if info is None:\n        if action == \"stop\":\n            return {\"ok\":True,\"action\":action,\"path\":path,\"status\":\"already_stopped\"}\n        raise ValueError(\"application not running; launch first\")\n    if not own:\n        raise ValueError(\"conversation name collision; refusing operation\")\n    if action == \"send\":\n        if info.get(\"state\") != \"dormant\":\n            raise ValueError(\"application busy; wait until dormant\")\n        return (yield from _deliver(path, spec.get(\"input\")))\n    if action == \"stop\":\n        if info.get(\"state\") != \"dormant\":\n            raise ValueError(\"application busy; wait until dormant\")\n        result = _check((yield from close_conversation(target=path)), \"close\")\n        return {\"ok\":True,\"action\":action,\"path\":path,\"status\":\"stopped\",\"result\":result}\n    raise ValueError(\"unknown action\")\n\ndef handle(cmd):\n    try:\n        spec = json.loads(cmd)\n        if not isinstance(spec, dict):\n            raise ValueError(\"command must be JSON object\")\n        action = spec.get(\"action\")\n        if action == \"help\":\n            return _json({\"ok\":True,\"commands\":[\"install(name)\",\"list\",\"info(name)\",\"launch(name[,input])\",\"send(name,input)\",\"status(name)\",\"stop(name)\"],\n                          \"format\":\"JSON object; name is local package identifier; input is command string\",\n                          \"policy\":\"declarative command-mode user packages only; no device/installer/LLM calls; stop preserves state\"})\n        if action == \"install\":\n            return _json((yield from _install(_name(spec.get(\"name\")))))\n        reg = yield from _registry()\n        if action == \"list\":\n            return _json({\"ok\":True,\"packages\":reg})\n        name = _name(spec.get(\"name\"))\n        rec = reg.get(name)\n        if rec is None:\n            raise ValueError(\"package not installed\")\n        if action == \"info\":\n            return _json({\"ok\":True,\"name\":name,\"package\":rec})\n        if action in (\"launch\",\"send\",\"stop\",\"status\"):\n            return _json((yield from _app_action(action,name,rec,spec)))\n        raise ValueError(\"unknown action\")\n    except Exception as exc:\n        return _json({\"ok\":False,\"error\":str(exc)})\n"
+        },
+        "caps": {
+          "kind": "dict",
+          "value": {
+            "mode": {
+              "kind": "str",
+              "value": "kernel"
+            },
+            "groups": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "os"
+                }
+              ]
+            },
+            "roots": {
+              "kind": "list",
+              "value": []
+            },
+            "tools": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "memory_read"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_write"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_make"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_delete"
+                },
+                {
+                  "kind": "str",
+                  "value": "edit_metadata"
+                },
+                {
+                  "kind": "str",
+                  "value": "create_cmd"
+                },
+                {
+                  "kind": "str",
+                  "value": "send_instruction"
+                },
+                {
+                  "kind": "str",
+                  "value": "close_conversation"
+                }
+              ]
+            },
+            "imports": {
+              "kind": "list",
+              "value": []
+            }
+          }
+        }
+      },
+      "ctrl": {
+        "type": "python"
+      }
+    },
+    "para": {
+      "kind": "dict",
+      "value": {
+        "model": {
+          "kind": "str",
+          "value": "plm.command"
+        }
+      },
+      "ctrl": {
+        "type": "para"
+      }
+    },
+    "registry": {
+      "kind": "str",
+      "value": "{}"
+    },
+    "programs": {
+      "kind": "dict",
+      "value": {}
+    },
+    "inbound_guard": {
+      "kind": "dict",
+      "ctrl": {
+        "type": "handler"
+      },
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": "def handle(view):\n    if view.get(\"source\",{}).get(\"mode\") == \"kernel\":\n        return {\"decision\":\"allow\",\"source\":\"original\"}\n    return {\"decision\":\"reject\",\"reason\":\"softwaremgr accepts trusted kernel/operator commands only\"}\n"
+        }
+      }
+    }
+  }
+}

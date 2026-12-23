@@ -1,0 +1,9 @@
+{
+  "format": "avm.os-package",
+  "version": 1,
+  "name": "storyroom",
+  "package_version": "1_0_0",
+  "description": "角色可见性、事实传递、有条件动作及有界故事日志的科幻角色扮演房间",
+  "avm_entry": "program",
+  "avm_runtime": "command"
+}

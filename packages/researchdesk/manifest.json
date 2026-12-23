@@ -1,0 +1,9 @@
+{
+  "format": "avm.os-package",
+  "version": 1,
+  "name": "researchdesk",
+  "package_version": "1_0_0",
+  "description": "研究工作台：可追溯课题、证据、预注册实验、复核与阶段结论",
+  "avm_entry": "program",
+  "avm_runtime": "command"
+}

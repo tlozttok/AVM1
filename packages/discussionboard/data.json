@@ -1,0 +1,60 @@
+{
+  "kind": "dict",
+  "value": {
+    "program": {
+      "kind": "dict",
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": "# AVM PLM.command. The only writable address is $app.state.\ndef textarg(c,k,n=1000):\n    v=c.get(k)\n    if not isinstance(v,str) or not v.strip() or len(v)>n:\n        raise ValueError(\"missing or oversized text: \"+k)\n    return v.strip()\n\ndef getpost(s,p):\n    if p not in s[\"posts\"]:\n        raise ValueError(\"unknown post: \"+str(p))\n    return s[\"posts\"][p]\n\ndef canonical(s,p):\n    for i in range(len(s[\"posts\"])+1):\n        t=getpost(s,p)\n        if not t[\"merged_into\"]:\n            return p\n        p=t[\"merged_into\"]\n    raise ValueError(\"invalid merge cycle\")\n\ndef family(s,p):\n    return [k for k in s[\"posts\"] if canonical(s,k)==p]\n\ndef replies(s,f):\n    return [r for r in s[\"replies\"].values() if r[\"post\"] in f and not r[\"hidden\"] and not s[\"posts\"][r[\"post\"]][\"hidden\"]]\n\ndef digest(s,p):\n    t=getpost(s,p)\n    return {\"id\":p,\"title\":t[\"title\"],\"kind\":t[\"kind\"],\"author\":t[\"author\"],\"status\":t[\"status\"],\"ref\":t[\"ref\"],\"comments\":len(replies(s,family(s,p)))}\n\ndef active(s,p):\n    t=getpost(s,p)\n    if t[\"hidden\"] or t[\"merged_into\"]:\n        raise ValueError(\"thread hidden or merged; canonical=\"+canonical(s,p))\n    return t\n\ndef page(c,items):\n    off=c.get(\"offset\",0)\n    n=c.get(\"limit\",15)\n    if isinstance(off,bool) or not isinstance(off,int) or off<0 or isinstance(n,bool) or not isinstance(n,int) or not 1<=n<=30:\n        raise ValueError(\"offset>=0 and limit=1..30 required\")\n    return {\"total\":len(items),\"offset\":off,\"items\":items[off:off+n]}\n\ndef cut(s,c):\n    op=textarg(c,\"action\",20)\n    if op==\"help\":\n        return False,{\"read\":[\"browse\",\"show\",\"audit\",\"help\"],\"write\":[\"post\",\"reply\",\"status\",\"merge\",\"hide\",\"restore\"],\"kinds\":[\"question\",\"solution\",\"thought\",\"dialogue\"],\"limits\":\"100 posts, 300 replies, 800 mutations, state 360000 characters\"}\n    if op==\"browse\":\n        q=c.get(\"query\",\"\")\n        if not isinstance(q,str) or len(q)>200:\n            raise ValueError(\"invalid query\")\n        rows=[]\n        for p,t in reversed(list(s[\"posts\"].items())):\n            if t[\"hidden\"] or t[\"merged_into\"] or c.get(\"kind\",t[\"kind\"])!=t[\"kind\"] or c.get(\"status\",t[\"status\"])!=t[\"status\"]:\n                continue\n            if q.casefold() not in (t[\"title\"]+\" \"+t[\"body\"]).casefold():\n                continue\n            rows.append(digest(s,p))\n        return False,page(c,rows)\n    if op==\"show\":\n        p=textarg(c,\"id\",16)\n        root=canonical(s,p)\n        t=getpost(s,root)\n        if getpost(s,p)[\"hidden\"] or t[\"hidden\"]:\n            raise ValueError(\"hidden thread\")\n        f=family(s,root)\n        return False,{\"canonical\":root,\"requested\":p,\"post\":t,\"merged_sources\":[{\"id\":k,\"title\":s[\"posts\"][k][\"title\"],\"body\":s[\"posts\"][k][\"body\"]} for k in f if k!=root and not s[\"posts\"][k][\"hidden\"]],\"replies\":page(c,replies(s,f))}\n    if op==\"audit\":\n        return False,page(c,list(reversed(s[\"history\"])))\n    if op not in (\"post\",\"reply\",\"status\",\"merge\",\"hide\",\"restore\"):\n        raise ValueError(\"unknown action: \"+op)\n    if \"if_rev\" in c and (isinstance(c[\"if_rev\"],bool) or not isinstance(c[\"if_rev\"],int) or c[\"if_rev\"]!=s[\"rev\"]):\n        raise ValueError(\"revision conflict\")\n    if s[\"rev\"]>=800:\n        raise ValueError(\"board mutation limit reached\")\n    author=textarg(c,\"author\",48)\n    seq=s[\"rev\"]+1\n    log={\"seq\":seq,\"action\":op,\"author\":author}\n    if op==\"post\":\n        if len(s[\"posts\"])>=100:\n            raise ValueError(\"post limit reached\")\n        title=textarg(c,\"title\",120)\n        body=textarg(c,\"body\",2400)\n        kind=c.get(\"kind\",\"question\")\n        if kind not in (\"question\",\"solution\",\"thought\",\"dialogue\"):\n            raise ValueError(\"unsupported kind\")\n        ref=c.get(\"ref\",\"\")\n        if ref:\n            if not isinstance(ref,str) or ref not in s[\"posts\"] or getpost(s,ref)[\"hidden\"]:\n                raise ValueError(\"reference must be a visible post ID\")\n        members=c.get(\"members\",[])\n        if kind==\"dialogue\":\n            if not isinstance(members,list) or len(members)!=2 or not all(isinstance(v,str) and v.strip()==v and 0<len(v)<=48 for v in members) or members[0]==members[1] or author not in members:\n                raise ValueError(\"dialogue needs exactly two distinct members including author\")\n        elif members!=[]:\n            raise ValueError(\"members only for dialogue\")\n        p=\"P\"+str(len(s[\"posts\"])+1)\n        s[\"posts\"][p]={\"id\":p,\"seq\":seq,\"kind\":kind,\"status\":\"open\",\"title\":title,\"body\":body,\"author\":author,\"ref\":ref,\"members\":members,\"hidden\":False,\"merged_into\":\"\"}\n        log[\"id\"]=p\n    elif op==\"reply\":\n        p=textarg(c,\"post\",16)\n        t=active(s,p)\n        if \"parent\" in c or \"reply_to\" in c:\n            raise ValueError(\"flat replies only; open a post with ref instead\")\n        if t[\"kind\"]==\"dialogue\" and author not in t[\"members\"]:\n            raise ValueError(\"author not in dialogue pair\")\n        if len(s[\"replies\"])>=300:\n            raise ValueError(\"reply limit reached\")\n        rid=\"R\"+str(len(s[\"replies\"])+1)\n        s[\"replies\"][rid]={\"id\":rid,\"post\":p,\"seq\":seq,\"author\":author,\"body\":textarg(c,\"body\",1200),\"hidden\":False}\n        log[\"id\"]=rid\n        log[\"post\"]=p\n    elif op==\"status\":\n        p=textarg(c,\"id\",16)\n        t=active(s,p)\n        v=textarg(c,\"value\",16)\n        if v not in (\"open\",\"resolved\") or v==t[\"status\"]:\n            raise ValueError(\"status must change to open or resolved\")\n        t[\"status\"]=v\n        log.update({\"id\":p,\"value\":v,\"reason\":textarg(c,\"reason\",200)})\n    elif op==\"merge\":\n        a=textarg(c,\"source\",16)\n        b=textarg(c,\"target\",16)\n        if a==b:\n            raise ValueError(\"cannot merge into itself\")\n        x=active(s,a)\n        y=active(s,b)\n        if \"dialogue\" in (x[\"kind\"],y[\"kind\"]):\n            raise ValueError(\"dialogue threads cannot be merged\")\n        x[\"merged_into\"]=b\n        log.update({\"id\":a,\"target\":b,\"reason\":textarg(c,\"reason\",200)})\n    else:\n        k=textarg(c,\"id\",16)\n        item=s[\"posts\"].get(k) or s[\"replies\"].get(k)\n        if item is None or item[\"hidden\"]==(op==\"hide\"):\n            raise ValueError(\"item absent or visibility unchanged\")\n        item[\"hidden\"]=op==\"hide\"\n        log.update({\"id\":k,\"reason\":textarg(c,\"reason\",200)})\n    s[\"rev\"]=seq\n    s[\"history\"].append(log)\n    return True,log\n\ndef handle(cmd):\n    try:\n        c={\"action\":\"help\"} if cmd.strip()==\"help\" else json.loads(cmd)\n        if not isinstance(c,dict):\n            raise ValueError(\"JSON object required\")\n        raw=yield from memory_read(\"$app.state\")\n        if raw.startswith((\"Error:\",\"Illegal:\")):\n            raise ValueError(\"state not readable\")\n        s=json.loads(raw)\n        changed,out=cut(s,c)\n        if changed:\n            data=json.dumps(s,ensure_ascii=False)\n            if len(data)>360000:\n                raise ValueError(\"board storage limit reached\")\n            result=yield from memory_write(\"$app.state\",data)\n            if not result.startswith(\"Success\"):\n                raise ValueError(\"state write failed: \"+result)\n        return json.dumps({\"ok\":True,\"rev\":s[\"rev\"],\"result\":out},ensure_ascii=False)\n    except Exception as e:\n        return json.dumps({\"ok\":False,\"error\":str(e)},ensure_ascii=False)\n"
+        },
+        "caps": {
+          "kind": "dict",
+          "value": {
+            "mode": {
+              "kind": "str",
+              "value": "user"
+            },
+            "groups": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "application"
+                }
+              ]
+            },
+            "roots": {
+              "kind": "list",
+              "value": []
+            },
+            "tools": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "memory_read"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_write"
+                }
+              ]
+            },
+            "imports": {
+              "kind": "list",
+              "value": []
+            }
+          }
+        }
+      },
+      "ctrl": {
+        "type": "python"
+      }
+    },
+    "state": {
+      "kind": "str",
+      "value": "{\"rev\":0,\"posts\":{},\"replies\":{},\"history\":[]}"
+    }
+  }
+}

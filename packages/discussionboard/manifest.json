@@ -1,0 +1,9 @@
+{
+  "format": "avm.os-package",
+  "version": 1,
+  "name": "discussionboard",
+  "package_version": "1_0_0",
+  "description": "扁平讨论、引用分帖、双人对谈、可追溯整理和议题状态。",
+  "avm_entry": "program",
+  "avm_runtime": "command"
+}

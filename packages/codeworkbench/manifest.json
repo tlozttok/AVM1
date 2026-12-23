@@ -1,0 +1,9 @@
+{
+  "format": "avm.os-package",
+  "version": 1,
+  "name": "codeworkbench",
+  "package_version": "1_0_0",
+  "description": "代码协作工作台：版本化接口、依赖任务、提交证据、复核与交接",
+  "avm_entry": "program",
+  "avm_runtime": "command"
+}

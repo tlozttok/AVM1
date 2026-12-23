@@ -1,0 +1,80 @@
+{
+  "kind": "dict",
+  "value": {
+    "name": {
+      "kind": "str",
+      "value": "researchdesk"
+    },
+    "package_version": {
+      "kind": "str",
+      "value": "1_0_0"
+    },
+    "usage": {
+      "kind": "str",
+      "value": "发送 help 查看 JSON action；研究状态保存在 $app.state；仅人工登记，不联网。"
+    },
+    "program": {
+      "kind": "dict",
+      "value": {
+        "name": {
+          "kind": "str",
+          "value": "Research Desk"
+        },
+        "content": {
+          "kind": "str",
+          "value": "\"\"\"Research Desk: persistent evidence register and experiment notebook.\"\"\"\n_LIMIT = 200\n_STATE_LIMIT = 250000\n_MUTATIONS = (\n    \"project_add\", \"evidence_add\", \"hypothesis_add\", \"experiment_plan\",\n    \"experiment_result\", \"review_add\", \"conclusion_add\",\n)\n_KINDS = (\"project\", \"evidence\", \"hypothesis\", \"experiment\", \"review\", \"conclusion\")\n_PREFIX = {\"project\":\"P\", \"evidence\":\"E\", \"hypothesis\":\"H\",\n           \"experiment\":\"X\", \"review\":\"R\", \"conclusion\":\"C\"}\n\ndef _dump(obj):\n    return json.dumps(obj, ensure_ascii=False)\n\ndef _err(message):\n    return _dump({\"ok\":False, \"error\":str(message)})\n\ndef _text(d, key, maximum=2000, optional=False):\n    val = d.get(key, \"\")\n    if not isinstance(val, str):\n        raise ValueError(key + \" 必须是文本\")\n    val = val.strip()\n    if not val and not optional:\n        raise ValueError(\"缺少 \" + key)\n    if len(val) > maximum:\n        raise ValueError(key + \" 过长（上限 \" + str(maximum) + \" 字符）\")\n    return val\n\ndef _choice(d, key, values):\n    val = _text(d, key, 80)\n    if val not in values:\n        raise ValueError(key + \" 可选值: \" + \", \".join(values))\n    return val\n\ndef _record(state, ident, kind=None, project=None):\n    if not isinstance(ident, str):\n        raise ValueError(\"记录 ID 必须是字符串\")\n    obj = state[\"records\"].get(ident)\n    if obj is None or (kind is not None and obj[\"kind\"] != kind):\n        raise ValueError(\"未找到匹配记录 \" + ident)\n    if project is not None and obj[\"project\"] != project:\n        raise ValueError(\"不能引用其他课题记录 \" + ident)\n    return obj\n\ndef _refs(state, d, key, kind, project, min_items=0):\n    ids = d.get(key, [])\n    if not isinstance(ids, list) or len(ids) < min_items or len(ids) > 24:\n        raise ValueError(key + \" 需要 \" + str(min_items) + \"..24 个 ID 的数组\")\n    seen = []\n    for ident in ids:\n        _record(state, ident, kind, project)\n        if ident in seen:\n            raise ValueError(key + \" 内有重复 ID \" + ident)\n        seen.append(ident)\n    return seen\n\ndef _project(state, d):\n    ident = _text(d, \"project\", 40)\n    _record(state, ident, \"project\")\n    return ident\n\ndef _append(state, kind, project, fields):\n    if len(state[\"records\"]) >= _LIMIT:\n        raise ValueError(\"记录已达容量上限；请导出后建立另一个工作区\")\n    ident = _PREFIX[kind] + str(state[\"next_id\"])\n    state[\"next_id\"] += 1\n    record = {\"id\":ident, \"kind\":kind, \"project\":project or ident,\n              \"created_revision\":state[\"revision\"] + 1}\n    record.update(fields)\n    state[\"records\"][ident] = record\n    return record\n\ndef _mutate(state, action, d):\n    if action == \"project_add\":\n        return _append(state, \"project\", None, {\n            \"title\":_text(d,\"title\",200),\n            \"question\":_text(d,\"question\"),\n            \"scope\":_text(d,\"scope\",2000,True)\n        })\n    project = _project(state, d)\n    if action == \"evidence_add\":\n        return _append(state,\"evidence\",project,{\n            \"source_type\":_choice(d,\"source_type\",\n                (\"paper\",\"dataset\",\"code\",\"observation\",\"note\",\"other\")),\n            \"locator\":_text(d,\"locator\",500),\n            \"summary\":_text(d,\"summary\"),\n            \"limitations\":_text(d,\"limitations\"),\n            \"accessed\":_text(d,\"accessed\",100,True),\n            \"provenance\":\"operator_supplied_unverified\"\n        })\n    if action == \"hypothesis_add\":\n        return _append(state,\"hypothesis\",project,{\n            \"claim\":_text(d,\"claim\"),\n            \"test\":_text(d,\"test\"),\n            \"falsifier\":_text(d,\"falsifier\"),\n            \"basis\":_refs(state,d,\"basis\",\"evidence\",project)\n        })\n    if action == \"experiment_plan\":\n        hyp = _record(state,_text(d,\"hypothesis\",40),\"hypothesis\",project)\n        return _append(state,\"experiment\",project,{\n            \"hypothesis\":hyp[\"id\"],\n            \"title\":_text(d,\"title\",200),\n            \"method\":_text(d,\"method\"),\n            \"comparison\":_text(d,\"comparison\"),\n            \"metric\":_text(d,\"metric\"),\n            \"expected\":_text(d,\"expected\"),\n            \"protocol_version\":_text(d,\"protocol_version\",80,True),\n            \"status\":\"planned\"\n        })\n    if action == \"experiment_result\":\n        exp = _record(state,_text(d,\"experiment\",40),\"experiment\",project)\n        if exp[\"status\"] != \"planned\":\n            raise ValueError(\"实验已记录结果；如需复测请建立新计划\")\n        result = {\n            \"outcome\":_choice(d,\"outcome\",(\"observed\",\"failed\",\"inconclusive\")),\n            \"observation\":_text(d,\"observation\"),\n            \"deviation\":_text(d,\"deviation\"),\n            \"evidence\":_refs(state,d,\"evidence\",\"evidence\",project),\n            \"recorded_revision\":state[\"revision\"] + 1\n        }\n        exp[\"status\"] = \"recorded\"\n        exp[\"result\"] = result\n        return exp\n    if action == \"review_add\":\n        hyp = _record(state,_text(d,\"hypothesis\",40),\"hypothesis\",project)\n        experiments = _refs(state,d,\"experiments\",\"experiment\",project)\n        for ident in experiments:\n            exp = _record(state,ident,\"experiment\",project)\n            if exp[\"hypothesis\"] != hyp[\"id\"] or exp[\"status\"] != \"recorded\":\n                raise ValueError(\"复核只能引用该假设已记录结果的实验 \" + ident)\n        support = _refs(state,d,\"support\",\"evidence\",project)\n        contradict = _refs(state,d,\"contradict\",\"evidence\",project)\n        if any(e in contradict for e in support):\n            raise ValueError(\"同一证据不能同时作为支持与反对项；请拆分论据\")\n        verdict = _choice(d,\"verdict\",(\"supports\",\"challenges\",\"mixed\",\"insufficient\"))\n        if verdict != \"insufficient\" and not (experiments or support or contradict):\n            raise ValueError(\"非证据不足的判断须关联证据或已记录实验\")\n        if verdict == \"supports\" and not (support or experiments):\n            raise ValueError(\"支持判断缺少支持证据或实验\")\n        if verdict == \"challenges\" and not (contradict or experiments):\n            raise ValueError(\"反对判断缺少反证或实验\")\n        if verdict == \"mixed\" and not (experiments or (support and contradict)):\n            raise ValueError(\"混合判断需实验或两类相反证据\")\n        return _append(state,\"review\",project,{\n            \"hypothesis\":hyp[\"id\"], \"experiments\":experiments,\n            \"support\":support,\"contradict\":contradict,\n            \"verdict\":verdict,\n            \"reasoning\":_text(d,\"reasoning\"),\n            \"alternative\":_text(d,\"alternative\"),\n            \"next_check\":_text(d,\"next_check\"),\n            \"reviewer\":_text(d,\"reviewer\",120),\n            \"provenance\":\"operator_supplied_review\"\n        })\n    if action == \"conclusion_add\":\n        reviews = _refs(state,d,\"reviews\",\"review\",project,1)\n        return _append(state,\"conclusion\",project,{\n            \"reviews\":reviews, \"statement\":_text(d,\"statement\"),\n            \"uncertainty\":_text(d,\"uncertainty\"),\n            \"next_step\":_text(d,\"next_step\"),\n            \"status\":\"provisional\"\n        })\n    raise ValueError(\"未知写入操作\")\n\ndef _ordered(state, project=\"\", kind=\"\"):\n    result = []\n    for record in state[\"records\"].values():\n        if project and record[\"project\"] != project:\n            continue\n        if kind and record[\"kind\"] != kind:\n            continue\n        result.append(record)\n    return sorted(result, key=lambda item:item[\"created_revision\"])\n\ndef _summary(state, project):\n    records = _ordered(state,project)\n    counts = {k:0 for k in _KINDS}\n    hypotheses = []\n    conclusions = []\n    pending = []\n    for rec in records:\n        counts[rec[\"kind\"]] += 1\n        if rec[\"kind\"] == \"hypothesis\":\n            reviews = [r for r in records if r[\"kind\"] == \"review\"\n                       and r[\"hypothesis\"] == rec[\"id\"]]\n            latest = reviews[-1] if reviews else None\n            hypotheses.append({\n                \"id\":rec[\"id\"],\"claim\":rec[\"claim\"],\n                \"review_count\":len(reviews),\n                \"latest_review\":latest[\"id\"] if latest else None,\n                \"latest_verdict\":latest[\"verdict\"] if latest else \"unreviewed\"\n            })\n        if rec[\"kind\"] == \"experiment\" and rec[\"status\"] == \"planned\":\n            pending.append({\"id\":rec[\"id\"],\"title\":rec[\"title\"]})\n        if rec[\"kind\"] == \"conclusion\":\n            conclusions.append({\n                \"id\":rec[\"id\"],\"statement\":rec[\"statement\"],\n                \"uncertainty\":rec[\"uncertainty\"],\"next_step\":rec[\"next_step\"]\n            })\n    return {\"project\":_record(state,project,\"project\"),\"counts\":counts,\n            \"hypotheses\":hypotheses,\"pending_experiments\":pending,\n            \"conclusions\":conclusions,\"revision\":state[\"revision\"]}\n\ndef _query(state, action, d):\n    rev = state[\"revision\"]\n    if action == \"get\":\n        return {\"ok\":True,\"revision\":rev,\n                \"record\":_record(state,_text(d,\"id\",40))}\n    if action == \"summary\":\n        return {\"ok\":True,\"summary\":_summary(state,_project(state,d))}\n    project = _text(d,\"project\",40,True)\n    if project:\n        _record(state,project,\"project\")\n    kind = _text(d,\"kind\",30,True)\n    if kind and kind not in _KINDS:\n        raise ValueError(\"未知记录类型 \" + kind)\n    records = _ordered(state,project,kind)\n    if action == \"export\":\n        return {\"ok\":True,\"revision\":rev,\"records\":records,\n                \"provenance\":\"所有内容由使用者登记；未独立验证\"}\n    if action == \"search\":\n        query = _text(d,\"query\",250).casefold()\n        records = [r for r in records if query in _dump(r).casefold()]\n    elif action != \"list\":\n        raise ValueError(\"未知 action \" + action)\n    offset = d.get(\"offset\",0)\n    limit = d.get(\"limit\",20)\n    if (not isinstance(offset,int) or isinstance(offset,bool) or offset < 0\n        or not isinstance(limit,int) or isinstance(limit,bool)\n        or limit < 1 or limit > 50):\n        raise ValueError(\"offset 必须非负；limit 为 1..50 的整数\")\n    return {\"ok\":True,\"revision\":rev,\"total\":len(records),\n            \"offset\":offset,\"records\":records[offset:offset+limit]}\n\n_HELP = {\n    \"ok\":True,\"name\":\"researchdesk\",\"input\":\"JSON 对象 action；也接受 help/list\",\n    \"commands\":{\n      \"project_add\":\"title, question, [scope]\",\n      \"evidence_add\":\"project, source_type, locator, summary, limitations, [accessed]\",\n      \"hypothesis_add\":\"project, claim, test, falsifier, [basis]\",\n      \"experiment_plan\":\"project, hypothesis, title, method, comparison, metric, expected, [protocol_version]\",\n      \"experiment_result\":\"project, experiment, outcome(observed/failed/inconclusive), observation, deviation, [evidence]\",\n      \"review_add\":\"project, hypothesis, verdict(supports/challenges/mixed/insufficient), [experiments/support/contradict], reasoning, alternative, next_check, reviewer\",\n      \"conclusion_add\":\"project, reviews, statement, uncertainty, next_step\",\n      \"get\":\"id\",\"summary\":\"project\",\n      \"list\":\"[project], [kind], [offset], [limit]\",\n      \"search\":\"query, [project], [kind], [offset], [limit]\",\n      \"export\":\"[project], [kind]\"\n    },\n    \"notice\":\"证据、复核、结论皆为人工登记；本程序不联网，不替代同行评议。\"\n}\n\ndef handle(cmd):\n    cmd = cmd.strip()\n    if cmd == \"help\" or not cmd:\n        return _dump(_HELP)\n    if len(cmd) > 30000:\n        return _err(\"输入过长\")\n    try:\n        d = {\"action\":\"list\"} if cmd == \"list\" else json.loads(cmd)\n        if not isinstance(d,dict):\n            return _err(\"命令必须是 JSON 对象\")\n        action = _text(d,\"action\",40)\n        if action == \"help\":\n            return _dump(_HELP)\n        raw = yield from memory_read(\"$app.state\")\n        if not isinstance(raw,str) or raw.startswith((\"Error:\",\"Illegal:\")):\n            return _err(\"读取研究状态失败: \" + str(raw))\n        state = json.loads(raw)\n        if (not isinstance(state,dict) or state.get(\"schema\") != 1\n            or not isinstance(state.get(\"records\"),dict)\n            or not isinstance(state.get(\"revision\"),int)\n            or not isinstance(state.get(\"next_id\"),int)):\n            return _err(\"研究状态版本/结构不匹配\")\n        if action not in _MUTATIONS:\n            return _dump(_query(state,action,d))\n        expected = d.get(\"expected_revision\",state[\"revision\"])\n        if (not isinstance(expected,int) or isinstance(expected,bool)\n            or expected != state[\"revision\"]):\n            return _err(\"研究状态 revision 冲突；请重新查看记录后重试\")\n        record = _mutate(state,action,d)\n        state[\"revision\"] += 1\n        payload = _dump(state)\n        if len(payload) > _STATE_LIMIT:\n            return _err(\"研究状态过大；本次未写入\")\n        response = yield from memory_write(\"$app.state\",payload)\n        if not isinstance(response,str) or not response.startswith(\"Success\"):\n            return _err(\"提交失败: \" + str(response))\n        return _dump({\"ok\":True,\"revision\":state[\"revision\"],\n                      \"record\":record})\n    except (ValueError,KeyError,TypeError) as exc:\n        return _err(str(exc))\n"
+        },
+        "caps": {
+          "kind": "dict",
+          "value": {
+            "mode": {
+              "kind": "str",
+              "value": "user"
+            },
+            "roots": {
+              "kind": "list",
+              "value": []
+            },
+            "groups": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "application"
+                }
+              ]
+            },
+            "tools": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "memory_read"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_write"
+                }
+              ]
+            },
+            "imports": {
+              "kind": "list",
+              "value": []
+            },
+            "event_scopes": {
+              "kind": "list",
+              "value": []
+            }
+          }
+        }
+      },
+      "ctrl": {
+        "type": "python"
+      }
+    },
+    "state": {
+      "kind": "str",
+      "value": "{\"schema\": 1, \"revision\": 0, \"next_id\": 1, \"records\": {}}"
+    }
+  }
+}

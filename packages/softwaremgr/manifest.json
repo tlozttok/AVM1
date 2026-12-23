@@ -1,0 +1,10 @@
+{
+  "format": "avm.os-package",
+  "version": 1,
+  "name": "softwaremgr",
+  "package_version": "1_0_0",
+  "description": "AVM 声明式用户态软件管理服务（可信内核启动包）",
+  "avm_entry": "program",
+  "avm_runtime": "command",
+  "kernel_bootstrap": true
+}

@@ -1,0 +1,9 @@
+{
+  "format": "avm.os-package",
+  "version": 1,
+  "name": "townsim",
+  "package_version": "1_0_0",
+  "description": "离散小镇经济与居民生活模拟（可计划、推进、观察与复盘）",
+  "avm_entry": "program",
+  "avm_runtime": "command"
+}
