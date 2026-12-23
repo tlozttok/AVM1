@@ -183,6 +183,20 @@ class TestConversationFromAnyList:
 
 
 class TestConversationApi:
+    def test_program_batch_remains_one_input(self):
+        conv = Conversation()
+        conv.is_python = True
+        conv.user_batch.add_user_content("a = 1")
+        conv.user_batch.add_user_content("print(a)")
+        assert [m.content for m in conv.pending_messages()] == ["a = 1\n\nprint(a)"]
+
+    def test_repeated_input_preserves_duplicates_and_skips_empty_content(self):
+        conv = Conversation()
+        for text in ("same", "", "same"):
+            conv.user_batch.add_user_content(text)
+        assert [m.content for m in conv.pending_messages()] == ["same", "same"]
+        assert conv.messages == []
+
     def test_merge_system_messages(self):
         conv = Conversation.from_any_list([
             ("system", "s1"),

@@ -206,10 +206,13 @@ def _check_listen_event_args(args) -> Optional[str]:
     return None
 
 
-def _respond_error(conv: Conversation, call_id: str, exc: BaseException, *, hint: str = "") -> None:
+def _respond_error(conv: Conversation, call_id: str, exc: BaseException, *, suggest_make: bool = False) -> None:
     """错误响应统一出口：输入边界非法用 Illegal（改参数可重试），世界不配合用 Error。"""
     prefix = "Illegal" if isinstance(exc, IllegalOperationError) else "Error"
-    conv.user_batch.add_tool_response(f"{prefix}: {exc}{hint}", call_id)
+    text = f"{prefix}: {exc}"
+    if suggest_make and isinstance(exc, MemoryKeyNotFoundError) and conv.caps.tool_allowed("memory_make"):
+        text += "（可用 memory_make 创建）"
+    conv.user_batch.add_tool_response(text, call_id)
 
 
 
@@ -267,7 +270,7 @@ class MemoryReadInstruction(Instruction):
         try:
             content = core.unwrap(self.ref, for_llm=True, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
-            _respond_error(conv, self.call_id, e)
+            _respond_error(conv, self.call_id, e, suggest_make=True)
             return
         if not isinstance(content, str):
             conv.user_batch.add_tool_response(
@@ -317,10 +320,7 @@ class MemoryWriteInstruction(Instruction):
         try:
             address = core.mem.set(self.ref, content, space=conv.space())
         except _INSTRUCTION_ERRORS as e:
-            hint = ""
-            if isinstance(e, MemoryKeyNotFoundError) and conv.caps.tool_allowed("memory_make"):
-                hint = "。如需创建新节点，可用 memory_make"
-            _respond_error(conv, self.call_id, e, hint=hint)
+            _respond_error(conv, self.call_id, e, suggest_make=True)
             return
         _note_memory_write(core, conv, self.ref, content)
         facts = {"ref": self.ref, "content": content}
@@ -575,7 +575,7 @@ class CreateInstruction(Instruction):
                     "system_ref": {"type": "string", "description": "程序节点引用（ctrl.type=settingup/python）"},
                     "para_ref": {"type": "string", "description": "ctrl.type=para 的参数节点引用"},
                     "space_path": {"type": "string", "description": "相对创建者归属空间的空间路径（点号分隔，按空间名解析，不按 `$` 引用）；省略或空串表示同属当前空间"},
-                    "member_name": {"type": "string", "description": "目标空间中的局部成员名；省略时由内核生成"},
+                    "member_name": {"type": "string", "description": "目标空间中的局部成员名；省略时由系统生成"},
                 },
                 "required": ["system_ref", "para_ref"],
             }
@@ -641,7 +641,7 @@ class CreateSubInstruction(Instruction):
                     "user_ref": {"type": "string", "description": "承载用户消息的 str 节点引用"},
                     "para_ref": {"type": "string", "description": "ctrl.type=para 的参数节点引用"},
                     "space_path": {"type": "string", "description": "相对创建者归属空间的空间路径（点号分隔，按空间名解析，不按 `$` 引用）；省略或空串表示同属当前空间"},
-                    "member_name": {"type": "string", "description": "目标空间中的局部成员名；省略时由内核生成"},
+                    "member_name": {"type": "string", "description": "目标空间中的局部成员名；省略时由系统生成"},
                 },
                 "required": ["system_ref", "user_ref", "para_ref"],
             }
@@ -702,7 +702,7 @@ class SendInstruction(Instruction):
             "name": "send_instruction",
             "description": (
                 "按空间规范路径向已有对话投递内容，唤醒休眠的目标。目标可为一个路径字符串或路径数组。"
-                "投递确认仅表示送达，本对话继续执行，不等待答复。不能发给自身或隐藏的宿主对话，"
+                "投递确认仅表示送达，本对话继续执行，不等待答复。不能发给自身，"
                 "亚对话不能发给祖先。多播先检查全部目标，任一不存在或已关闭则整体不投。之后逐个投递，"
                 "单个目标被拦截或失败不影响其余目标。"
             ),
@@ -746,8 +746,8 @@ class SendInstruction(Instruction):
             ancestor = conv.parent
             while ancestor is not None:
                 if any(ancestor is target for target in resolved):
-                    self._reject(conv, "send_instruction 失败：亚对话不能向主对话发送消息，"
-                                       "只能用 create_sub 的返回通道", "Illegal")
+                    self._reject(conv, "send_instruction 失败：亚对话不能向祖先投递，"
+                                       "请在结束时直接返回结果", "Illegal")
                     return False
                 ancestor = ancestor.parent
         for target in resolved:
@@ -843,8 +843,8 @@ class CloseInstruction(Instruction):
         "function": {
             "name": "close_conversation",
             "description": (
-                "按空间规范路径关闭当前在任对话，可关闭自身。关闭后丢弃未执行批次，撤销该对话注册的监听与最终处理器。"
-                "用户态不能关闭内核态对话，亚对话不能关闭祖先。"
+                "按空间规范路径关闭当前在任对话，可关闭自身。关闭后丢弃未执行批次。"
+                "亚对话不能关闭祖先。"
             ),
             "parameters": {
                 "type": "object",
@@ -929,7 +929,7 @@ class ListenEventInstruction(Instruction):
                     "phase": {"type": "string", "enum": ["request", "result"],
                               "description": "final：事件阶段，省略为 request"},
                     "target": {"type": "string",
-                               "description": "final：收件投递的收件对话路径；省略表示调用者自己的收件槽位，只有内核态可指定他人"},
+                               "description": "final：收件投递的收件对话路径；省略表示调用者自己的收件槽位"},
                     "handler_ref": {"anyOf": [{"type": "string"}, {"type": "null"}],
                                     "description": "final：处理器内存引用；null 清除最终处理器"},
                     "params": {"type": "object", "description": "final：处理器参数"},

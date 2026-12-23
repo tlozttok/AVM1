@@ -133,3 +133,18 @@ def test_shutdown_budget_charges_and_resets():
     assert scheduler.shutdown_budget == 0
     assert scheduler.shutdown_idle_handed is False
     assert scheduler.activation_instructions == 0
+
+
+def test_wake_keeps_existing_ready_position():
+    scheduler, _ = _scheduler()
+    scheduler.restore_schedule(None, [1, 2], [3])
+
+    scheduler.wake(1)
+    assert scheduler.schedule_state() == {
+        "active": None, "ready": [1, 2], "dormant": [3],
+    }
+
+    scheduler.wake(3)
+    assert scheduler.schedule_state() == {
+        "active": None, "ready": [1, 2, 3], "dormant": [],
+    }

@@ -52,6 +52,40 @@ class TestSchemaFiltering:
 
 
 class TestDispatchAuthorization:
+    def test_missing_paths_do_not_advertise_unavailable_creation(self):
+        core, conv = _core()
+        core.mem["ws"] = MetaDict(data={})
+        conv.caps = Capability(mode="user", roots={"work": ("ws",)},
+                               tools=["memory_read", "memory_write"])
+        for ref in ("$work.missing", "$work.missing.child"):
+            for tool, extra in (("memory_read", {}), ("memory_write", {"content": "v"})):
+                text = _call(core, conv, tool, {"ref": ref, **extra})
+                assert text.startswith("Error:") and "missing" in text
+                assert "memory_make" not in text and "$MEM" not in text
+        assert "missing" not in core.mem["ws"]
+
+    def test_restricted_operation_does_not_expose_handler_error(self):
+        core, conv = _core()
+        core.mem["x"] = "old"
+        core.mem["h"] = MetaDict(data={"content": "def handle(view):\n    raise RuntimeError('boom')"},
+                                 ctrl={"type": "handler"})
+        response = core.events.listen_event(
+            conv, {"action": "final", "op": "memory_write", "handler_ref": "$MEM.h"},
+        )
+        assert response == "最终处理器已更新", response
+        conv.caps = Capability(tools=["memory_write"])
+        text = _call(core, conv, "memory_write", {"ref": "$MEM.x", "content": "new"})
+        assert text == "Success set: $MEM.x"
+        assert "RuntimeError" not in text and "boom" not in text
+        assert core.mem["x"] == "new"
+
+    def test_restricted_close_error_does_not_suggest_unreadable_roots(self):
+        core, conv = _core()
+        conv.caps = Capability(mode="user", roots={}, tools=["close_conversation"])
+        text = _call(core, conv, "close_conversation", {"target": "missing"})
+        assert text.startswith("Error:") and "不存在" in text
+        assert "$MEM" not in text
+
     def test_calling_ungranted_tool_denied(self):
         core, conv = _core()
         core.mem["ws"] = MetaDict(data={})

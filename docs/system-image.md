@@ -22,8 +22,8 @@ python -m avm.image <image.json>
 | `security` | 否 | 权限段：只含根注册表 `roots`（见下文） |
 | `init` | 否 | 启动对话配置（缺省时不启动任何对话） |
 | `persist_to` | 否 | 运行结束后内存写回路径（相对镜像文件所在目录） |
-| `journal_to` | 否 | 回合级效果日志路径（JSONL；相对镜像文件所在目录）。声明后每个提交回合追加一条紧凑 JSON 记录，是持久化的依据；启动时按启动模式重放（`resume` 续代际，`reboot`/`reset` 归档当前日志并开新代际）。同步策略由 `meta.journal_sync` / `meta.journal_sync_turns` 控制。记录格式显式版本化，旧版本记录拒绝读取并提示 `reset` |
-| `snapshot_to` | 否 | 重启快照路径（相对镜像文件所在目录）。正常退出（`run()` 返回或运行者选择退出）时写一份；启动时按启动模式读取或归档。快照格式 `version=6`，旧版本拒绝恢复并提示 `reset`。`resume`/`reboot` 没有可读快照时拒绝启动，不静默退回冷启动 |
+| `journal_to` | 否 | 回合级效果日志路径（JSONL；相对镜像文件所在目录）。声明后每个提交回合追加一条紧凑 JSON 记录，是持久化的依据；启动时按启动模式重放（`resume` 续代际，`reboot`/`reset` 归档当前日志并开新代际）。同步策略由 `meta.journal_sync` / `meta.journal_sync_turns` 控制。记录格式显式版本化（当前 `v=6`），旧版本记录拒绝读取并提示 `reset` |
+| `snapshot_to` | 否 | 重启快照路径（相对镜像文件所在目录）。正常退出（`run()` 返回或运行者选择退出）时写一份；启动时按启动模式读取或归档。快照格式 `version=7`，旧版本拒绝恢复并提示 `reset`。`resume`/`reboot` 没有可读快照时拒绝启动，不静默退回冷启动 |
 
 ## mem 节点格式
 

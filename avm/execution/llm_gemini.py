@@ -162,7 +162,7 @@ class GeminiAdapter:
             else:
                 contents.append({"role": role, "parts": parts})
 
-        for message in conversation.messages:
+        for message in conversation.messages_with_pending():
             if message.role == "system":
                 if message.content:
                     systems.append(message.content)
@@ -185,15 +185,6 @@ class GeminiAdapter:
             if message.role != "assistant":
                 continue
             append_content("model", self._assistant_parts(message, dropped))
-        for response in conversation.user_batch.tool_responses:
-            name = names_by_call.get(response.tool_call_id) or response.tool_call_id
-            append_content("user", [{"functionResponse": {
-                "name": name,
-                "response": {"result": response.content},
-            }}])
-        user_content = conversation.user_batch.get_user_content()
-        if user_content:
-            append_content("user", [{"text": user_content}])
 
         values = para.to_dict()
         request = {"contents": contents}

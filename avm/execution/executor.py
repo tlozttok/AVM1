@@ -9,7 +9,7 @@
 import json
 from typing import Optional, Protocol, runtime_checkable
 
-from ..types import AssistantMessage, Conversation, reasoning_part, tool_call_part
+from ..types import AssistantMessage, Conversation, message_to_api_dict, reasoning_part, tool_call_part
 
 
 @runtime_checkable
@@ -32,10 +32,7 @@ def assemble_messages(conversation: Conversation) -> list:
     历史 + 待发工具响应 + 待发用户内容；两个执行器原本各写一遍。
     """
     messages = conversation.to_api_messages()
-    messages.extend(conversation.user_batch.to_tool_messages())
-    user_content = conversation.user_batch.get_user_content()
-    if user_content:
-        messages.append({"role": "user", "content": user_content})
+    messages.extend(message_to_api_dict(msg) for msg in conversation.pending_messages())
     return messages
 
 
@@ -47,11 +44,7 @@ def commit_round(conversation: Conversation, result="", tool_calls=None,
     `assistant` 给出时直接提交这条 IR 消息（流式路径用）；否则按 chat 投影
     参数构造一条（非流式路径与 PLM 用）。
     """
-    user_content = conversation.user_batch.get_user_content()
-    for resp in conversation.user_batch.tool_responses:
-        conversation.append_tool_message(resp.content, resp.tool_call_id)
-    if user_content:
-        conversation.append_user_message(user_content)
+    conversation.messages.extend(conversation.pending_messages())
     if assistant is not None:
         conversation.append_message(assistant)
         return

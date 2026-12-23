@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from avm.execution.executor import commit_round
 from avm.core import Core, _instruction_registry
 from avm.image import load_image
 from avm.execution.python_server import PYTHON_TOOL_SPECS, create_plm
@@ -22,12 +23,7 @@ class MockLMU:
 
     def exec(self, conversation, para):
         self.calls.append(para)
-        for resp in conversation.user_batch.tool_responses:
-            conversation.append_tool_message(resp.content, resp.tool_call_id)
-        user_content = conversation.user_batch.get_user_content()
-        if user_content:
-            conversation.append_user_message(user_content)
-        conversation.append_assistant_message(self.text)
+        commit_round(conversation, self.text)
         return self.text, [], conversation
 
 

@@ -732,6 +732,18 @@ class Conversation:
         self.messages.append(message)
         self._api_cache = None
 
+    def pending_messages(self) -> List[Message]:
+        """本轮待提交的消息，工具响应在前，每次非空投递各占一条。"""
+        batch = self.user_batch
+        # PLM 按整批执行一段程序。逐条分派会使前一段的工具调用被下一段覆盖。
+        contents = [batch.get_user_content()] if self.is_python else batch.user_contents
+        return [*batch.tool_responses, *(UserMessage(text) for text in contents if text)]
+
+    def messages_with_pending(self):
+        """供各模型接口按同一顺序读取历史和本轮输入，不提前提交。"""
+        yield from self.messages
+        yield from self.pending_messages()
+
     def append_user_message(self, content: str) -> None:
         """添加用户消息"""
         self.append_message(UserMessage(role=Role.CMD.value, content=content))

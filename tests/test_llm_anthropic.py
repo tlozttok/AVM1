@@ -89,6 +89,15 @@ STREAM_EVENTS = [
 
 
 class TestAnthropicRequest:
+    def test_deliveries_follow_tool_result_as_separate_blocks(self):
+        conv = _history()
+        conv.user_batch.add_user_content("a\n\nb")
+        conv.user_batch.add_user_content("c")
+        adapter = AnthropicAdapter(client=_client([], []))
+        blocks = adapter._build_request(conv, _para())["messages"][-1]["content"]
+        assert blocks[0]["type"] == "tool_result"
+        assert blocks[1:] == [{"type": "text", "text": "a\n\nb"}, {"type": "text", "text": "c"}]
+
     def test_request_rendering(self):
         captured = []
         adapter = AnthropicAdapter(client=_client([], captured))

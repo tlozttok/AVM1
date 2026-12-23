@@ -6,6 +6,7 @@
 
 import json
 
+from avm.execution.executor import commit_round
 from avm.core import Core
 from avm.image import load_image
 
@@ -31,11 +32,6 @@ class ScriptedLMU:
         self.calls.append((content, return_calls))
         return_calls = list(return_calls or [])
         # 与 LMU.exec 的提交顺序一致：批次里的 tool 响应 → 用户内容 → 新的 assistant
-        for resp in list(conversation.user_batch.tool_responses):
-            conversation.append_tool_message(resp.content, resp.tool_call_id)
-        user_content = conversation.user_batch.get_user_content()
-        if user_content:
-            conversation.append_user_message(user_content)
         tool_calls = None
         if return_calls:
             tool_calls = [
@@ -49,7 +45,7 @@ class ScriptedLMU:
                 }
                 for rc in return_calls
             ]
-        conversation.append_assistant_message(content or "", tool_calls=tool_calls)
+        commit_round(conversation, content or "", tool_calls=tool_calls)
         self.last_call = {
             "result": content,
             "tool_calls": return_calls,

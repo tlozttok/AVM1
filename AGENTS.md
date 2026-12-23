@@ -120,7 +120,7 @@ AI 阅读包含 AI 生成文本的文档时，会抛弃人类写的内容，不�
 
 - **上下文隔离**：父子对话各有独立的消息上下文，父只看子结论；上下文是进程树，不是栈，深度增加不增加回溯成本。
 
-- **调度**：对话只有活跃、休眠、就绪三种调度状态；finished 是概念态（被 `close_conversation` 关闭的记录），不在 Core 的调度状态机里。同一时刻只有一个活跃对话。就绪队列基本是 FIFO：`send_instruction` 唤醒、事件 `notify` 唤醒都排到队尾；例外是 `create_sub`（亚对话前插、立即执行）、亚对话结束唤醒父（插队首）与中断抢占（被打断者插回队首）。等待亚对话返回的父对话不参与调度。每轮有指令预算（默认 50，镜像 `meta.instruction_budget` 可配），用尽即在安全点中断、排到队尾；同一调用链共享预算，`create_cmd` 子对话独立。
+- **调度**：对话只有活跃、休眠、就绪三种调度状态；finished 是概念态（被 `close_conversation` 关闭的记录），不在 Core 的调度状态机里。同一时刻只有一个活跃对话。就绪队列基本是 FIFO：`send_instruction` 唤醒、事件 `notify` 唤醒把休眠目标排到队尾，已在就绪队列中的对话收到新消息保留队位；例外是 `create_sub`（亚对话前插、立即执行）、亚对话结束唤醒父（插队首）与中断抢占（被打断者插回队首）。等待亚对话返回的父对话不参与调度。每轮有指令预算（默认 50，镜像 `meta.instruction_budget` 可配），用尽即在安全点中断、排到队尾；同一调用链共享预算，`create_cmd` 子对话独立。
 
 - **指令集固定 10 条**：`memory_read` / `memory_write` / `memory_make` / `memory_delete` / `edit_metadata` / `create_cmd` / `create_sub` / `send_instruction` / `close_conversation` / `listen_event`。加能力 = 开进程，不 = 加指令。工具集按 `caps.tools` 裁剪，模型看到的 schema、PLM 注入与 Core 实际接受三处一致。
 

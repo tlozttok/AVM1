@@ -74,6 +74,24 @@ def _service(chunks=None, *, observer=None):
 
 
 class TestChatStreaming:
+    def test_delivery_boundaries_in_request_and_committed_history(self):
+        service = _service([_chunk(content="ok"), _chunk(finish="stop")], observer=lambda e: None)
+        conv = _conv()
+        conv.append_assistant_message("", tool_calls=[{
+            "type": "function", "id": "c1", "function": {"name": "memory_read", "arguments": "{}"},
+        }])
+        conv.user_batch.add_tool_response("result", "c1")
+        conv.user_batch.add_user_content("first\n\nparagraph")
+        conv.user_batch.add_user_content("second")
+        service.exec(conv, _para())
+        sent = service.chat._client.chat.completions.calls[0]["messages"]
+        assert sent[-3:] == [
+            {"role": "tool", "tool_call_id": "c1", "content": "result"},
+            {"role": "user", "content": "first\n\nparagraph"},
+            {"role": "user", "content": "second"},
+        ]
+        assert conv.to_api_messages()[:-1] == sent
+
     def test_stream_assembles_parts_events_and_last_call(self):
         events = []
         service = _service([

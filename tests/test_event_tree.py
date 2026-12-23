@@ -367,6 +367,24 @@ def test_observe_update_preserves_other_notify_target():
     assert view["node"]["notify"] == b.path
 
 
+def test_event_notify_keeps_ready_recipient_position():
+    core, root = _core()
+    a = _user(core, "a")
+    b = _user(core, "b")
+    _h(core, "notify", "def handle(view):\n    return {'notify': ['more']}\n")
+    _add(core, root, "memory_write.result", "notify", "observe",
+         "$MEM.handlers.notify", notify_to=a.path)
+    core.mem["out"] = "old"
+    core.wake(a.uid)
+    core.wake(b.uid)
+    before = core.ready_ids()
+
+    _write(core, root, "x")
+
+    assert list(a.user_batch.user_contents) == ["more"]
+    assert core.ready_ids() == before
+
+
 def test_failed_apply_keeps_removed_node_log():
     core, root = _core()
     _h(core, "h", "def handle(view):\n    return {}\n")

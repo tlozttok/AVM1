@@ -76,12 +76,9 @@ class Scheduler:
     # ------------------------------------------------------------------
 
     def wake(self, uid: str) -> None:
-        """唤醒：从休眠/就绪中摘掉后，排到就绪队列末尾。"""
-        if uid in self._dormant_cids:
-            self._dormant_cids.remove(uid)
-        if uid in self._ready_cids:
-            self._ready_cids.remove(uid)
-        self._ready_cids.append(uid)
+        """新就绪者排尾。已在等待执行的对话收到新消息时保留队位。"""
+        self.remove_dormant(uid)
+        self.add_ready(uid)
 
     def prioritize(self, uid: str) -> None:
         """插队：从休眠摘掉后放到就绪队列最前。"""

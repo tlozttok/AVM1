@@ -310,7 +310,7 @@ class TestMemoryDelete:
         _call(core, conv, "memory_make", {"ref": "$MEM", "key": "d", "mem_type": "dict"})
         _call(core, conv, "memory_make", {"ref": "$MEM.d", "key": "x", "mem_type": "str"})
         _call(core, conv, "memory_delete", {"ref": "$MEM.d"})
-        assert "非空容器不能删除" in _responses(conv)[-1][0] and "内核态对话" in _responses(conv)[-1][0]
+        assert "非空容器不能删除" in _responses(conv)[-1][0] and "内核态对话" not in _responses(conv)[-1][0]
         assert core.mem["d"]["x"] == ""
 
     def test_root_mount_and_device_space_are_refused(self):

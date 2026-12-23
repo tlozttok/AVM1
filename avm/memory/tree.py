@@ -731,14 +731,14 @@ class Memory:
             size = len(node.to_dict()) if isinstance(node, MetaDict) else len(node)
             if size > 0:
                 raise VMMemoryError(
-                    f"非空容器不能删除：{ref}（整棵子树删除保留给内核态对话，尚未实现）"
+                    f"非空容器不能删除：{ref}（整棵子树删除尚未实现）"
                 )
             return "dict"
         if isinstance(node, (list, MetaList)):
             size = len(node.to_list()) if isinstance(node, MetaList) else len(node)
             if size > 0:
                 raise VMMemoryError(
-                    f"非空容器不能删除：{ref}（整棵子树删除保留给内核态对话，尚未实现）"
+                    f"非空容器不能删除：{ref}（整棵子树删除尚未实现）"
                 )
             return "list"
         return "str"
