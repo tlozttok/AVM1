@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import tempfile
 from pathlib import Path
 
@@ -294,6 +295,19 @@ class TestDestinationBoundaries:
         core, _device, _root = mounted
         with pytest.raises(VMMemoryError, match="相对 root"):
             _write(core, "$MEM.case", "/tmp/escape.json")
+
+    @pytest.mark.skipif(os.name != "nt", reason="Windows 的根、盘符和 UNC 路径语义")
+    @pytest.mark.parametrize("file", [
+        r"\tmp\escape.json",
+        "C:/escape.json",
+        "C:escape.json",
+        "//server/share/escape.json",
+    ])
+    def test_windows_rooted_paths_are_rejected(self, mounted, file):
+        core, _device, root = mounted
+        with pytest.raises(VMMemoryError, match="相对 root"):
+            _write(core, "$MEM.case", file)
+        assert not (root / "escape.json").exists()
 
     def test_dotdot_is_rejected(self, mounted):
         core, _device, _root = mounted

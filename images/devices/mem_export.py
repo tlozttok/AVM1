@@ -19,8 +19,8 @@
 - **不跟随链接、不读取设备**：中间经过 `LinkNode` 报错；源节点本身是 `LinkNode` 时
   原样导出成 `{"kind": "link", "target": ...}`。这样导出不会阻塞在设备的读接口上，
   也不会因为链接产生副作用。
-- **落点关在 root 内**：`file` 必须是相对 root 的路径；拒绝绝对路径、`..` 段、
-  解析后越出 root 的符号链接。父目录按需创建，目标是已存在目录时拒绝。
+- **落点关在 root 内**：`file` 必须是相对 root 的路径；拒绝带根、盘符或 UNC
+  起点的路径、`..` 段、解析后越出 root 的符号链接。父目录按需创建，目标是已存在目录时拒绝。
 - **原子替换**：先写同目录临时文件（权限 0600），fsync 后 `os.replace`；失败时清理
   临时文件，旧文件与 `last` 都不变。
 - **子路径只读**：除根地址的导出命令外，子路径写入一律 `MemoryTypeError`。
@@ -116,7 +116,7 @@ class MemExportDevice(MemoryDevice):
         if "\n" in text or "\r" in text:
             raise VMMemoryError("mem_export 的 file 不能含换行")
         rel = Path(text)
-        if rel.is_absolute():
+        if rel.anchor:
             raise VMMemoryError(f"mem_export 的 file 必须是相对 root 的路径：{text!r}")
         if any(part == ".." for part in rel.parts):
             raise VMMemoryError(f"mem_export 的 file 不允许 .. 段：{text!r}")
@@ -340,7 +340,7 @@ class MemExportDevice(MemoryDevice):
             "mem_export.export：向 $MEM.mem_export 写入一个 JSON 对象触发导出\n"
             '  例：{"source": "$MEM.case", "file": "case/2026-11-27.json"}\n'
             "  source 必填：$MEM.<段>...，不能是 $MEM 根；链接节点原样导出、不跟随\n"
-            "  file 必填：相对 root 的路径；拒绝绝对路径、.. 与越出 root 的符号链接\n"
+            "  file 必填：相对 root 的路径；拒绝带根、盘符或 UNC 的路径、.. 与越出 root 的符号链接\n"
             "  只接受 source 与 file 两个键；成功后可读 $MEM.mem_export.last"
         )
 
@@ -362,6 +362,6 @@ class MemExportDevice(MemoryDevice):
             "写入（触发导出，内容是一个 JSON 对象）：\n"
             '  {"source":"$MEM.case","file":"case/2026-11-27.json"}\n'
             "  source：$MEM.<段>...，不能是 $MEM 根；按内存树逐段走，链接节点原样导出、不跟随\n"
-            "  file：相对 root 的路径；拒绝绝对路径、.. 与越出 root 的符号链接；父目录按需创建\n"
+            "  file：相对 root 的路径；拒绝带根、盘符或 UNC 的路径、.. 与越出 root 的符号链接；父目录按需创建\n"
             "输出：单文件显式节点 JSON（与镜像 mem 段同格式），meta/ctrl 保留；原子替换。\n"
         )
