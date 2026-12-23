@@ -7,6 +7,8 @@
 
 import json
 import time
+import uuid
+from weakref import WeakKeyDictionary
 from typing import Optional
 
 from openai import OpenAI
@@ -30,6 +32,8 @@ class LMU:
         self._base_url = base_url
         self._headers = headers
         self._timeout = timeout
+        self._go_session_namespace = uuid.uuid4()
+        self._go_unregistered_sessions = WeakKeyDictionary()
         self.last_call: Optional[dict] = None  # 最近一次 API 调用全文（供监测器写全文文件）
         self.last_request: Optional[dict] = None  # 最近一次请求的 model/messages（流式服务拼 last_call 用）
 
@@ -91,6 +95,24 @@ class LMU:
             out[k] = v
         return out
 
+    def _request_params(self, conversation: Conversation, para: MetaDict) -> dict:
+        params = self._filter_api_params(para.to_dict())
+        # Go needs per-conversation routing affinity, not a global client header.
+        # Only the explicitly configured official endpoint gets these headers.
+        if (self._base_url or "").rstrip("/") == "https://opencode.ai/inference/go/openai/v1":
+            if conversation.uid is not None:
+                session = uuid.uuid5(self._go_session_namespace, conversation.uid).hex
+            else:
+                session = self._go_unregistered_sessions.get(conversation)
+                if session is None:
+                    session = uuid.uuid4().hex
+                    self._go_unregistered_sessions[conversation] = session
+            params["extra_headers"] = {
+                "x-opencode-session": "ses_" + session,
+                "User-Agent": "AVM1",
+            }
+        return params
+
     def _parse_tool_args(self, tool_call, return_calls: list):
         call_id = tool_call.id
         try:
@@ -125,7 +147,7 @@ class LMU:
     def exec(self, conversation: Conversation, para: MetaDict):
         messages = assemble_messages(conversation)
 
-        extra_para = self._filter_api_params(para.to_dict())
+        extra_para = self._request_params(conversation, para)
         use_tool = para.get("use_tool")
         tools = build_tools(conversation)
         model = para.get("model", "gpt-4")
@@ -198,7 +220,7 @@ class LMU:
     def stream(self, conversation: Conversation, para: MetaDict):
         """流式调用 chat completions，逐条产出规范事件（不提交历史）。"""
         messages = assemble_messages(conversation)
-        extra_para = self._filter_api_params(para.to_dict())
+        extra_para = self._request_params(conversation, para)
         use_tool = para.get("use_tool")
         tools = build_tools(conversation)
         model = para.get("model", "gpt-4")
