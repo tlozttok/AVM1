@@ -15,17 +15,23 @@ export function useEventStream(): EventStream {
 
   useEffect(() => {
     const source = new EventSource('/api/events')
-    source.onopen = () => setConnected(true)
+    let epoch = 0
+    source.onopen = () => {
+      epoch++
+      setConnected(true)
+    }
     source.onerror = () => setConnected(false)
     source.onmessage = (ev: MessageEvent<string>) => {
       let frame: SseFrame
       try {
         frame = JSON.parse(ev.data) as SseFrame
       } catch {
+        epoch++
         setFrames((s) => noteFrame(s, `收到无法解析的帧：${ev.data.slice(0, 120)}`))
         return
       }
-      setFrames((s) => reduceFrame(s, frame))
+      const connection = epoch
+      setFrames((s) => reduceFrame(s, frame, connection))
     }
     return () => source.close()
   }, [])

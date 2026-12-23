@@ -170,10 +170,13 @@ def build(port: int, host: str, tick: float) -> None:
     shell.name = "shell"
     _dormant(core, shell)
 
-    # 由 shell 创建的子对话：列表里平铺显示，只在小字里标父路径（不画成树）
+    # 由 shell 创建的子对话：空间树按归属路径投影，创建关系 parent 不决定树位置。
+    # 直接改归属字段是为了让 e2e 有嵌套空间可看；运行期字段由 Core 在登记时补齐。
     helper = core.start("你是 shell 拉起的子对话，按脚本回声。", "", "$MEM.model_params")
     helper.name = "helper"
     helper.parent = shell
+    helper.home_space = ("services",)
+    helper.member_name = "helper"
     _dormant(core, helper)
 
     # 长跑用例：收到指令后连续跑若干轮，够 e2e 点「暂停」并观察操作员接管。

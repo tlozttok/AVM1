@@ -29,20 +29,34 @@ test('首屏：顶栏空闲、资源栏、命令台默认 shell、系统日志�
   await expect(page.getByTestId('topbar-status')).toContainText('空闲（等待操作员）')
   await expect(page.getByTestId('topbar-active')).toHaveText('—')
 
-  // 左栏：对话树与内存树都在
+  // 左栏：对话空间树与内存树都在
   await expect(page.getByTestId('conversation-list')).toContainText('init')
   await expect(page.getByTestId('conversation-list')).toContainText('shell')
-  // 由 shell 创建的子对话平铺成独立一行（不缩进成树），父路径只作小字标注
   await expect(page.getByTestId('conversation-list')).toContainText('helper')
-  await expect(page.getByTestId('conversation-parent').first()).toContainText('←')
-  const helperUid = (
-    await (await page.request.get('/api/state')).json() as { conversations: { uid: string; name: string | null }[] }
-  ).conversations.find((conv) => conv.name === 'helper')?.uid
+  const conversations = (
+    await (await page.request.get('/api/state')).json() as { conversations: ConversationRow[] }
+  ).conversations
+  const helperUid = conversations.find((conv) => conv.name === 'helper')?.uid
+  const shellUid = conversations.find((conv) => conv.name === 'shell')?.uid
   expect(helperUid).toBeTruthy()
-  const helperPad = await page.getByTestId(`conversation-item-${helperUid}`).evaluate(
+  expect(shellUid).toBeTruthy()
+  // 空间树按归属路径投影：helper 在 services 下（比根成员 shell 缩进更深），
+  // 不按 create_cmd 的 parent 关系挂在 shell 下面
+  const services = page.locator('[data-testid="conversation-space"][data-space-path="services"]')
+  await expect(services).toBeVisible()
+  const helperRow = page.getByTestId(`conversation-item-${helperUid}`)
+  const helperPad = await helperRow.evaluate(
     (el) => getComputedStyle(el).paddingLeft,
   )
-  expect(helperPad).toBe('8px')
+  const shellPad = await page.getByTestId(`conversation-item-${shellUid}`).evaluate(
+    (el) => getComputedStyle(el).paddingLeft,
+  )
+  expect(helperPad).not.toBe(shellPad)
+  await expect(page.getByTestId('conversation-parent')).toHaveCount(0)
+  await services.click()
+  await expect(helperRow).toHaveCount(0)
+  await services.click()
+  await expect(helperRow).toBeVisible()
   const tree = page.getByTestId('memory-tree')
   await expect(tree).toContainText('programs')
   await expect(tree.locator('[data-ref="$MEM.alias"]')).toContainText('→ $MEM.note')

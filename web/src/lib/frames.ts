@@ -37,6 +37,8 @@ export const LOG_KIND_LABEL: Record<LogKind, string> = {
 }
 
 export interface LogEntry {
+  /** 仅在同一段连续的 SSE 连接内关联事件。 */
+  epoch?: number
   id: string
   kind: LogKind
   seq: number | null
@@ -148,7 +150,7 @@ function entryFromFrame(frame: Exclude<SseFrame, { type: 'schedule' }>): LogEntr
   }
 }
 
-export function reduceFrame(state: FrameState, frame: SseFrame): FrameState {
+export function reduceFrame(state: FrameState, frame: SseFrame, epoch = 0): FrameState {
   if (frame.type === 'schedule') {
     return { ...state, schedule: frame.data }
   }
@@ -168,7 +170,7 @@ export function reduceFrame(state: FrameState, frame: SseFrame): FrameState {
       detail: null,
     })
   }
-  added.push(entryFromFrame(frame))
+  added.push({ ...entryFromFrame(frame), epoch })
   return {
     ...state,
     entries: trim([...state.entries, ...added], state.limit),

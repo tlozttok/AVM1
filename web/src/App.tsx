@@ -7,6 +7,7 @@ import { useIoStream } from './api/useIoStream'
 import type { DevicesResponse, DeviceInfo, MemoryNode, MemoryResponse } from './api/types'
 import CommandDeck from './components/CommandDeck'
 import DebugDrawer, { type DrawerTab } from './components/DebugDrawer'
+import EventRail from './components/EventRail'
 import LoginGate from './components/LoginGate'
 import NodeWorkbench from './components/NodeWorkbench'
 import ResourceRail from './components/ResourceRail'
@@ -22,6 +23,7 @@ export type Selection =
   | { kind: 'node'; ref: string; node: MemoryNode }
 
 const LOCATE_TIMEOUT_MS = 8000
+const WIDE_PANEL = '(min-width: 1200px)'
 
 function isMemoryChange(tool: string | null | undefined): boolean {
   return tool !== null && tool !== undefined &&
@@ -29,7 +31,7 @@ function isMemoryChange(tool: string | null | undefined): boolean {
 }
 
 /**
- * 面板装配：顶栏状态 + 左资源栏 + 中工作台 + 底部系统日志条 + 底部调试抽屉。
+ * 面板装配：顶栏状态 + 左资源栏 + 中工作台 + 右事件栏 + 底部系统日志条与调试抽屉。
  *
  * 主入口是命令台：默认选中 shell，发送即投递并让出执行权；对象操作在节点工作台
  * 按「节点类型 / ctrl.type / 设备」三个区域呈现；调试能力全部收在默认收起的抽屉里。
@@ -50,10 +52,17 @@ export default function App() {
   const [traySelected, setTraySelected] = useState<string | null>(null)
   const [copyNote, setCopyNote] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [eventsOpen, setEventsOpen] = useState(() => window.matchMedia(WIDE_PANEL).matches)
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('raw')
   const [needLogin, setNeedLogin] = useState(false)
   const seenSeq = useRef(0)
   const autoSelected = useRef(false)
+  useEffect(() => {
+    const wide = window.matchMedia(WIDE_PANEL)
+    const resize = () => setEventsOpen(wide.matches)
+    wide.addEventListener('change', resize)
+    return () => wide.removeEventListener('change', resize)
+  }, [])
   const toastTimer = useRef<number | null>(null)
 
   const refreshMemory = useCallback(async () => {
@@ -106,8 +115,7 @@ export default function App() {
   const status = deriveSystemStatus(state, conversations)
   const selectedCid = selection.kind === 'conversation' ? selection.uid : null
   const selectedRef = selection.kind === 'node' ? selection.ref : null
-  const selectedMessages =
-    selectedCid === null ? 0 : (conversations.find((conv) => conv.uid === selectedCid)?.messages ?? 0)
+  const selectedConversation = conversations.find((conv) => conv.uid === selectedCid)
 
   // 首次拿到 state 后默认选中名字为 shell 的对话（若镜像创建了它）；没有时留在空态。
   useEffect(() => {
@@ -231,11 +239,12 @@ export default function App() {
 
   return (
     <div className="console-app">
-      <TopBar state={state} status={status} onRefresh={refresh} />
+      <TopBar state={state} status={status} onRefresh={refresh}
+        eventsOpen={eventsOpen} onToggleEvents={() => setEventsOpen((open) => !open)} />
       {stateError ? <div className="console-banner is-warn">状态轮询失败：{stateError}</div> : null}
       {deviceError ? <div className="console-banner is-warn">设备清单失败：{deviceError}</div> : null}
       {copyNote ? <div className="console-toast" data-testid="copy-toast">{copyNote}</div> : null}
-      <div className="console-body">
+      <div className="console-body" data-events-open={eventsOpen}>
         <ResourceRail
           conversations={guestConversations}
           selectedCid={selectedCid}
@@ -286,6 +295,15 @@ export default function App() {
             </div>
           )}
         </main>
+        {eventsOpen && (
+          <EventRail
+            frames={frames}
+            connected={eventsConnected}
+            path={selectedConversation?.path ?? null}
+            memoryRef={selectedRef}
+            onClose={() => setEventsOpen(false)}
+          />
+        )}
       </div>
       <SystemLogBar entries={io.entries} connected={io.connected} onClear={io.clear} />
       <DebugDrawer
@@ -300,7 +318,7 @@ export default function App() {
         devices={devices}
         conversations={guestConversations}
         selectedCid={selectedCid}
-        selectedMessageCount={selectedMessages}
+        selectedMessageCount={selectedConversation?.messages ?? 0}
         tray={tray}
         traySelected={activeTrayValue}
         copyNote={copyNote}

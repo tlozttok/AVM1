@@ -7,6 +7,8 @@ interface Props {
   state: State | null
   status: SystemStatus
   onRefresh: () => void
+  eventsOpen: boolean
+  onToggleEvents: () => void
 }
 
 function recoveryText(state: State | null): string {
@@ -19,7 +21,7 @@ function recoveryText(state: State | null): string {
 }
 
 /** 顶栏：单一状态语义 + 生命周期按钮。状态判定在 lib/systemStatus.ts。 */
-export default function TopBar({ state, status, onRefresh }: Props) {
+export default function TopBar({ state, status, onRefresh, eventsOpen, onToggleEvents }: Props) {
   const [confirm, setConfirm] = useState<'shutdown' | 'force' | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -59,6 +61,8 @@ export default function TopBar({ state, status, onRefresh }: Props) {
       <span className="topbar-meta">输出 seq <b>{state?.io?.output.next_seq ?? '—'}</b></span>
       <span className="topbar-meta" data-testid="topbar-recovery">{recoveryText(state)}</span>
       <span className="spacer" />
+      <button type="button" data-testid="toggle-events" aria-expanded={eventsOpen}
+        onClick={onToggleEvents}>事件栏</button>
       {status.phase === 'api-paused' ? (
         <button
           type="button"

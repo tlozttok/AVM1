@@ -235,12 +235,6 @@ button.danger {
   padding: 0 6px 8px;
 }
 
-.rail-group {
-  padding: 6px 6px 2px;
-  font-size: 10.5px;
-  color: var(--fg-muted);
-}
-
 .rail-row {
   display: flex;
   align-items: center;
@@ -276,11 +270,6 @@ button.danger {
 .rail-path {
   color: var(--fg-muted);
   font-size: 10.5px;
-}
-
-.rail-parent {
-  color: var(--fg-dim, #6f6f6f);
-  font-size: 10px;
 }
 
 .rail-meta {
@@ -338,6 +327,49 @@ button.danger {
 
 .conv-dot.is-finished {
   background: var(--line);
+}
+
+/* 对话空间树：空间行只做展开/折叠，成员行沿用上面的 rail-row。 */
+.conv-space {
+  cursor: pointer;
+}
+
+.conv-space .rail-name {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.conv-space:hover .rail-name {
+  color: var(--fg);
+}
+
+.conv-twist {
+  flex: 0 0 12px;
+  width: 12px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--fg-muted);
+  font-size: 10px;
+  text-align: center;
+}
+
+.conv-twist:hover:not(:disabled) {
+  background: none;
+  color: var(--fg);
+}
+
+.conv-twist-empty {
+  cursor: default;
+}
+
+.conv-kind {
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--fg-muted);
+  font-size: 9.5px;
+  flex: 0 0 auto;
 }
 
 /* 内存树 */
