@@ -236,7 +236,7 @@ Core 内置只读信息设备：`$MEM.conversations`（对话列表与单对话�
 - 宿主独占的 PLM（不在对话可见的 `plm` 列表里）→ 统一回 `Illegal: 操作被外部原因拒绝`，不创建对话；拒绝理由只写 stderr（对话不接触宿主/调试实现）；
 - `system_ref` 指向 `settingup` 程序 → `llm.source == "api"` 时 `model` 必须在 `models` 里，取不到清单时只记 stderr 不拦；`para` 缺 `model` 与上游清单无关，一律 `Illegal:`。
 
-漏网的错配（例如创建后把 para 的 `model` 改坏）由 `_get_executor` 兜底：它现在在 `advance_conversation` 的 `try` 之内，会留下监测帧再上抛。
+漏网的错配（例如创建后把 para 的 `model` 改坏或删掉 para）在推进时由 `_get_para` / `_get_executor` 发现：尚未选择执行器的 Python 对话抛 `ConversationConfigError`，由 `advance_conversation` 记为 `last_error.category="config_invalid"` 并跳过该对话（普通对话转休眠，亚对话向父对话补错误响应后删除），不再结束进程。已经持有执行器的 Python 对话（宿主绑定的操作员、已缓存的 PLM 执行器）不再按参数选择实现，不因 para 失效而跳过。LLM 对话在运行期 para 缺失或类型错误时仍回退 `model="gpt-4"`。
 
 ## 对话能力与权限
 
@@ -481,6 +481,7 @@ PLM 代码运行在受限环境：安全 builtins 白名单 + AST 检查（双�
 ### 分支与候选
 
 - 请求根来源角色为 `bus`/`process`，结果根来源角色为 `bus`/`observe`。`bus` 无处理器，原样把事件发给下级；`process` 看请求事件（`role/op/stage/source/target/facts/values/flags/params`），可返回 `{}`、`{"values":?, "flags":?}` 或 `{"drop": true}`；`observe` 看结果事件，可返回 `{}` 或 `{"notify": [非空字符串...]}`。`process`/`observe` 也可更新自己的事件副本供下级继续使用。
+- 处理器不能访问内存树或设备，所需事实由 Core 在派发前解包进视图：`target` 内存目标带 `exists` / `node_type` / `meta` / `ctrl` / `status`，`memory_make` 与列表末尾追加（`.-1`）另带 `parent` / `key_exists`，`memory_delete` 的摘要描述被删节点（中间段跟随链接、最终段不跟随）；对话目标带 `path` / `display_name` / `mode` / `groups` / `is_sub` / `is_python` / `parent_path` / `state` / `para_ref` / `tools` / `event_scopes`；设备目标只标 `node_type="device"` / `status="device"` / `exists=null`，不调用设备方法。`facts` 在请求参数之外带派生事实：创建类有 `program`（类型、名称、声明能力与候选子对话能力）/ `para`（`model` / `api` / `provider`）/ `home_space`，`create_sub` 另有 `user_content`；`edit_metadata` 结果有 `value`（get）或 `old_value`（set / del）；`close_conversation` 结果有 `dropped`；`listen_event final` 请求有 `handler` 与 `target_conversation`。结果 target 对 `memory_make` / `memory_write` / `edit_metadata` 重新解包，对 `memory_read` / `memory_delete` / `close_conversation` 沿用请求时快照。视图不含 canonical 内存路径与 `uid`，请求阶段不预读节点正文或设备内容。
 - 同一父来源下的兄弟节点互不影响：一个 `process` 改写只进入自己的分支和下级，不改父事件、兄弟姐妹或原文；需要串联改写就把节点挂成下级。`order` 只决定遍历次序。
 - 每个成功分支的候选记在最终处理器视图的 `branches` 中：请求分支候选是沿该分支得到的 `{values, flags}`；结果分支候选是沿该分支产生的通知列表。失败或 `drop` 的分支没有候选。节点可以继续给下级挂节点。
 - `scope` 按事件来源/目标与 `target.kind=self`（按节点所有者解析）筛选进入分支的事件；`access`/`attach`/`allow_roles`/`child_window`/`can_republish` 控制可发现、可挂接与可见范围，规则与当前节点/所有者权限一致。`notify_to` 是 `observe` 节点的通知目标空间路径；普通对话省略时是自身，内核态可指定其他路径。通知只在成功提交后交付，不作为提问投递、不产生事件。
@@ -515,7 +516,7 @@ PLM 代码运行在受限环境：安全 builtins 白名单 + AST 检查（双�
 ### 持久化与观测
 
 - 事件配置版本为 2，保存节点（含处理器代码/导入快照）、访问结构、`next_listener_id` 与最终处理器表；与对话一样随快照（`event_config`）和日志（完整 `event_config_replace` 效果）持久化。恢复只替换配置，不运行处理器、不重放通知。旧监听器配置、旧 `listeners` 快照段、旧事件配置版本与旧日志记录版本都拒绝恢复，不迁移。
-- `$MEM.listeners` 与旧控制动作、旧 `bind`/`policy`/评分器均不存在；观测用 `listen_event action=query` 和控制台只读 `/api/listeners`（返回根、最终处理器与展平节点摘要，节点摘要不含处理器代码）。`last_turn.events` 记录请求/结果轨迹（`event_id`、`event_type`、`phase`、`action`、`source/target`、`facts/values/flags`、`final`、`branches`；结果记录含 `notifications`），`source`/`target` 不含内部 uid。
+- `$MEM.listeners` 与旧控制动作、旧 `bind`/`policy`/评分器均不存在；观测用 `listen_event action=query` 和控制台只读 `/api/listeners`（返回根、最终处理器与展平节点摘要，节点摘要不含处理器代码）。`last_turn.events` 记录请求/结果轨迹（`event_id`、`event_type`、`phase`、`action`、`source/target`、`facts/values/flags`、`final`、`branches`；结果记录含 `notifications`），`source`/`target` 不含内部 uid；目标摘要随轨迹记录。
 - 事件瞬时；行为日志只在运行期。设备自改事件与设备 `after_event` 钩子尚未接入事件层。
 
 ### 内核信息与控制设备

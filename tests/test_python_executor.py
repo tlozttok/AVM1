@@ -1,7 +1,5 @@
 """Python 执行器接入 Core 的集成测试：创建计算器对话 → 发送表达式 → 返回结果"""
 
-import pytest
-
 from avm.core import Core
 from avm.types import MetaDict
 
@@ -108,11 +106,8 @@ def test_python_conversation_wrong_model_rejected_at_creation():
     assert call_id == "cc"
 
 
-def test_python_conversation_model_changed_after_creation_records_frame():
-    """漏网路径：创建后把 para 的 model 改成非法值，第一次推理仍会抛，但留监测帧。
-
-    两个查找已移进 advance_conversation 的 try（问题 1 的位置修复）。
-    """
+def test_python_conversation_model_changed_after_creation_skips():
+    """创建后把 para 的 model 改成非法值：记录监测帧与配置失败，跳过该对话。"""
     core, root = _setup()
     core.lmu = MockLMU([
         (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params", "member_name": "calc"}}], None),
@@ -126,8 +121,81 @@ def test_python_conversation_model_changed_after_creation_records_frame():
     core.monitor.record_baseline(core)
     before = len(core.monitor.frames())
     core.set_active(calc.uid)
-    with pytest.raises(ValueError, match="PLM_REGISTRY"):
-        core.advance_conversation()
+    core.advance_conversation()
     frames = core.monitor.frames()
     assert len(frames) == before + 1, "错误应当留下监测帧"
     assert "PLM_REGISTRY" in frames[-1].lmu["error"]
+    assert calc.last_api_error["category"] == "config_invalid"
+    assert "PLM_REGISTRY" in calc.last_api_error["message"]
+    assert calc.uid in core.dormant_ids()
+
+
+def test_python_conversation_missing_para_skips_and_schedules_next():
+    """运行期删掉 para：跳过该对话，不结束进程，其他就绪对话继续被调度。"""
+    core, root = _setup()
+    core.lmu = MockLMU([
+        (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params", "member_name": "calc"}}], None),
+    ])
+    core.advance_conversation()
+    calc = core.get_conversation_by_path("calc")
+    other = core.build_conversation("$MEM.calc_program", "$MEM.calc_params", root, is_sub=False)
+    core.scheduler.add_ready(other.uid)
+    core.mem.delete("$MEM.calc_params.model")
+    core.mem.delete("$MEM.calc_params")
+
+    core.monitor.record_baseline(core)
+    before = len(core.monitor.frames())
+    core.set_active(calc.uid)
+    core.advance_conversation()
+
+    assert calc.last_api_error["category"] == "config_invalid"
+    assert "$MEM.calc_params" in calc.last_api_error["message"]
+    assert calc.uid in core.dormant_ids()
+    assert core.active_conversation_id() == other.uid
+    assert len(core.monitor.frames()) == before + 1
+
+
+def test_sub_conversation_missing_para_answers_parent_and_is_removed():
+    """亚对话的 para 失效：父对话收到错误响应，亚对话从运行表删除。"""
+    core, root = _setup()
+    core.mem["task"] = "1 + 1"
+    core.lmu = MockLMU([
+        (None, [{"call_id": "cs", "cmd_type": "create_sub", "args": {
+            "system_ref": "$MEM.calc_program", "user_ref": "$MEM.task",
+            "para_ref": "$MEM.calc_params"}}], None),
+    ])
+    core.advance_conversation()
+    sub = next(c for c in core._live_by_uid.values() if c.is_sub)
+    assert core.active_conversation_id() == sub.uid
+    core.mem.delete("$MEM.calc_params.model")
+    core.mem.delete("$MEM.calc_params")
+
+    core.advance_conversation()
+
+    assert sub.uid not in core._live_by_uid
+    responses = [r for r in root.user_batch.tool_responses if r.tool_call_id == "cs"]
+    assert responses and responses[0].content.startswith("Error: 亚对话（")
+    assert "对话配置失效" in responses[0].content
+    assert core.active_conversation_id() == root.uid
+
+
+def test_run_loop_survives_missing_para_in_ready_conversation():
+    """core.run() 调度到 para 已删除的 Python 对话：跳过它并返回，不抛异常。"""
+    core, root = _setup()
+    core.lmu = MockLMU([
+        (None, [{"call_id": "cc", "cmd_type": "create_cmd", "args": {"system_ref": "$MEM.calc_program", "para_ref": "$MEM.calc_params", "member_name": "calc"}}], None),
+    ])
+    core.advance_conversation()
+    calc = core.get_conversation_by_path("calc")
+    core.mem.delete("$MEM.calc_params.model")
+    core.mem.delete("$MEM.calc_params")
+    core.lmu = MockLMU([
+        (None, [{"call_id": "si", "cmd_type": "send_instruction", "args": {"target": "calc", "content": "1 + 1"}}], None),
+        ("done", [], None),
+    ])
+
+    core.run()
+
+    assert calc.last_api_error["category"] == "config_invalid"
+    assert calc.uid in core.dormant_ids()
+    assert core.active_conversation_id() is None

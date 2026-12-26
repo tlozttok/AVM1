@@ -209,6 +209,16 @@ class TestThroughCore:
         assert channel.kinds() == ["tool_call", "tool_result"]
         assert "$MEM.x" in channel.of("tool_result")[0]["content"]
 
+    def test_panel_without_model_params_is_not_skipped(self):
+        """宿主绑定的操作员执行器不按 para 选择实现；空 Core 缺 $MEM.model_params 不应跳过面板。"""
+        core, panel, channel = self._panel([{"end": True}])
+
+        core.advance_conversation()
+
+        assert panel.last_api_error is None
+        assert panel.uid in core.dormant_ids()
+        assert core.active_conversation_id() is None
+
     def test_action_enters_the_event_stream_under_panel_identity(self):
         core, panel, channel = self._panel([
             {"tool": "memory_write", "arguments": {"ref": "$MEM.x", "content": "hi"}},
@@ -221,7 +231,10 @@ class TestThroughCore:
         assert writes[0]["source"]["path"] == panel.path and writes[0]["source"]["mode"] == "kernel"
         assert "uid" not in writes[0]["source"]
         assert writes[1]["source"]["path"] == panel.path
-        assert writes[1]["target"] == {"kind": "memory", "ref": "$MEM.x"}
+        assert writes[1]["target"]["kind"] == "memory"
+        assert writes[1]["target"]["ref"] == "$MEM.x"
+        assert writes[1]["target"]["node_type"] == "str"
+        assert writes[1]["target"]["exists"] is True
 
     def test_unknown_tool_name_is_reported_to_the_runner(self, capsys):
         """面板能造出模型造得出的输入，包括未知工具名。

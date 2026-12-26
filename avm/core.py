@@ -17,7 +17,7 @@ from .capabilities import (
 )
 from .exceptions import (
     IllegalOperationError, VMMemoryError, APIError, PLMProcessError,
-    RunnerStop, KernelPanic,
+    ConversationConfigError, RunnerStop, KernelPanic,
 )
 from .execution.api_errors import (
     CONTEXT_LIMIT,
@@ -1767,6 +1767,18 @@ class Core:
                     uid=conv.uid,
                 )
                 return
+            except ConversationConfigError as e:
+                # 配置在推进时失效（运行中删掉 para、恢复后 para 类型不对、模型不在注册表）：
+                # 这是该对话的错误，不结束进程。重复跳过会让它每次被唤醒时再失败。
+                self.monitor.record(self, error=e, last_call=self._last_call_for(executor))
+                remember_failure(conv, {
+                    "category": "config_invalid",
+                    "message": str(e),
+                    "status_code": None,
+                    "context_limit": None,
+                })
+                self._skip_conversation(conv, reason=f"对话配置失效，已跳过该对话：{e}")
+                return
             except Exception as e:
                 self.monitor.record(self, error=e, last_call=self._last_call_for(executor))
                 raise
@@ -1871,7 +1883,7 @@ class Core:
         plm_service = self.services.plm
         if conv.is_python:
             if not isinstance(model, str) or model not in plm_service.available(self.plms):
-                raise ValueError(
+                raise ConversationConfigError(
                     f"Python 对话 {conv.path} 的 model {model!r} 不在 PLM_REGISTRY 中"
                     f"（可用: {plm_service.available(self.plms)}）"
                 )
@@ -1915,16 +1927,28 @@ class Core:
     def _get_para(self, conv: Conversation):
         """按对话自己的 para_ref 读取模型调用参数（缺省用 Core.para_ref）"""
         para_ref = getattr(conv, "para_ref", None) or self.para_ref
+        # 已绑定或已缓存的执行器不再按 model 选择实现（宿主绑定的操作员也一样）；
+        # 参数失效只影响尚未选择执行器的对话。
+        needs_config = conv.is_python and conv.uid not in self._executors
         try:
             para = self.unwrap(para_ref, for_llm=False)
             if not isinstance(para, MetaDict) or (para.get_ctrl() or {}).get("type") != "para":
+                if needs_config:
+                    raise ConversationConfigError(
+                        f"Python 对话 {conv.path} 的 para_ref {para_ref} 不是 "
+                        "ctrl.type='para' 的 dict 节点"
+                    )
                 # 类型检查补全：指向的节点不是 para 节点时不再静默使用；回退默认参数并提示运行者
                 _report_tool_error(
                     conv,
                     f"para_ref {para_ref} 不是 ctrl.type='para' 的 dict 节点，回退默认参数（model=gpt-4）",
                 )
                 para = MetaDict(data={"model": "gpt-4"})
-        except VMMemoryError:
+        except VMMemoryError as e:
+            if needs_config:
+                raise ConversationConfigError(
+                    f"Python 对话 {conv.path} 的 para {para_ref} 无法读取：{e}"
+                ) from e
             para = MetaDict(data={"model": "gpt-4"})
         return para
 

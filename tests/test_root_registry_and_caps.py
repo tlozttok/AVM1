@@ -160,7 +160,10 @@ class TestRuntimeRootRegistry:
         })
         results = [e for e in seen if e["event_type"] == "memory_write" and e["phase"] == "result"]
         assert results
-        assert results[-1]["target"] == {"kind": "memory", "ref": "$MEM.control"}
+        assert results[-1]["target"]["kind"] == "memory"
+        assert results[-1]["target"]["ref"] == "$MEM.control"
+        assert results[-1]["target"]["node_type"] == "device"
+        assert results[-1]["target"]["status"] == "device"
         assert "root_registry" not in results[-1]["facts"]
 
 

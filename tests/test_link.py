@@ -243,8 +243,11 @@ class TestEventTransparency:
         MemoryReadInstruction("tc", 0, {"ref": "$MEM.alias"}).execute(core, root)
         req = [e for e in core._turn_events if e["event_type"] == "memory_read" and e["phase"] == "request"][-1]
         res = [e for e in core._turn_events if e["event_type"] == "memory_read" and e["phase"] == "result"][-1]
-        assert req["target"] == {"kind": "memory", "ref": "$MEM.alias"}
-        assert res["target"] == {"kind": "memory", "ref": "$MEM.alias"}
+        assert req["target"]["kind"] == "memory"
+        assert req["target"]["ref"] == "$MEM.alias"
+        assert req["target"]["node_type"] == "str"
+        assert req["target"]["exists"] is True
+        assert res["target"] == req["target"]
 
     def test_alias_result_facts_do_not_expose_real_target(self):
         core = Core()

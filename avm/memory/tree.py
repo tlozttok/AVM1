@@ -231,6 +231,53 @@ class Memory:
             path = list(value)
         return self.resolve_path(path, for_llm=for_llm, space=space)
 
+    def peek(self, ref: str, space: Optional[AddressSpace] = None, *,
+             follow_final: bool = True):
+        """只读查看引用最终落到的节点；不调用设备方法，不改状态。
+
+        返回值：
+        - ("node", node)：内存树数据节点（链接已跟随；follow_final=False 时最终段不跟随，
+          与删除的定位规则一致：中间段跟随链接，最终段指向待删的链接/数据节点）
+        - ("device", mount, remainder)：路径落在设备空间（未向设备询问剩余段）
+        - ("missing", None)：路径不存在
+
+        根名/引用语法错误、根目标无效、链接中断或成环等仍按现有规则抛异常。
+        """
+        split = self.split_path(ref, space=space)
+        if split[0] == "device":
+            mount, remainder = split[1], list(split[2])
+            device = self._devices.get(mount)
+            if not (follow_final and device is not None and getattr(device, "is_link", False)):
+                return ("device", mount, remainder)
+            followed = device.follow_links(remainder, seen_links=[mount])
+            if followed[0] == "device":
+                return ("device", followed[1], list(followed[2]))
+            segments = list(followed[1])
+        else:
+            segments = list(split[1])
+        if follow_final:
+            target = self._walk_links(segments)
+            if target[0] == "device":
+                return ("device", target[2], list(target[3]))
+            real = list(target[1])
+            if not target[2]:
+                return ("missing", None)
+            node: Any = self._data
+            for key in real:
+                node = node[nodes.index_key(node, key)]
+            return ("node", node)
+        if not segments:
+            return ("node", self._data)
+        try:
+            resolved = self._resolve_delete_path(ref, segments, space)
+            container = self._walk_to_container(ref, resolved)
+            node, _address, _index = self._locate_delete_child(
+                ref, container, segments[-1], resolved
+            )
+        except (MemoryKeyNotFoundError, MemoryIndexOutOfRangeError):
+            return ("missing", None)
+        return ("node", node)
+
     def resolve_path(self, path: list, for_llm: bool = False, space: Optional[AddressSpace] = None,
                      seen_links: Optional[list] = None) -> Any:
         """公开入口：解析路径。

@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass, field
 
 from ..exceptions import IllegalOperationError
-from . import contracts, handlers, schema
+from . import contracts, handlers, payload, schema
 from .finalizers import FinalizerTable, slot_key
 from .logs import BehaviorLogs, MAX_QUERY
 from .runner import ProcessorRunner
@@ -33,6 +33,7 @@ class PreparedRequest:
     result_finalizers: object
     finalizer_target_uid: object
     actor_uid: str
+    space: object = None
 
 
 class EventSystem:
@@ -339,6 +340,7 @@ class EventSystem:
         event_id = f"evt-{occurrence}-request"
         source = self.source_of(conv)
         target_desc = self._make_target(target_kind, target, target_uid, target_name)
+        space = space if space is not None else conv.space()
         try:
             init_values = schema.default_values(op, values or {})
         except ValueError as e:
@@ -346,6 +348,9 @@ class EventSystem:
         facts = copy.deepcopy(facts or {})
         if not isinstance(facts, dict):
             raise IllegalOperationError("facts 必须是对象")
+        target_desc, facts = payload.enrich_request(
+            self._core, op, conv, target_desc, facts, space
+        )
         raw_event = {
             "op": op, "stage": "request", "source": source, "target": target_desc,
             "facts": facts, "values": init_values, "flags": {},
@@ -375,7 +380,7 @@ class EventSystem:
             target=target_desc, facts=facts, values=values_out, flags=flags_out,
             final=final_info, branches=trace, result_tree=frozen_tree,
             result_finalizers=frozen_finalizers, finalizer_target_uid=finalizer_target,
-            actor_uid=conv.uid,
+            actor_uid=conv.uid, space=space,
         )
         self._trace_request(prep, "allow" if allowed else ("reject" if final_info.get("decision") == "reject" else "error"), error)
         return prep
@@ -407,10 +412,12 @@ class EventSystem:
             return None
         occurrence = prep.event_id.split("-")[1] if "-" in prep.event_id else "0"
         result_event_id = f"evt-{occurrence}-result"
-        result_target = copy.deepcopy(target) if target is not None else copy.deepcopy(prep.target)
+        result_target, result_facts = payload.enrich_result(
+            self._core, prep, target, facts
+        )
         result_event = {
             "op": prep.op, "stage": "result", "source": copy.deepcopy(prep.source),
-            "target": result_target, "facts": copy.deepcopy(facts or {}),
+            "target": result_target, "facts": copy.deepcopy(result_facts),
             "values": {}, "flags": copy.deepcopy(prep.flags),
         }
         trace = []
@@ -461,7 +468,7 @@ class EventSystem:
             "action": "result",
             "source": contracts.public_source(prep.source),
             "target": contracts.public_target(result_target),
-            "facts": copy.deepcopy(facts or {}),
+            "facts": copy.deepcopy(result_facts),
             "flags": copy.deepcopy(prep.flags),
             "final": copy.deepcopy(final_info),
             "branches": copy.deepcopy(trace),

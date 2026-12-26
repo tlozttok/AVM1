@@ -32,7 +32,8 @@ create_cmd   create_sub    send_instruction  close_conversation  listen_event
   "op": "memory_write",
   "stage": "request",
   "source": {"name": "helper", "path": "helper", "mode": "kernel", "groups": []},
-  "target": {"kind": "memory", "ref": "$MEM.a.b"},
+  "target": {"kind": "memory", "ref": "$MEM.a.b", "exists": true,
+             "node_type": "str", "meta": null, "ctrl": {}, "status": "ok"},
   "facts": {"ref": "$MEM.a.b"},
   "values": {"content": "x"},
   "flags": {}
@@ -40,8 +41,9 @@ create_cmd   create_sub    send_instruction  close_conversation  listen_event
 ```
 
 - `source`：发起本次操作（请求事件）或原操作发起者（结果事件）的对话摘要，字段为 `name` / `path` / `mode` / `groups`。
-- `target`：目标描述。内存目标为 `{"kind": "memory", "ref": "<请求引用>"}`；对话目标为 `{"kind": "conversation", "path": "<规范路径>", "name": "<路径>"}`；`listen_event` 目标为 `{"kind": "event_tree", "op": "listen_event"}`。
-- `facts`：只读描述数据（请求参数或结果事实）。
+- `target`：目标摘要，由内核在事件派发前解包（处理器不能访问内存树或设备）。内存目标带 `ref`（请求引用）、`exists`、`node_type`（`str` / `dict` / `list` / `link` / `device`）、`meta`、`ctrl`、`status`（`ok` / `missing` / `device` / `invalid` / `unavailable`）；`memory_make` 另带 `parent`（父容器摘要，含自己的 `ref`）与 `key_exists`；列表末尾追加（`memory_make` 的 `key="-1"` 或 `memory_write` 的 `.-1`）同样带 `parent` / `key_exists` 且目标不存在。`memory_delete` 的摘要描述被删节点（中间段跟随链接，最终段不跟随）。设备目标的 `node_type="device"`、`status="device"`、`exists=null`，内核不调用设备方法，设备内容留在设备操作边界。
+- 对话目标带 `path`（规范空间路径）、`display_name`、`mode`、`groups`、`is_sub`、`is_python`、`parent_path`、`state`、`para_ref`、`tools`、`event_scopes`；`name` 仍是目标路径文本。`listen_event` 目标为 `{"kind": "event_tree", "op": "listen_event"}`。视图不含 `uid`。
+- `facts`：只读描述数据：请求参数与内核算出的派生事实；结果事件给提交后的效果事实。目标摘要只给元数据与结构，不预读节点正文；设备内容不进入请求视图。
 - `values`：本操作可改写字段的字符串值；只有指定操作的指定字段可被 `process` 节点改写（见下）。
 - `flags`：数据字段，默认 `{}`；`process` 分支可以设置。`flags` 是普通数据，不是权限依据。
 
@@ -54,25 +56,29 @@ create_cmd   create_sub    send_instruction  close_conversation  listen_event
 | `memory_make` | `<ref>.<key>`（`ref="$MEM"` 时为 `$MEM.<key>`） | facts `{ref, key, mem_type}` |
 | `memory_delete` | 原 `ref` | facts `{ref}` |
 | `edit_metadata` | 原 `ref` | facts `{ref, type, key}`；`type=set` 时 values `{value}` |
-| `create_cmd` | `system_ref` | facts `{system_ref, para_ref, space_path, member_name}` |
-| `create_sub` | `system_ref` | facts `{system_ref, user_ref, para_ref, space_path, member_name}` |
+| `create_cmd` | `system_ref` | facts `{system_ref, para_ref, space_path, member_name, program, para, home_space}` |
+| `create_sub` | `system_ref` | 同上并加 `user_ref`、`user_content` |
 | `send_instruction` | 每个收件人一条：`conversation` | facts `{target}`；values `{content}` |
 | `close_conversation` | 被关闭对话：`conversation` | facts `{target}` |
-| `listen_event`（仅 `apply`/`final`） | `event_tree` | facts `{action, changes}` 或 `{action, op, phase, target, handler_ref}` |
+| `listen_event`（仅 `apply`/`final`） | `event_tree` | facts `{action, changes}` 或 `{action, op, phase, target, handler_ref}`；`final` 另加 `handler`（处理器节点摘要或 `null`），`op=send_instruction` 时加 `target_conversation` |
+
+`create_cmd` / `create_sub` 的派生事实：`program` 含 `type`、`name`、`caps_decl`（程序声明的 `value.caps`）与 `child_caps`（按当前规则算出的候选子对话能力摘要：`mode` / `groups` / `roots` 名字 / `tools` / `imports` / `whoami_fields` / `event_scopes`），解析不到时为 `null`；`para` 为 `{model, api, provider}`（缺失字段 `null`）；`home_space` 是落点校验成功后的绝对归属路径数组，失败为 `null`；`user_content`（仅 `create_sub`）是 `user_ref` 的字符串值，非纯内存字符串节点时为 `null`。这些字段都不含真实内存路径或 `uid`。
 
 结果事件 `facts`：
 
 | 操作 | target | facts |
 |---|---|---|
 | `memory_read` | 原 `ref` | `{ref, result}` |
-| `memory_write` | 原 `ref` | `{ref, content}`；追加时含 `address` |
+| `memory_write` | 原 `ref`（追加时为实际写入地址） | `{ref, content}`；追加时含 `address` |
 | `memory_make` | 新节点地址（memory） | `{key, mem_type, path}` |
-| `memory_delete` | 被删地址（memory） | `{ref: <address>, deleted_type}` |
-| `edit_metadata` | 原 `ref` | set：`{ref, type, key, value}`；get/del：`{ref, type, key}` |
+| `memory_delete` | 被删地址（memory，摘要为删除前节点） | `{ref: <address>, deleted_type}` |
+| `edit_metadata` | 原 `ref` | set：`{ref, type, key, value, old_value}`；get：另含 `value`（返回的文本）；del：`{ref, type, key, old_value}` |
 | `create_cmd` / `create_sub` | 新对话 | `{path, name, is_sub}` |
 | `send_instruction` | 收件对话 | `{path, name, content}` |
-| `close_conversation` | 被关闭对话 | `{path}` |
+| `close_conversation` | 被关闭对话（关闭前摘要） | `{path, dropped}` |
 | `listen_event` | `event_tree` | `{action, changed}` |
+
+结果 target 描述提交后的对象：`memory_make` / `memory_write` / `edit_metadata` 重新解包；`memory_read` / `memory_delete` / `close_conversation` 沿用请求时的前快照（`memory_delete` 即被删节点，`close_conversation` 即关闭前对话摘要）；创建与投递结果取目标对话当前摘要。`edit_metadata` 的 `old_value` 原本不存在时为 `null`。
 
 结果事件还带 `notifications` 字段（已交付的通知正文列表，见 `last_turn.events` 摘要）。
 

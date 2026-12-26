@@ -140,7 +140,7 @@ AVM 的权限不放在 Core 的硬编码规则里，分两层：
 - 请求分支角色 `bus`/`process`；结果分支角色 `bus`/`observe`。`process` 返回 `{}`、`{"values":?, "flags":?}` 或 `{"drop":true}`；`observe` 返回 `{}` 或 `{"notify":[...]}`。分支候选在最终处理器视图 `branches` 中；失败或 drop 的分支无候选。
 - 契约：最终处理器返回 `{}`、`{"decision":"allow","source":"original"|"<branches 引用>"}` 或 `{"decision":"reject","reason":"..."}`。未知字段、非法类型、不存在来源、抛错或缺少 `handle` 均记错误并回退 `original`；只有显式 `reject` 才拒绝。失败检查可能默认放行，因此 OS 依赖行为日志和监听 `listen_event` 来审计/接管。
 - 所有权：OS（内核态）维护所有槽位；`send_instruction.request` 的槽位可由收件对话自行设置/清空（需 `event_scopes` 含 `inbound_send`），按收件人隔离。结果槽位与其余操作仅 OS 可改。设置本身是 `listen_event` 请求，受 OS 对 `listen_event` 的最终处理器管辖。
-- 视图：`role/op/stage/source/target/facts/original/branches/params`；`source/target` 使用路径、内存引用等对话表示，不含 uid。`process`/`observe` 看事件副本与 `facts/values/flags/params`，看不到其他分支结果或对话历史。
+- 视图：`role/op/stage/source/target/facts/original/branches/params`；`source/target` 使用路径、内存引用等对话表示，不含 uid。目标摘要由 Core 预解包（内存节点的类型/`meta`/`ctrl`/存在状态与链接/设备边界；对话的 `mode`/`groups`/父子关系/状态与能力摘要；创建类的程序/参数/候选子对话能力），处理器不从引用字符串反查内存树或设备。`process`/`observe` 看事件副本与 `facts/values/flags/params`，看不到其他分支结果或对话历史。
 - `listen_event` 的 `apply`/`final` 也是 `listen_event` 操作请求并形成结果事件；`query` 只读不形成事件。
 
 ### 5.2 访问窗口与事件范围

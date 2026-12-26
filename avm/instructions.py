@@ -518,6 +518,7 @@ class EditMetadataInstruction(Instruction):
             self._respond(conv, f"Error: value 必须是字符串，得到 {type(value).__name__}")
             return
         ctrl = dict(node.get_ctrl() or {})
+        old_value = ctrl.get(key)
         ctrl[key] = value
         node.set_ctrl(ctrl)
         if core.is_journaling():
@@ -526,18 +527,24 @@ class EditMetadataInstruction(Instruction):
                 space=_effect_space(conv),
             )
         self._respond(conv, f"ctrl.{key} = {value!r} 已写入")
-        self._complete(core, conv, prep, {"ref": self.ref, "type": "set", "key": key, "value": value})
+        self._complete(core, conv, prep, {
+            "ref": self.ref, "type": "set", "key": key,
+            "value": value, "old_value": old_value,
+        })
 
     def _ctrl_get(self, core: 'Core', conv, node, key, value, prep) -> None:
         ctrl = dict(node.get_ctrl() or {})
         if not key:
-            self._respond(conv, json.dumps(ctrl, ensure_ascii=False) if ctrl else "{}")
+            text = json.dumps(ctrl, ensure_ascii=False) if ctrl else "{}"
         elif key in ctrl:
-            self._respond(conv, str(ctrl[key]))
+            text = str(ctrl[key])
         else:
             self._respond(conv, f"Error: ctrl 中没有键 {key}")
             return
-        self._complete(core, conv, prep, {"ref": self.ref, "type": "get", "key": key})
+        self._respond(conv, text)
+        self._complete(core, conv, prep, {
+            "ref": self.ref, "type": "get", "key": key, "value": text,
+        })
 
     def _ctrl_del(self, core: 'Core', conv, node, key, value, prep) -> None:
         if not key:
@@ -547,6 +554,7 @@ class EditMetadataInstruction(Instruction):
         if key not in ctrl:
             self._respond(conv, f"Error: ctrl 中没有键 {key}")
             return
+        old_value = ctrl[key]
         del ctrl[key]
         node.set_ctrl(ctrl)
         if core.is_journaling():
@@ -555,7 +563,9 @@ class EditMetadataInstruction(Instruction):
                 space=_effect_space(conv),
             )
         self._respond(conv, f"ctrl.{key} 已删除")
-        self._complete(core, conv, prep, {"ref": self.ref, "type": "del", "key": key})
+        self._complete(core, conv, prep, {
+            "ref": self.ref, "type": "del", "key": key, "old_value": old_value,
+        })
 
 
 class CreateInstruction(Instruction):
@@ -894,7 +904,7 @@ class CloseInstruction(Instruction):
         hint = "，其待执行批次已丢弃" if dropped else ""
         conv.user_batch.add_tool_response(f"对话 {path} 已关闭（finished）{hint}", self.call_id)
         try:
-            core.events.complete(prep, {"path": path})
+            core.events.complete(prep, {"path": path, "dropped": dropped})
         except Exception as e:
             _report_tool_error(conv, f"close_conversation 的结果观察失败（{type(e).__name__}: {e}），已忽略")
 

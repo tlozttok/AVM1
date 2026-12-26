@@ -64,6 +64,15 @@ class PLMProcessError(VMError):
     pass
 
 
+class ConversationConfigError(ValueError):
+    """对话推进时配置失效：para 缺失、类型不对，或 Python 程序的模型不在注册表。
+
+    配置由对话创建后的内存变化或恢复状态产生，属于单个对话的错误；
+    由 Core 按 ``_skip_conversation`` 处置，允许操作员修复或关闭该对话。
+    """
+    pass
+
+
 class ImageError(ValueError):
     """镜像格式错误：面向运行者，应修复镜像而不是吞掉。
 

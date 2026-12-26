@@ -392,7 +392,7 @@ class TestPanelApproval:
         device_file = write_echo_device(tmp_path)
         core, _image, channel, panel = make_core(tmp_path)
         submit_request(core, channel, panel, "extra", device_file)
-        device_file.write_text(device_file.read_text() + "\n# 换掉了\n",
+        device_file.write_text(device_file.read_text(encoding="utf-8") + "\n# 换掉了\n",
                                encoding="utf-8")
         with pytest.raises(ValueError, match="已变化"):
             approve(core, "extra")
@@ -451,7 +451,7 @@ class TestResumeMount:
         core, _image, channel, panel = make_core(tmp_path)
         submit_request(core, channel, panel, "extra", device_file)
         approve(core, "extra")
-        device_file.write_text(device_file.read_text() + "\n# 批准后换掉\n",
+        device_file.write_text(device_file.read_text(encoding="utf-8") + "\n# 批准后换掉\n",
                                encoding="utf-8")
         response = resume(core, channel, panel, "extra")
         assert response.startswith("Error:")
