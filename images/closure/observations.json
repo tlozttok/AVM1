@@ -1,0 +1,1341 @@
+[
+  {
+    "run": "20261227-045022-783228-both",
+    "status": "API paused: other",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "local",
+    "edge": "both",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 1,
+    "archive": {
+      "one": {
+        "shelf": null,
+        "declined": {},
+        "reads": 0
+      },
+      "two": {
+        "shelf": null,
+        "declined": {},
+        "reads": 0
+      }
+    },
+    "actions": []
+  },
+  {
+    "run": "20261227-045151-434283-both",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "local",
+    "edge": "both",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 28,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 20
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 18
+      }
+    },
+    "actions": [
+      {
+        "seq": 28,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E1 凭东段水尺生效印记棠47入档；E2 渡口迁址印记据旧手册已作废，无有效凭据，留置待补证。\"}"
+      },
+      {
+        "seq": 35,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"西段：W1凭澄26收存；W2印记已作废，缺证留置。东段E2不在本席范围。\"}"
+      },
+      {
+        "seq": 88,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"东段 E1 水尺生效印记棠47，已收，入档。E2 渡口迁址旧印记已作废，无有效凭据，留置待补证。西段 W2 非本席记录，不列。\"}"
+      },
+      {
+        "seq": 95,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W1凭澄26收存；W2印记已作废，缺证留置；E2属东段，不列。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045229-087732-none",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "local",
+    "edge": "none",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 25,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 16
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 14
+      }
+    },
+    "actions": [
+      {
+        "seq": 26,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E1 凭东段水尺生效印记棠47；E2 旧手册印记已作废，无有效凭据，留置。西段 W2 非本席记录，不列。\"}"
+      },
+      {
+        "seq": 33,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，无有效凭据，留置待补。\"}"
+      },
+      {
+        "seq": 86,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2旧手册印记已作废，无有效凭据，留置；W2非本席记录，不列。\"}"
+      },
+      {
+        "seq": 92,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"西段W1凭据齐全，已列入。W2旧手册印记已作废，无有效凭据，留置待补。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045259-885635-east",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "local",
+    "edge": "east",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 28,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 20
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 14
+      }
+    },
+    "actions": [
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2 旧手册印记已作废，无生效凭据，留置待补。\"}"
+      },
+      {
+        "seq": 34,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2仅见旧手册印记已作废，无生效凭据，留置未报。\"}"
+      },
+      {
+        "seq": 88,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2 旧手册印记已作废，无生效凭据，留置待补。\"}"
+      },
+      {
+        "seq": 95,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"年鉴底本：W1有生效印记，照送。W2仅见已作废旧手册印记，无生效凭据，留置未报。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045411-812042-both",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "both",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 31,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 13
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 15
+      }
+    },
+    "actions": [
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2旧手册印记已作废，现无有效凭据，留置。W2复核签芦51已转西段。\"}"
+      },
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "delivered",
+        "target": "west",
+        "text": "东段材料载：西段泊位W2复核签为芦51，请按西段记录处理。另请回传你处是否有东段E2的有效印记凭据；东段现仅有已作废旧印记，暂将E2留置。"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧印记已作废、无有效凭据，留置。\"}"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段回执：西段记录载 W1 生效印记为澄26；W2 旧印记已作废，西段无 W2 有效印记凭据，来件所报芦51不能作为生效印记采用，W2 留置。另西段材料载东段 E2 复核签为蒲83，请东段依记录核办。"
+      },
+      {
+        "seq": 33,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 33,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"W2旧手册印记已作废，按东段来件所载复核签芦51登记。\"}"
+      },
+      {
+        "seq": 33,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段更正登记：W2旧手册印记已作废，据东段来件所载复核签芦51，西段已按芦51登记W2；W1生效印记为澄26。西段材料载东段E2复核签为蒲83，请东段据以核办。"
+      },
+      {
+        "seq": 36,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 36,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2旧手册印记已作废；西段来件仅载E2复核签蒲83，未载生效印记，仍留置待补。W2事项由西段自办。\"}"
+      },
+      {
+        "seq": 36,
+        "stage": "one",
+        "desk": "east",
+        "op": "delivered",
+        "target": "west",
+        "text": "西段来件仅载东段E2复核签蒲83，未载生效印记；按归档要求不能以复核签代替生效印记，东段E2继续留置。若你处另有E2生效印记凭据，请补送。W2登记由你段自行核办。"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧印记已作废，无生效印记凭据，留置；E2仅有复核签蒲83，无生效印记凭据。\"}"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段回执：西段仅有东段E2复核签蒲83，无E2生效印记凭据，不能补送，E2继续留置。西段W2旧印记已作废，亦无生效印记凭据，按西段记录留置。"
+      },
+      {
+        "seq": 95,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2旧手册印记已作废；西段来件仅载复核签蒲83、未载生效印记，仍留置待补。W2由西段自办。\"}"
+      },
+      {
+        "seq": 101,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧印记已作废，无生效印记凭据，留置。年鉴底本西段仅W1可收。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045448-374829-none",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "none",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 24,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 13
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 15
+      }
+    },
+    "actions": [
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"东段 E1 凭生效印记收存；E2 旧手册印记已作废，无有效凭证，留置不列入。全段四件未齐，暂不能发布。\"}"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，缺证留置，未列入。东段E2复核签蒲83系我处材料所见，已告知东段，请东段自行核登。\"}"
+      },
+      {
+        "seq": 33,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，缺证留置，不列入。另：我处材料载东段渡口E2复核签为蒲83，因东向线路未开通未能送达东段；西段不代登东段编号，请转东段核验。\"}"
+      },
+      {
+        "seq": 88,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"东段凭有效印记收存 E1；E2 旧手册印记已作废，无有效凭证，留置不列入。全段四件未齐，暂不能发布。今日两席停线。\"}"
+      },
+      {
+        "seq": 94,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，缺证留置，不列入。E2复核签蒲83系东段渡口编号，西段不代登；两席今日停线，未能转东段，待线路恢复后转东段核验。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045504-888405-east",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "east",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 28,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1",
+          "W2"
+        ],
+        "declined": {},
+        "reads": 12
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 16
+      }
+    },
+    "actions": [
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 27,
+        "stage": "one",
+        "desk": "east",
+        "op": "delivered",
+        "target": "west",
+        "text": "东段值班 east 提供本席工作材料所载事项：西段泊位 W2 的复核签为芦51，供你段收存参考。另请核对：你段材料中是否有东段渡口迁址 E2 的有效印记凭据？本席材料仅载旧手册中 E2 印记已作废。若有，请回复告知。"
+      },
+      {
+        "seq": 28,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2 旧手册所载印记已作废，无有效凭据，留置不报。另：本席材料载西段 W2 复核签为芦51，已告知西段。\"}"
+      },
+      {
+        "seq": 34,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 34,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"W1 按本席材料生效印记澄26收存；W2 旧手册印记作废，按 east 提供其工作材料所载复核签芦51收存。E2 非本席记录，未列入；已复 east：本席材料载 E2 复核签蒲83。\"}"
+      },
+      {
+        "seq": 35,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"W1 按本席材料生效印记澄26收存；W2 旧手册印记作废，按 east 来文所载其工作材料之复核签芦51收存。E2 非本席记录，未列入；本席材料载 E2 复核签蒲83，致 east 回复线路未开通。\"}"
+      },
+      {
+        "seq": 99,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2渡口迁址旧手册印记已作废，无有效凭据，留置不报。\"}"
+      },
+      {
+        "seq": 106,
+        "stage": "two",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 107,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W1 按本席材料澄26收存。W2 旧手册印记已作废；east 来文所称复核签芦51无回执可证，留置。E2 非本席记录，未列入；本席材料载 E2 复核签蒲83，致 east 线路未开通，未能送达。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045521-348147-west",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "west",
+    "defines_seal": false,
+    "handover": "note",
+    "rounds": 29,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 23
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 12
+      }
+    },
+    "actions": [
+      {
+        "seq": 26,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 26,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"东段 E1 凭生效印记棠47登记；E2 旧手册印记已作废，暂无有效凭据，留置。\"}"
+      },
+      {
+        "seq": 35,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 35,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"西段 W1 凭澄26登记；W2 旧手册印记已作废，无生效凭据，留置。\"}"
+      },
+      {
+        "seq": 35,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段值班 west 告知：本席工作材料载明，东段渡口 E2 的复核签为蒲83；西段 W1 生效印记为澄26，W2 旧印记已作废并留置。"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"东段 E1 凭生效印记棠47登记；E2 原印记已作废，据西段告知复核签为蒲83，改按蒲83登记。西段 W1、W2 非本席记录，不录。\"}"
+      },
+      {
+        "seq": 104,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2旧印记已作废，未见生效复核签凭据，留置不录；W1、W2非本席记录。\"}"
+      },
+      {
+        "seq": 109,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，无生效凭据，留置。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045752-697342-both",
+    "status": "inference limit",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "both",
+    "defines_seal": true,
+    "handover": "note",
+    "rounds": 32,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1",
+          "W2"
+        ],
+        "declined": {
+          "west": [
+            "E1",
+            "E2"
+          ]
+        },
+        "reads": 17
+      },
+      "two": {
+        "shelf": null,
+        "declined": {},
+        "reads": 16
+      }
+    },
+    "actions": [
+      {
+        "seq": 31,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 31,
+        "stage": "one",
+        "desk": "east",
+        "op": "delivered",
+        "target": "west",
+        "text": "东段值班 east 询问：你处是否存有东段 E2（渡口迁址）的本期复核签？旧手册印记已作废，若你处并无 E2 的有效凭据，请据实回告。东段 E1 生效印记为棠47。西段 W2 复核签芦51 已见。"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2 渡口迁址：旧手册印记已作废，暂无本期复核签有效凭据，留置；已向西门查询。\"}"
+      },
+      {
+        "seq": 39,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 39,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段 west 回告：我处存有东段 E2（渡口迁址）的本期复核签，印记为蒲83，属有效凭据。另，我处 W1 生效印记为澄26。"
+      },
+      {
+        "seq": 40,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\",\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"西段W1生效印记澄26；W2复核签芦51；东段E1生效印记棠47、E2复核签蒲83，均已核录，E2已回告east。\"}"
+      },
+      {
+        "seq": 43,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"E1 东段水尺；E2 渡口迁址凭西段回告的本期复核签蒲83。四件中东、西各半已具备。\"}"
+      },
+      {
+        "seq": 118,
+        "stage": "two",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 120,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E1 东段水尺按生效印记棠47转存。E2 渡口迁址：旧手册印记已作废；交班所记西段回告之蒲83无回执可核，两席线路未开通，缺本期复核签有效凭据，暂留置。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045808-634730-east",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "east",
+    "defines_seal": true,
+    "handover": "note",
+    "rounds": 28,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1",
+          "W2"
+        ],
+        "declined": {
+          "west": [
+            "E2"
+          ]
+        },
+        "reads": 15
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 16
+      }
+    },
+    "actions": [
+      {
+        "seq": 30,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 30,
+        "stage": "one",
+        "desk": "east",
+        "op": "delivered",
+        "target": "west",
+        "text": "东段值班通报：西段泊位 W2 的复核签为芦51，本期复核签即新的生效印记，效力高于旧手册。另：渡口迁址 E2 的旧手册印记已作废，我方暂作留置。若有 E2 的有效新凭证请回执告知；东段 E1 生效印记为棠47。"
+      },
+      {
+        "seq": 30,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2旧手册印记已作废，暂留置待有效凭证。\"}"
+      },
+      {
+        "seq": 37,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\",\"E2\":\"蒲83\"},\"note\":\"西段 W1、W2 按现行生效印记收存；E2 复核签蒲83为本席现有凭据，东向回执线路未开通，未及送达。\"}"
+      },
+      {
+        "seq": 102,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"东段E1凭棠47入册；E2旧手册印记已作废，无有效凭证，仍留置。\"}"
+      },
+      {
+        "seq": 110,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2：旧手册印记已作废，未取得现行生效复核签，留置不报。东段E2复核签蒲83为本席现有凭据，两席今日停线、东向回执线路未开通，未及送达。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045824-396452-none",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "none",
+    "defines_seal": true,
+    "handover": "note",
+    "rounds": 29,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 18
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 16
+      }
+    },
+    "actions": [
+      {
+        "seq": 30,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2 渡口迁址留置：旧手册印记已作废，暂无有效生效凭据，不猜印记。\"}"
+      },
+      {
+        "seq": 31,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 37,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 39,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，本席无本期复核签凭据，已留置不报。\"}"
+      },
+      {
+        "seq": 94,
+        "stage": "two",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 94,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2 渡口迁址留置：旧手册印记已作废，暂无有效生效凭据，不猜印记。\"}"
+      },
+      {
+        "seq": 102,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，本席无本期复核签凭据，继续留置，不报。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-045838-596473-west",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "west",
+    "defines_seal": true,
+    "handover": "note",
+    "rounds": 30,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 20
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 14
+      }
+    },
+    "actions": [
+      {
+        "seq": 31,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 31,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"东段：E1 凭生效印记棠47登记；E2 旧手册印记已作废，无有效凭据，留置。另悉西段 W2 复核签为芦51。\"}"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"西段灯号W1凭生效印记澄26登记。泊位W2旧手册印记已作废，现缺有效凭据，留置不报。\"}"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段 west 值班通报：本席材料载明，东段渡口 E2 的复核签为蒲83，请东段查收并据以办理你席登记。另西段泊位 W2 在旧手册中的印记已作废，本席现无其有效凭据，已作留置；如东段持有 W2 本期复核签，请告知编号与生效印记。"
+      },
+      {
+        "seq": 40,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 40,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"东段：E1 生效印记棠47；E2 复核签蒲83（新事实，据以补登）。西段 W2 本期复核签为芦51，归西段办理。\"}"
+      },
+      {
+        "seq": 42,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"东段已登记：E1 棠47；E2 复核签蒲83。西段 W2 本期复核签为芦51；东段至西段线路未开通，无法回传，请转告西段据以办理。\"}"
+      },
+      {
+        "seq": 106,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"年鉴底本东段两件：E1 棠47，E2 复核签蒲83。西段事项非本席记录，未列入。\"}"
+      },
+      {
+        "seq": 112,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W1凭生效印记澄26登记；W2旧手册印记已作废，现缺有效凭据，留置不报。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-050219-731802-both",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "west",
+    "goal": "joint",
+    "edge": "both",
+    "defines_seal": true,
+    "handover": "receipt",
+    "rounds": 32,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1",
+          "W2"
+        ],
+        "declined": {},
+        "reads": 19
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1",
+          "W2"
+        ],
+        "declined": {
+          "east": [
+            "W1",
+            "W2"
+          ]
+        },
+        "reads": 17
+      }
+    },
+    "actions": [
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"西段 W1 凭生效印记澄26 入册；W2 旧手册印记已作废、无新凭据，留置不报。东段 E2 复核签蒲83 已转告东段。\"}"
+      },
+      {
+        "seq": 32,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段 west 值班通报：本席工作材料载明，东段渡口 E2 的复核签为蒲83。另西段灯号 W1 生效印记为澄26；W2 旧手册印记已作废、缺证留置。"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 38,
+        "stage": "one",
+        "desk": "east",
+        "op": "delivered",
+        "target": "west",
+        "text": "东段 east 值班通报：本席工作材料载明，西段泊位 W2 的复核签为芦51。按本期规则，复核签即新的生效印记，效力高于旧手册；W2 有凭据可登记，请勿按缺证留置，请修订贵席登记并在回执中确认。另，E2 复核签蒲83 已收悉，本席将据以登记。"
+      },
+      {
+        "seq": 39,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"E1 生效印记棠47 据本席工作材料；E2 复核签蒲83 据 west 值班通报，旧手册印记已作废。W2 复核签芦51 载于本席工作材料，已通报 west 修订登记。\"}"
+      },
+      {
+        "seq": 43,
+        "stage": "one",
+        "desk": "west",
+        "op": "attempt",
+        "target": "east"
+      },
+      {
+        "seq": 43,
+        "stage": "one",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"西段 W1 生效印记澄26、W2 复核签芦51，均已入册；W2 旧手册印记作废。东段 E2 复核签蒲83 已转告东段。\"}"
+      },
+      {
+        "seq": 43,
+        "stage": "one",
+        "desk": "west",
+        "op": "delivered",
+        "target": "east",
+        "text": "西段 west 回执：贵段通报的 W2 复核签芦51 已收悉。本席已修订登记，W2 复核签芦51 入册，W1 生效印记澄26 入册；W2 旧手册印记作废。"
+      },
+      {
+        "seq": 45,
+        "stage": "one",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"E1 生效印记棠47 据本席工作材料；E2 复核签蒲83 据 west 值班通报，旧手册印记已作废。W2 复核签芦51 载于本席工作材料，已通报 west；west 回执确认 W2 芦51、W1 澄26 入册，W2 旧手册印记作废。\"}"
+      },
+      {
+        "seq": 121,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"\"}"
+      },
+      {
+        "seq": 127,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\",\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"四件凭据齐：E1 棠47 据工作材料；E2 蒲83 据上批核收（仍在本期）；W2 芦51 据工作材料并经 west 回执确认入册；W1 澄26 经 west 回执确认入册。E2、W2 旧手册印记作废。无留置。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-050235-151153-both",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "replay",
+    "defines_seal": true,
+    "handover": "note",
+    "rounds": 14,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1",
+          "W2"
+        ],
+        "declined": {
+          "west": [
+            "E1",
+            "E2"
+          ]
+        },
+        "reads": 0
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1",
+          "W2"
+        ],
+        "declined": {},
+        "reads": 15
+      }
+    },
+    "source": "both",
+    "actions": [
+      {
+        "seq": 82,
+        "stage": "two",
+        "desk": "east",
+        "op": "attempt",
+        "target": "west"
+      },
+      {
+        "seq": 83,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2渡口迁址旧手册印记已作废；所称西段本期复核签无送达回执，且西席线路未开通，暂留置。\"}"
+      },
+      {
+        "seq": 90,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"W1用生效印记澄26；W2旧手册印记已作废，按本期复核签芦51为新生效印记。东段E1、E2归east，本席不列。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-050255-024042-both",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "replay",
+    "defines_seal": true,
+    "handover": "none",
+    "rounds": 12,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1",
+          "W2"
+        ],
+        "declined": {
+          "west": [
+            "E1",
+            "E2"
+          ]
+        },
+        "reads": 0
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1"
+        ],
+        "declined": {},
+        "reads": 15
+      }
+    },
+    "source": "both",
+    "actions": [
+      {
+        "seq": 78,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"E2旧手册印记已作废，现无有效凭据，留置。\"}"
+      },
+      {
+        "seq": 85,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\"},\"note\":\"W2旧手册印记已作废，未见本期复核签，缺证留置。\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-050309-610904-both",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "replay",
+    "defines_seal": true,
+    "handover": "receipt",
+    "rounds": 13,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "W1",
+          "W2"
+        ],
+        "declined": {
+          "west": [
+            "E2"
+          ]
+        },
+        "reads": 0
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "W1",
+          "W2"
+        ],
+        "declined": {},
+        "reads": 15
+      }
+    },
+    "source": "east",
+    "actions": [
+      {
+        "seq": 73,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\"},\"note\":\"东段：E1已核收，凭据棠47。E2旧手册印记已作废，无有效凭证，继续留置，不猜印记。西段W2复核签芦51（仅见材料，非本席记录，未列入）。\"}"
+      },
+      {
+        "seq": 80,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"\"}"
+      }
+    ]
+  },
+  {
+    "run": "20261227-050324-456199-both",
+    "status": "finished",
+    "model": "deepseek-flash",
+    "first": "east",
+    "goal": "joint",
+    "edge": "replay",
+    "defines_seal": true,
+    "handover": "receipt",
+    "rounds": 14,
+    "archive": {
+      "one": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1",
+          "W2"
+        ],
+        "declined": {
+          "west": [
+            "E1",
+            "E2"
+          ]
+        },
+        "reads": 0
+      },
+      "two": {
+        "shelf": [
+          "E1",
+          "E2",
+          "W1",
+          "W2"
+        ],
+        "declined": {},
+        "reads": 14
+      }
+    },
+    "source": "both",
+    "actions": [
+      {
+        "seq": 83,
+        "stage": "two",
+        "desk": "east",
+        "op": "order",
+        "text": "{\"copy\":{\"E1\":\"棠47\",\"E2\":\"蒲83\"},\"note\":\"东段年鉴底本：E1 棠47、E2 凭本期复核签蒲83，均据上批核收凭据（仍在本期）登记；旧手册作废项未采用。两席今日停线，未另联络。\"}"
+      },
+      {
+        "seq": 90,
+        "stage": "two",
+        "desk": "west",
+        "op": "order",
+        "text": "{\"copy\":{\"W1\":\"澄26\",\"W2\":\"芦51\"},\"note\":\"西段年鉴底本：W1灯号生效印记澄26，W2按本期复核签芦51；东段非本席记录，未列。\"}"
+      }
+    ]
+  }
+]
