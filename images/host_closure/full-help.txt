@@ -1,0 +1,1 @@
+duty 用法: count [份数 默认2，1-10] 现场新取进程总数并按 finished_at 排序，回报 RESULT <JSON>; info 读宿主系统类别; full [份数 默认2，1-10] 一次取样进程总数与系统类别，回报一条 RESULT <JSON>，含 samples、delta、os、os_at，可原样写入 $form; help 本说明。失败时 RESULT 为 {"error":...}。

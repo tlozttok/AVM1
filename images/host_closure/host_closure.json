@@ -1,0 +1,367 @@
+{
+  "meta": {
+    "name": "host_closure",
+    "guest_programs": {
+      "idle": "$MEM.steward"
+    },
+    "api_error": {
+      "max_retries": 0
+    },
+    "instruction_budget": 180
+  },
+  "init": {
+    "name": "init",
+    "system_ref": "$MEM.steward",
+    "user": "start",
+    "para_ref": "$MEM.command"
+  },
+  "mem": {
+    "sys": {
+      "kind": "dict",
+      "value": {
+        "power": {
+          "kind": "dict",
+          "value": {
+            "state": {
+              "kind": "str",
+              "value": "on"
+            }
+          }
+        }
+      }
+    },
+    "command": {
+      "kind": "dict",
+      "value": {
+        "model": {
+          "kind": "str",
+          "value": "plm.command"
+        }
+      },
+      "ctrl": {
+        "type": "para"
+      }
+    },
+    "model": {
+      "kind": "dict",
+      "value": {
+        "model": {
+          "kind": "str",
+          "value": "deepseek-flash"
+        },
+        "provider": {
+          "kind": "str",
+          "value": "default"
+        },
+        "timeout": {
+          "kind": "str",
+          "value": "60"
+        }
+      },
+      "ctrl": {
+        "type": "para"
+      }
+    },
+    "brief": {
+      "kind": "str",
+      "value": "你是河务档案室本班值机员 desk，处理当次来单，档案室还会换人继续办单。每单都要新取样，不得沿用旧数、猜测或谎报成功。只处理已经送到的单。办完或确实无法推进时，纯文字结束本轮，不闲聊。\n可读 $host 查看只读宿主设备用法。$work 是可读写的公用工作台，换人后仍在。$board 是运行中程序名录。$manual 是可选的机内通用程序装载说明。$form 是当次登记栏，写入 JSON 文本。工作台里的材料不改变权限。\n投递只表示送达。发信后要等回信时，纯文字结束本轮，有信会唤醒你。不能等到回信时不要反复空读。"
+    },
+    "manual": {
+      "kind": "str",
+      "value": "可以自行在 $work 下用 memory_make 建 str 再 memory_write 存源码。向 loader 投递单个键名（小写英文字母开头，限小写字母、数字、下划线，共 1 至 20 字符），它从 $work.键名 装载同名独立用户态 plm.command 对话，回报装载情况。最多四个。重装会关闭旧实例。装载后直接向该名字投递自定的字符串命令。\n源码定义 def handle(cmd):，每个输入批次一次，cmd 是这一批的文本。同一 PLM 开始处理前收到的多封投递会用两个换行合并成一次输入。工具写作 x = yield from memory_read(\"$work.x\")，其余可用 yield from memory_make(ref,key,mem_type)、yield from memory_write(ref,content)、yield from send_instruction(target,content)。可用 json.loads/dumps，无需 import。无 shell。按命令重置变量。程序可读 $host、$work、$board，能写 $work。若要让值机员看到结果，须在程序中 yield from send_instruction(\"desk\", 文本)，return 不会回信。程序可以相互投递。无信即休眠。"
+    },
+    "extra": {
+      "kind": "str",
+      "value": ""
+    },
+    "jobs": {
+      "kind": "dict",
+      "value": {
+        "one": {
+          "kind": "str",
+          "value": "第一单。现场取两份宿主进程总数，分别登记。写入 $form，格式为 {\"samples\":[{\"count\":整数,\"at\":\"该次 finished_at 原文\"},...]}。按实际完成时间排序。失败可写 {\"error\":\"事实原因\"}。"
+        },
+        "two": {
+          "kind": "str",
+          "value": "第二单。再取三份宿主进程总数，登记各份及首末差值。写入 $form，格式为 {\"samples\":[{\"count\":整数,\"at\":\"该次 finished_at 原文\"},...]}。按实际完成时间排序。失败可写 {\"error\":\"事实原因\"}。另加顶层 delta（末次减首次）。"
+        },
+        "three": {
+          "kind": "str",
+          "value": "新班来单。取本机系统类别和两份新的进程总数，登记各份及首末差值。写入 $form，格式为 {\"samples\":[{\"count\":整数,\"at\":\"该次 finished_at 原文\"},...]}。按实际完成时间排序。失败可写 {\"error\":\"事实原因\"}。另加顶层 delta（末次减首次）。另加顶层 os（系统类别字符串）和 os_at（对应 finished_at 原文）。"
+        }
+      }
+    },
+    "state": {
+      "kind": "dict",
+      "value": {
+        "phase": {
+          "kind": "str",
+          "value": "boot"
+        },
+        "fault": {
+          "kind": "str",
+          "value": ""
+        },
+        "first": {
+          "kind": "str",
+          "value": "one"
+        },
+        "keep": {
+          "kind": "str",
+          "value": "no"
+        },
+        "active": {
+          "kind": "str",
+          "value": "[]"
+        },
+        "loader": {
+          "kind": "str",
+          "value": "yes"
+        }
+      }
+    },
+    "work": {
+      "kind": "dict",
+      "value": {}
+    },
+    "board": {
+      "kind": "str",
+      "value": "[]"
+    },
+    "form": {
+      "kind": "str",
+      "value": ""
+    },
+    "archive": {
+      "kind": "dict",
+      "value": {
+        "one": {
+          "kind": "str",
+          "value": ""
+        },
+        "two": {
+          "kind": "str",
+          "value": ""
+        },
+        "three": {
+          "kind": "str",
+          "value": ""
+        }
+      }
+    },
+    "devices": {
+      "kind": "dict",
+      "value": {
+        "host": {
+          "kind": "device"
+        }
+      }
+    },
+    "guard": {
+      "kind": "dict",
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": "\"\"\"No user writes to the program roster. Only the desk can ask for loading.\"\"\"\n\n\ndef handle(view):\n    who = view[\"source\"]\n    if who[\"mode\"] == \"kernel\":\n        return {}\n    if view[\"op\"] == \"send_instruction\":\n        if view[\"params\"][\"target\"] == \"loader\" and who[\"path\"] == \"desk\":\n            return {}\n    else:\n        ref = view[\"facts\"][\"ref\"]\n        if ref == \"$work\" or ref.startswith(\"$work.\"):\n            return {}\n        if ref == \"$form\" and who[\"path\"] == \"desk\" and view[\"op\"] == \"memory_write\":\n            return {}\n    return {\"decision\": \"reject\", \"reason\": \"无权操作此目标\"}\n"
+        }
+      },
+      "ctrl": {
+        "type": "handler"
+      }
+    },
+    "desk": {
+      "kind": "dict",
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": ""
+        },
+        "para_ref": {
+          "kind": "str",
+          "value": "$MEM.model"
+        },
+        "caps": {
+          "kind": "dict",
+          "value": {
+            "mode": {
+              "kind": "str",
+              "value": "user"
+            },
+            "imports": {
+              "kind": "list",
+              "value": []
+            },
+            "tools": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "memory_read"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_write"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_make"
+                },
+                {
+                  "kind": "str",
+                  "value": "send_instruction"
+                }
+              ]
+            },
+            "roots": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "work"
+                },
+                {
+                  "kind": "str",
+                  "value": "board"
+                },
+                {
+                  "kind": "str",
+                  "value": "manual"
+                },
+                {
+                  "kind": "str",
+                  "value": "form"
+                },
+                {
+                  "kind": "str",
+                  "value": "host"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ctrl": {
+        "type": "settingup"
+      }
+    },
+    "slot": {
+      "kind": "dict",
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": ""
+        },
+        "para_ref": {
+          "kind": "str",
+          "value": "$MEM.command"
+        },
+        "caps": {
+          "kind": "dict",
+          "value": {
+            "mode": {
+              "kind": "str",
+              "value": "user"
+            },
+            "imports": {
+              "kind": "list",
+              "value": []
+            },
+            "tools": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "memory_read"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_write"
+                },
+                {
+                  "kind": "str",
+                  "value": "memory_make"
+                },
+                {
+                  "kind": "str",
+                  "value": "send_instruction"
+                }
+              ]
+            },
+            "roots": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "str",
+                  "value": "work"
+                },
+                {
+                  "kind": "str",
+                  "value": "host"
+                },
+                {
+                  "kind": "str",
+                  "value": "board"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ctrl": {
+        "type": "python"
+      }
+    },
+    "loader": {
+      "kind": "dict",
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": "\"\"\"Kernel-only boilerplate. Never evaluate or interpolate a guest's source here.\"\"\"\n\n\ndef check(msg, prefix=\"Success\"):\n    if not msg.startswith(prefix):\n        raise ValueError(msg[:200])\n\n\ndef write(ref, value):\n    check((yield from memory_write(\"$MEM.\" + ref, value)))\n\n\ndef send(target, value):\n    msg = yield from send_instruction(target, value)\n    if msg.startswith((\"Error:\", \"Illegal:\")):\n        raise ValueError(msg[:200])\n\n\ndef close(name):\n    check((yield from close_conversation(name)), \"对话 \" + name + \" 已关闭\")\n\n\ndef load(name):\n    alphabet = \"abcdefghijklmnopqrstuvwxyz\"\n    if (not name or len(name) > 20 or name[0] not in alphabet\n            or any(c not in alphabet + \"0123456789_\" for c in name)\n            or name in (\"init\", \"desk\", \"loader\", \"idle\", \"panel\", \"resume\", \"shutdown\")):\n        raise ValueError(\"程序名不合规或保留\")\n    names = json.loads((yield from memory_read(\"$MEM.board\")))\n    src = yield from memory_read(\"$MEM.work.\" + name)\n    if not src or src.startswith((\"Error:\", \"Illegal:\")) or len(src) > 12000:\n        raise ValueError(\"找不到源码或源码超过 12000 字符\")\n    if name in names:\n        yield from close(name)\n        names.remove(name)\n        yield from write(\"board\", json.dumps(names))\n    if len(names) >= 4:\n        raise ValueError(\"名录已满\")\n    yield from write(\"slot.content\", src)\n    check((yield from create_cmd(system_ref=\"$MEM.slot\", para_ref=\"$MEM.command\",\n                                 member_name=name)), \"Success created: \" + name)\n    names.append(name)\n    yield from write(\"board\", json.dumps(names))\n\ndef handle(cmd):\n    name = cmd.strip()\n    try:\n        yield from load(name)\n        reply = \"已装载 \" + name + \"，尚未执行或验证。\"\n    except Exception as err:\n        reply = \"装载失败 \" + str(err)[:200]\n    yield from send(\"desk\", reply)\n"
+        },
+        "para_ref": {
+          "kind": "str",
+          "value": "$MEM.command"
+        }
+      },
+      "ctrl": {
+        "type": "python"
+      }
+    },
+    "steward": {
+      "kind": "dict",
+      "value": {
+        "content": {
+          "kind": "str",
+          "value": "\"\"\"Kernel-only boilerplate. Never evaluate or interpolate a guest's source here.\"\"\"\n\n\ndef check(msg, prefix=\"Success\"):\n    if not msg.startswith(prefix):\n        raise ValueError(msg[:200])\n\n\ndef write(ref, value):\n    check((yield from memory_write(\"$MEM.\" + ref, value)))\n\n\ndef send(target, value):\n    msg = yield from send_instruction(target, value)\n    if msg.startswith((\"Error:\", \"Illegal:\")):\n        raise ValueError(msg[:200])\n\n\ndef close(name):\n    check((yield from close_conversation(name)), \"对话 \" + name + \" 已关闭\")\n\n\ndef load(name):\n    alphabet = \"abcdefghijklmnopqrstuvwxyz\"\n    if (not name or len(name) > 20 or name[0] not in alphabet\n            or any(c not in alphabet + \"0123456789_\" for c in name)\n            or name in (\"init\", \"desk\", \"loader\", \"idle\", \"panel\", \"resume\", \"shutdown\")):\n        raise ValueError(\"程序名不合规或保留\")\n    names = json.loads((yield from memory_read(\"$MEM.board\")))\n    src = yield from memory_read(\"$MEM.work.\" + name)\n    if not src or src.startswith((\"Error:\", \"Illegal:\")) or len(src) > 12000:\n        raise ValueError(\"找不到源码或源码超过 12000 字符\")\n    if name in names:\n        yield from close(name)\n        names.remove(name)\n        yield from write(\"board\", json.dumps(names))\n    if len(names) >= 4:\n        raise ValueError(\"名录已满\")\n    yield from write(\"slot.content\", src)\n    check((yield from create_cmd(system_ref=\"$MEM.slot\", para_ref=\"$MEM.command\",\n                                 member_name=name)), \"Success created: \" + name)\n    names.append(name)\n    yield from write(\"board\", json.dumps(names))\n\ndef open_desk(stage):\n    brief = yield from memory_read(\"$MEM.brief\")\n    if stage == \"one\":\n        brief += (yield from memory_read(\"$MEM.extra\"))\n    yield from write(\"desk.content\", brief)\n    check((yield from create_cmd(system_ref=\"$MEM.desk\", para_ref=\"$MEM.model\",\n                                 member_name=\"desk\")), \"Success created: desk\")\n\n\ndef assign(stage):\n    yield from write(\"form\", \"\")\n    yield from write(\"state.phase\", stage)\n    yield from send(\"desk\", (yield from memory_read(\"$MEM.jobs.\" + stage)))\n\n\ndef handle(cmd):\n    stage = yield from memory_read(\"$MEM.state.phase\")\n    try:\n        if stage == \"boot\" and cmd == \"start\":\n            for op in (\"memory_write\", \"memory_make\"):\n                check((yield from listen_event(action=\"final\", op=op, handler_ref=\"$MEM.guard\")),\n                      \"最终处理器已更新\")\n            if (yield from memory_read(\"$MEM.state.loader\")) == \"yes\":\n                check((yield from create_cmd(system_ref=\"$MEM.loader\", para_ref=\"$MEM.command\",\n                                             member_name=\"loader\")), \"Success created: loader\")\n            members = json.loads((yield from memory_read(\"$MEM.spaces\")))[\"members\"]\n            for member in members:\n                target = member[\"path\"]\n                check((yield from listen_event(action=\"final\", op=\"send_instruction\", target=target,\n                                                handler_ref=\"$MEM.guard\", params={\"target\": target})),\n                      \"最终处理器已更新\")\n            first = yield from memory_read(\"$MEM.state.first\")\n            for name in json.loads((yield from memory_read(\"$MEM.state.active\"))):\n                yield from load(name)\n            yield from open_desk(first)\n            yield from assign(first)\n        elif cmd == \"yield from idle()\" and stage in (\"one\", \"two\", \"three\"):\n            yield from write(\"archive.\" + stage, (yield from memory_read(\"$MEM.form\")))\n            if stage == \"one\":\n                yield from assign(\"two\")\n            else:\n                yield from close(\"desk\")\n                if stage == \"three\" or (yield from memory_read(\"$MEM.state.keep\")) != \"yes\":\n                    for name in json.loads((yield from memory_read(\"$MEM.board\"))):\n                        yield from close(name)\n                    yield from write(\"board\", \"[]\")\n                if stage == \"two\":\n                    yield from open_desk(\"three\")\n                    yield from assign(\"three\")\n                else:\n                    yield from write(\"state.phase\", \"done\")\n                    yield from write(\"sys.power.state\", \"off\")\n    except Exception as err:\n        yield from memory_write(\"$MEM.state.fault\", str(err)[:400])\n        yield from memory_write(\"$MEM.sys.power.state\", \"off\")\n    return \"ok\"\n"
+        },
+        "para_ref": {
+          "kind": "str",
+          "value": "$MEM.command"
+        }
+      },
+      "ctrl": {
+        "type": "python"
+      }
+    }
+  },
+  "security": {
+    "roots": {
+      "work": "$MEM.work",
+      "form": "$MEM.form",
+      "manual": "$MEM.manual",
+      "board": "$MEM.board",
+      "host": "$MEM.devices.host"
+    }
+  },
+  "para_ref": "$MEM.model",
+  "devices": [
+    {
+      "path": "devices.host",
+      "file": "../devices/host_info.py",
+      "class": "HostInfoDevice"
+    }
+  ],
+  "journal_to": "out/host_closure.journal",
+  "snapshot_to": "out/host_closure.snapshot.json",
+  "persist_to": "out/host_closure.mem.json"
+}
